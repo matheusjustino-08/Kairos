@@ -6,6 +6,7 @@ use kairos_sim::GameState;
 use crate::i18n::{I18n, Locale};
 use crate::input_router::NavAction;
 use crate::mode::SessionMode;
+use crate::settings::{AppSettings, ControlAction, ControlsConfig, InputBinding};
 use crate::ui_theme::{
     BG_PANEL, BG_PANEL_ELEVATED, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
     P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED, TEXT_PRIMARY,
@@ -13,8 +14,8 @@ use crate::ui_theme::{
 };
 use crate::ui_widgets::{
     draw_chamfered_rect, draw_fighter_emblem, draw_footer_hints, draw_health_bar,
-    draw_menu_button, draw_rating_bar, draw_resource_bar, draw_vignette_scrim,
-    fullscreen_overlay_area,
+    draw_keybind_row, draw_menu_button, draw_rating_bar, draw_resource_bar, draw_slider_row,
+    draw_stepper_row, draw_toggle_row, draw_vignette_scrim, fullscreen_overlay_area,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -33,6 +34,12 @@ pub enum AppScreen {
         p2_ready: bool,
         active_slot: usize,
     },
+    Settings {
+        return_to_match: bool,
+        tab: usize,
+        row_cursor: usize,
+        awaiting_rebind: Option<ControlAction>,
+    },
     InMatch {
         paused: bool,
         show_move_list: bool,
@@ -48,6 +55,8 @@ pub enum UiScreenAction {
     EnterMatch { p1_id: String, p2_id: String, training: bool },
     OpenOnlineLobby,
     OpenReplays,
+    SaveSettings,
+    SaveControls,
     CycleLocale,
     ExitApp,
 }
@@ -60,8 +69,8 @@ pub struct UiFlowState {
     pub screen_enter_t: f32,
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
-    pub main_hover_anim: [f32; 6],
-    pub pause_hover_anim: [f32; 6],
+    pub main_hover_anim: [f32; 7],
+    pub pause_hover_anim: [f32; 7],
     pub p1_hp_trail: f32,
     pub p2_hp_trail: f32,
     pub pending_actions: Vec<UiScreenAction>,
@@ -76,8 +85,8 @@ impl Default for UiFlowState {
             screen_enter_t: 0.0,
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
-            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             p1_hp_trail: 1.0,
             p2_hp_trail: 1.0,
             pending_actions: Vec::new(),
@@ -92,9 +101,38 @@ impl UiFlowState {
 
     pub fn is_menu_or_paused(&self) -> bool {
         match self.screen {
-            AppScreen::MainMenu | AppScreen::CharacterSelect { .. } => true,
+            AppScreen::MainMenu | AppScreen::CharacterSelect { .. } | AppScreen::Settings { .. } => {
+                true
+            }
             AppScreen::InMatch { paused, .. } => paused,
         }
+    }
+
+    pub fn is_awaiting_rebind(&self) -> bool {
+        matches!(
+            self.screen,
+            AppScreen::Settings {
+                awaiting_rebind: Some(_),
+                ..
+            }
+        )
+    }
+
+    pub fn apply_captured_binding(
+        &mut self,
+        binding: InputBinding,
+        controls: &mut ControlsConfig,
+    ) -> bool {
+        if let AppScreen::Settings {
+            awaiting_rebind, ..
+        } = &mut self.screen
+            && let Some(action) = awaiting_rebind.take()
+        {
+            controls.set_binding(action, binding);
+            self.pending_actions.push(UiScreenAction::SaveControls);
+            return true;
+        }
+        false
     }
 
     pub fn should_step_simulation(&self, active_mode: SessionMode) -> bool {
@@ -116,7 +154,19 @@ impl UiFlowState {
                 pitch_rad: 0.16,
                 distance: 6.8,
             }),
-            AppScreen::InMatch { .. } => None,
+            AppScreen::Settings {
+                return_to_match: false,
+                ..
+            } => Some(CameraMode::FreeOrbit {
+                yaw_rad: self.orbit_yaw,
+                pitch_rad: 0.24,
+                distance: 8.5,
+            }),
+            AppScreen::Settings {
+                return_to_match: true,
+                ..
+            }
+            | AppScreen::InMatch { .. } => None,
         }
     }
 
@@ -145,7 +195,7 @@ impl UiFlowState {
         self.stat_bar_anim = (self.stat_bar_anim + dt * 3.6).min(1.0);
         self.orbit_yaw = (self.orbit_yaw + dt * 0.14) % std::f32::consts::TAU;
 
-        for i in 0..6 {
+        for i in 0..7 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 16.0, dt);
 
@@ -201,13 +251,58 @@ impl UiFlowState {
 
         match &mut self.screen {
             AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 5) % 6,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 6,
+                NavAction::Up => self.main_cursor = (self.main_cursor + 6) % 7,
+                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 7,
                 NavAction::Confirm => {
                     self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
                 }
                 _ => {}
             },
+            AppScreen::Settings {
+                return_to_match,
+                tab,
+                row_cursor,
+                awaiting_rebind,
+            } => {
+                if awaiting_rebind.is_some() {
+                    if matches!(act, NavAction::Back | NavAction::Pause) {
+                        *awaiting_rebind = None;
+                    }
+                    return;
+                }
+                match act {
+                    NavAction::Left | NavAction::Secondary => {
+                        *tab = (*tab + 3) % 4;
+                        *row_cursor = 0;
+                    }
+                    NavAction::Right => {
+                        *tab = (*tab + 1) % 4;
+                        *row_cursor = 0;
+                    }
+                    NavAction::Up => {
+                        let count = settings_tab_row_count(*tab);
+                        *row_cursor = (*row_cursor + count - 1) % count;
+                    }
+                    NavAction::Down => {
+                        let count = settings_tab_row_count(*tab);
+                        *row_cursor = (*row_cursor + 1) % count;
+                    }
+                    NavAction::Back | NavAction::Pause => {
+                        let to_match = *return_to_match;
+                        if to_match {
+                            self.enter_screen(AppScreen::InMatch {
+                                paused: true,
+                                show_move_list: false,
+                                move_list_player: 0,
+                                pause_cursor: 2,
+                            });
+                        } else {
+                            self.enter_screen(AppScreen::MainMenu);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             AppScreen::CharacterSelect {
                 p1_idx,
                 p2_idx,
@@ -308,10 +403,10 @@ impl UiFlowState {
                     }
                 }
                 NavAction::Up if *paused && !*show_move_list => {
-                    *pause_cursor = (*pause_cursor + 5) % 6;
+                    *pause_cursor = (*pause_cursor + 6) % 7;
                 }
                 NavAction::Down if *paused && !*show_move_list => {
-                    *pause_cursor = (*pause_cursor + 1) % 6;
+                    *pause_cursor = (*pause_cursor + 1) % 7;
                 }
                 NavAction::Left | NavAction::Right | NavAction::Secondary
                     if *paused && *show_move_list =>
@@ -355,7 +450,13 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenReplays);
             }
-            4 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            4 => self.enter_screen(AppScreen::Settings {
+                return_to_match: false,
+                tab: 0,
+                row_cursor: 0,
+                awaiting_rebind: None,
+            }),
+            5 => self.pending_actions.push(UiScreenAction::CycleLocale),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -379,9 +480,15 @@ impl UiFlowState {
                     *show_move_list = true;
                 }
             }
-            2 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
-            3 => self.pending_actions.push(UiScreenAction::CycleLocale),
-            4 => self.enter_screen(AppScreen::MainMenu),
+            2 => self.enter_screen(AppScreen::Settings {
+                return_to_match: true,
+                tab: 0,
+                row_cursor: 0,
+                awaiting_rebind: None,
+            }),
+            3 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
+            4 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            5 => self.enter_screen(AppScreen::MainMenu),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -403,17 +510,33 @@ impl UiFlowState {
         active_mode: SessionMode,
         gamepad_count: usize,
         technical_overlay_open: bool,
+        settings: &mut AppSettings,
+        controls: &mut ControlsConfig,
+        fps_ema: f32,
     ) {
         match self.screen {
             AppScreen::MainMenu => {
-                self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, gamepad_count);
+                self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, gamepad_count, settings);
             }
             AppScreen::CharacterSelect { .. } => {
-                self.draw_character_select(ctx, locale, i18n, pack);
+                self.draw_character_select(ctx, locale, i18n, pack, settings);
+            }
+            AppScreen::Settings { .. } => {
+                self.draw_settings_screen(ctx, locale, i18n, settings, controls);
             }
             AppScreen::InMatch { paused, show_move_list, .. } => {
                 if !technical_overlay_open {
-                    self.draw_combat_hud(ctx, locale, i18n, pack, state, p1_id, p2_id, active_mode);
+                    self.draw_combat_hud(
+                        ctx,
+                        locale,
+                        i18n,
+                        pack,
+                        state,
+                        p1_id,
+                        p2_id,
+                        active_mode,
+                        settings,
+                    );
                 }
                 if paused {
                     if show_move_list {
@@ -423,6 +546,41 @@ impl UiFlowState {
                     }
                 }
             }
+        }
+
+        if settings.video.show_fps && fps_ema > 0.5 {
+            let screen = ctx.content_rect();
+            let ms = 1000.0 / fps_ema.max(1.0);
+            let txt = i18n.format(
+                locale,
+                "settings.fps_counter",
+                &[
+                    ("fps", &format!("{:.0}", fps_ema)),
+                    ("ms", &format!("{:.1}", ms)),
+                ],
+            );
+            fullscreen_overlay_area("kairos_fps_counter", egui::Order::Tooltip)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    let badge = Rect::from_min_size(
+                        Pos2::new(screen.min.x + 14.0, screen.max.y - 34.0),
+                        Vec2::new(152.0, 22.0),
+                    );
+                    draw_chamfered_rect(
+                        ui.painter(),
+                        badge,
+                        4.0,
+                        Color32::from_rgba_unmultiplied(10, 13, 18, 195),
+                        Stroke::new(1.0, HAIRLINE),
+                    );
+                    ui.painter().text(
+                        badge.center(),
+                        Align2::CENTER_CENTER,
+                        txt,
+                        font_mono(10.5),
+                        STAMINA_CYAN,
+                    );
+                });
         }
     }
 
@@ -436,6 +594,7 @@ impl UiFlowState {
         p1_id: &str,
         p2_id: &str,
         gamepad_count: usize,
+        settings: &AppSettings,
     ) {
         let screen = ctx.content_rect();
         let lang = locale.as_code();
@@ -512,11 +671,12 @@ impl UiFlowState {
                 TEXT_MUTED,
             );
 
-            let items: [(&str, Option<String>, Color32); 6] = [
+            let items: [(&str, Option<String>, Color32); 7] = [
                 (i18n.get(locale, "menu.play_local"), None, p1_accent),
                 (i18n.get(locale, "menu.training_mode"), None, STAMINA_CYAN),
                 (i18n.get(locale, "menu.online_p2p"), None, P1_DEFAULT_ACCENT),
                 (i18n.get(locale, "menu.replays"), None, TEXT_PRIMARY),
+                (i18n.get(locale, "menu.settings"), None, STAMINA_CYAN),
                 (
                     i18n.get(locale, "menu.language"),
                     Some(lang.to_uppercase()),
@@ -526,14 +686,14 @@ impl UiFlowState {
             ];
 
             let btn_w = 340.0_f32.min(screen.width() * 0.36);
-            let btn_h = 50.0;
-            let start_y = (screen.min.y + 185.0).min(screen.center().y - 160.0);
+            let btn_h = 46.0;
+            let start_y = (screen.min.y + 168.0).min(screen.center().y - 190.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
             for (i, (label, sub, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 10.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 9.0)),
                     Vec2::new(btn_w, btn_h),
                 );
                 let (clicked, hovered) = draw_menu_button(
@@ -561,16 +721,18 @@ impl UiFlowState {
                 self.trigger_main_menu_item(c, pack, p1_id, p2_id);
             }
 
-            let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 46.0), screen.max);
-            draw_footer_hints(
-                ui.painter(),
-                footer,
-                &[
-                    ("WASD / DPAD", i18n.get(locale, "nav.move_cursor")),
-                    ("ENTER / A", i18n.get(locale, "nav.confirm")),
-                    ("F9", i18n.get(locale, "nav.cycle_lang")),
-                ],
-            );
+            if settings.hud.show_footer_hints {
+                let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 46.0), screen.max);
+                draw_footer_hints(
+                    ui.painter(),
+                    footer,
+                    &[
+                        ("WASD / DPAD", i18n.get(locale, "nav.move_cursor")),
+                        ("ENTER / A", i18n.get(locale, "nav.confirm")),
+                        ("F9", i18n.get(locale, "nav.cycle_lang")),
+                    ],
+                );
+            }
         });
     }
 
@@ -580,6 +742,7 @@ impl UiFlowState {
         locale: Locale,
         i18n: &I18n,
         pack: &BaseModPack,
+        settings: &AppSettings,
     ) {
         let fighter_ids: Vec<String> = pack.fighter_ids().into_iter().map(str::to_owned).collect();
         if fighter_ids.is_empty() {
@@ -868,17 +1031,19 @@ impl UiFlowState {
                 go_back = true;
             }
 
-            let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 46.0), screen.max);
-            draw_footer_hints(
-                ui.painter(),
-                footer,
-                &[
-                    ("A / D", i18n.get(locale, "nav.move_cursor")),
-                    ("W / S", i18n.get(locale, "nav.switch_side")),
-                    ("ENTER / J", i18n.get(locale, "nav.confirm")),
-                    ("ESC / L", i18n.get(locale, "nav.back")),
-                ],
-            );
+            if settings.hud.show_footer_hints {
+                let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 46.0), screen.max);
+                draw_footer_hints(
+                    ui.painter(),
+                    footer,
+                    &[
+                        ("A / D", i18n.get(locale, "nav.move_cursor")),
+                        ("W / S", i18n.get(locale, "nav.switch_side")),
+                        ("ENTER / J", i18n.get(locale, "nav.confirm")),
+                        ("ESC / L", i18n.get(locale, "nav.back")),
+                    ],
+                );
+            }
         });
 
         if preview_dirty {
@@ -927,6 +1092,7 @@ impl UiFlowState {
         p1_id: &str,
         p2_id: &str,
         active_mode: SessionMode,
+        settings: &AppSettings,
     ) {
         let screen = ctx.content_rect();
         let lang = locale.as_code();
@@ -974,11 +1140,11 @@ impl UiFlowState {
                 let center_x = screen.center().x;
                 let top_y = screen.min.y + 18.0;
 
-                // Center match timer / mode box
-                let clock_w = 108.0;
+                let hud_scale = settings.hud.hud_scale.clamp(0.80, 1.25);
+                let clock_w = 108.0 * hud_scale;
                 let clock_rect = Rect::from_center_size(
-                    Pos2::new(center_x, top_y + 22.0),
-                    Vec2::new(clock_w, 50.0),
+                    Pos2::new(center_x, top_y + 22.0 * hud_scale),
+                    Vec2::new(clock_w, 50.0 * hud_scale),
                 );
                 draw_chamfered_rect(
                     painter,
@@ -989,10 +1155,10 @@ impl UiFlowState {
                 );
                 let secs = (state.frame / 60).min(999);
                 painter.text(
-                    Pos2::new(clock_rect.center().x, clock_rect.min.y + 20.0),
+                    Pos2::new(clock_rect.center().x, clock_rect.min.y + 20.0 * hud_scale),
                     Align2::CENTER_CENTER,
                     format!("{secs:02}"),
-                    font_display(26.0),
+                    font_display(26.0 * hud_scale),
                     TEXT_PRIMARY,
                 );
                 let mode_tag = match active_mode {
@@ -1004,26 +1170,30 @@ impl UiFlowState {
                     SessionMode::Local => i18n.get(locale, "hud.round_label"),
                 };
                 painter.text(
-                    Pos2::new(clock_rect.center().x, clock_rect.max.y - 10.0),
+                    Pos2::new(clock_rect.center().x, clock_rect.max.y - 10.0 * hud_scale),
                     Align2::CENTER_CENTER,
                     mode_tag,
-                    font_mono(9.0),
+                    font_mono(9.0 * hud_scale),
                     TEXT_MUTED,
                 );
 
-                let bar_w = ((screen.width() - clock_w - 110.0) * 0.5).clamp(180.0, 460.0);
+                let bar_w = (((screen.width() - clock_w - 110.0) * 0.5) * hud_scale.min(1.08))
+                    .clamp(180.0, 480.0);
                 // P1 left side
                 let p1_x = center_x - clock_w * 0.5 - 16.0 - bar_w;
                 painter.text(
                     Pos2::new(p1_x, top_y),
                     Align2::LEFT_TOP,
                     pack.fighter_display_name_for(p1_id, lang).to_uppercase(),
-                    font_display(18.0),
+                    font_display(18.0 * hud_scale),
                     p1_accent,
                 );
                 draw_health_bar(
                     painter,
-                    Rect::from_min_size(Pos2::new(p1_x, top_y + 24.0), Vec2::new(bar_w, 22.0)),
+                    Rect::from_min_size(
+                        Pos2::new(p1_x, top_y + 24.0 * hud_scale),
+                        Vec2::new(bar_w, 22.0 * hud_scale),
+                    ),
                     p1_hp,
                     p1_trail,
                     p1_accent,
@@ -1031,7 +1201,10 @@ impl UiFlowState {
                 );
                 draw_resource_bar(
                     painter,
-                    Rect::from_min_size(Pos2::new(p1_x, top_y + 52.0), Vec2::new(bar_w * 0.68, 12.0)),
+                    Rect::from_min_size(
+                        Pos2::new(p1_x, top_y + 52.0 * hud_scale),
+                        Vec2::new(bar_w * 0.68, 12.0 * hud_scale),
+                    ),
                     p1_stm,
                     STAMINA_CYAN,
                     Some(i18n.get(locale, "hud.stamina_label")),
@@ -1040,8 +1213,8 @@ impl UiFlowState {
                 draw_resource_bar(
                     painter,
                     Rect::from_min_size(
-                        Pos2::new(p1_x + bar_w * 0.70, top_y + 52.0),
-                        Vec2::new(bar_w * 0.30, 12.0),
+                        Pos2::new(p1_x + bar_w * 0.70, top_y + 52.0 * hud_scale),
+                        Vec2::new(bar_w * 0.30, 12.0 * hud_scale),
                     ),
                     p1_grd,
                     GUARD_AMBER,
@@ -1055,12 +1228,15 @@ impl UiFlowState {
                     Pos2::new(p2_x + bar_w, top_y),
                     Align2::RIGHT_TOP,
                     pack.fighter_display_name_for(p2_id, lang).to_uppercase(),
-                    font_display(18.0),
+                    font_display(18.0 * hud_scale),
                     p2_accent,
                 );
                 draw_health_bar(
                     painter,
-                    Rect::from_min_size(Pos2::new(p2_x, top_y + 24.0), Vec2::new(bar_w, 22.0)),
+                    Rect::from_min_size(
+                        Pos2::new(p2_x, top_y + 24.0 * hud_scale),
+                        Vec2::new(bar_w, 22.0 * hud_scale),
+                    ),
                     p2_hp,
                     p2_trail,
                     p2_accent,
@@ -1068,7 +1244,10 @@ impl UiFlowState {
                 );
                 draw_resource_bar(
                     painter,
-                    Rect::from_min_size(Pos2::new(p2_x, top_y + 52.0), Vec2::new(bar_w * 0.30, 12.0)),
+                    Rect::from_min_size(
+                        Pos2::new(p2_x, top_y + 52.0 * hud_scale),
+                        Vec2::new(bar_w * 0.30, 12.0 * hud_scale),
+                    ),
                     p2_grd,
                     GUARD_AMBER,
                     Some(i18n.get(locale, "hud.guard_label")),
@@ -1077,8 +1256,8 @@ impl UiFlowState {
                 draw_resource_bar(
                     painter,
                     Rect::from_min_size(
-                        Pos2::new(p2_x + bar_w * 0.32, top_y + 52.0),
-                        Vec2::new(bar_w * 0.68, 12.0),
+                        Pos2::new(p2_x + bar_w * 0.32, top_y + 52.0 * hud_scale),
+                        Vec2::new(bar_w * 0.68, 12.0 * hud_scale),
                     ),
                     p2_stm,
                     STAMINA_CYAN,
@@ -1087,13 +1266,15 @@ impl UiFlowState {
                 );
 
                 // Subtle bottom pause hint
-                painter.text(
-                    Pos2::new(screen.max.x - 24.0, screen.max.y - 16.0),
-                    Align2::RIGHT_BOTTOM,
-                    i18n.get(locale, "hud.pause_hint"),
-                    font_mono(10.5),
-                    with_alpha(TEXT_MUTED, 190),
-                );
+                if settings.hud.show_footer_hints {
+                    painter.text(
+                        Pos2::new(screen.max.x - 24.0, screen.max.y - 16.0),
+                        Align2::RIGHT_BOTTOM,
+                        i18n.get(locale, "hud.pause_hint"),
+                        font_mono(10.5),
+                        with_alpha(TEXT_MUTED, 190),
+                    );
+                }
             });
     }
 
@@ -1120,7 +1301,7 @@ impl UiFlowState {
             draw_vignette_scrim(painter, screen, false, 0.85);
 
             let panel_w = 380.0_f32.min(screen.width() * 0.82);
-            let panel_h = 446.0;
+            let panel_h = 492.0;
             let panel = Rect::from_center_size(screen.center(), Vec2::new(panel_w, panel_h));
             draw_chamfered_rect(
                 painter,
@@ -1144,9 +1325,10 @@ impl UiFlowState {
                 Stroke::new(1.0, accent),
             );
 
-            let items: [(&str, Option<String>, Color32); 6] = [
+            let items: [(&str, Option<String>, Color32); 7] = [
                 (i18n.get(locale, "pause.resume"), None, accent),
                 (i18n.get(locale, "pause.move_list"), None, STAMINA_CYAN),
+                (i18n.get(locale, "pause.settings"), None, STAMINA_CYAN),
                 (i18n.get(locale, "pause.fighter_select"), None, P2_DEFAULT_ACCENT),
                 (
                     i18n.get(locale, "pause.language"),
@@ -1161,8 +1343,8 @@ impl UiFlowState {
             let mut hovered = None;
             for (i, (lbl, sub, col)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(panel.min.x + 24.0, panel.min.y + 80.0 + (i as f32) * 56.0),
-                    Vec2::new(panel_w - 48.0, 46.0),
+                    Pos2::new(panel.min.x + 24.0, panel.min.y + 78.0 + (i as f32) * 54.0),
+                    Vec2::new(panel_w - 48.0, 44.0),
                 );
                 let (c, h) = draw_menu_button(
                     ui,
@@ -1435,6 +1617,558 @@ impl UiFlowState {
             }
         }
     }
+
+    fn draw_settings_screen(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        settings: &mut AppSettings,
+        controls: &mut ControlsConfig,
+    ) {
+        let (return_to_match, mut tab, mut row_cursor, mut awaiting_rebind) = match self.screen {
+            AppScreen::Settings {
+                return_to_match,
+                tab,
+                row_cursor,
+                awaiting_rebind,
+            } => (return_to_match, tab.min(3), row_cursor, awaiting_rebind),
+            _ => return,
+        };
+
+        let screen = ctx.content_rect();
+        let accent = P1_DEFAULT_ACCENT;
+        let mut settings_dirty = false;
+        let mut controls_dirty = false;
+        let mut close_settings = false;
+
+        fullscreen_overlay_area("kairos_settings_screen", egui::Order::Foreground).show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            draw_vignette_scrim(ui.painter(), screen, false, 0.88);
+
+            let modal_w = (screen.width() * 0.86).clamp(620.0, 980.0);
+            let modal_h = (screen.height() * 0.84).clamp(460.0, 660.0);
+            let modal = Rect::from_center_size(screen.center(), Vec2::new(modal_w, modal_h));
+            draw_chamfered_rect(
+                ui.painter(),
+                modal,
+                16.0,
+                BG_PANEL,
+                Stroke::new(1.5, HAIRLINE_BRIGHT),
+            );
+
+            ui.painter().text(
+                Pos2::new(modal.min.x + 28.0, modal.min.y + 22.0),
+                Align2::LEFT_TOP,
+                i18n.get(locale, "settings.title"),
+                font_display(28.0),
+                TEXT_PRIMARY,
+            );
+            ui.painter().text(
+                Pos2::new(modal.min.x + 28.0, modal.min.y + 54.0),
+                Align2::LEFT_TOP,
+                i18n.get(locale, "settings.subtitle"),
+                font_mono(11.0),
+                TEXT_MUTED,
+            );
+
+            let tab_keys = [
+                "settings.tab_video",
+                "settings.tab_audio",
+                "settings.tab_interface",
+                "settings.tab_controls",
+            ];
+            let tab_gap = 8.0;
+            let tab_w = ((modal_w - 56.0 - tab_gap * 3.0) / 4.0).max(110.0);
+            for (ti, key) in tab_keys.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    Pos2::new(modal.min.x + 28.0 + (ti as f32) * (tab_w + tab_gap), modal.min.y + 82.0),
+                    Vec2::new(tab_w, 34.0),
+                );
+                let active = tab == ti;
+                let resp = ui.interact(
+                    rect,
+                    ui.make_persistent_id(format!("set_tab_{ti}")),
+                    Sense::click(),
+                );
+                draw_chamfered_rect(
+                    ui.painter(),
+                    rect,
+                    6.0,
+                    if active { accent } else { BG_PANEL_ELEVATED },
+                    Stroke::new(1.0, if active || resp.hovered() { accent } else { HAIRLINE }),
+                );
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    i18n.get(locale, key),
+                    font_mono(12.0),
+                    if active { TEXT_DARK } else { TEXT_PRIMARY },
+                );
+                if resp.clicked() {
+                    tab = ti;
+                    row_cursor = 0;
+                    awaiting_rebind = None;
+                }
+            }
+
+            let body_top = modal.min.y + 132.0;
+            let row_w = modal_w - 56.0;
+            let on_lbl = i18n.get(locale, "settings.on");
+            let off_lbl = i18n.get(locale, "settings.off");
+
+            match tab {
+                0 => {
+                    let row_h = 44.0;
+                    let step = 52.0;
+                    let win_val = i18n.get(locale, settings.video.window_mode.i18n_key());
+                    let (d, h) = draw_stepper_row(
+                        ui,
+                        "sv_win",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.window_mode"),
+                        win_val,
+                        row_cursor == 0,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 0;
+                    }
+                    if d != 0 {
+                        settings.video.window_mode = if d > 0 {
+                            settings.video.window_mode.next()
+                        } else {
+                            settings.video.window_mode.prev()
+                        };
+                        settings_dirty = true;
+                    }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "sv_vsync",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.vsync"),
+                        settings.video.vsync,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 1,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 1;
+                    }
+                    if t {
+                        settings.video.vsync = !settings.video.vsync;
+                        settings_dirty = true;
+                    }
+
+                    let fps_val = i18n.get(locale, settings.video.fps_limit.i18n_key());
+                    let (d, h) = draw_stepper_row(
+                        ui,
+                        "sv_fps",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 2.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.fps_limit"),
+                        fps_val,
+                        row_cursor == 2,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 2;
+                    }
+                    if d != 0 {
+                        settings.video.fps_limit = if d > 0 {
+                            settings.video.fps_limit.next()
+                        } else {
+                            settings.video.fps_limit.prev()
+                        };
+                        settings_dirty = true;
+                    }
+
+                    let qual_val = i18n.get(locale, settings.video.quality.i18n_key());
+                    let (d, h) = draw_stepper_row(
+                        ui,
+                        "sv_qual",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 3.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.quality"),
+                        qual_val,
+                        row_cursor == 3,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 3;
+                    }
+                    if d != 0 {
+                        settings.video.quality = if d > 0 {
+                            settings.video.quality.next()
+                        } else {
+                            settings.video.quality.prev()
+                        };
+                        settings_dirty = true;
+                    }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "sv_showfps",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 4.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.show_fps"),
+                        settings.video.show_fps,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 4,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 4;
+                    }
+                    if t {
+                        settings.video.show_fps = !settings.video.show_fps;
+                        settings_dirty = true;
+                    }
+                }
+                1 => {
+                    let row_h = 44.0;
+                    let step = 52.0;
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "sa_master",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.master_vol"),
+                        settings.audio.master_volume as f32 / 100.0,
+                        &format!("{}%", settings.audio.master_volume),
+                        row_cursor == 0,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 0;
+                    }
+                    if let Some(v) = u {
+                        settings.audio.master_volume = (v * 100.0).round() as u8;
+                        settings_dirty = true;
+                    }
+
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "sa_sfx",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.sfx_vol"),
+                        settings.audio.sfx_volume as f32 / 100.0,
+                        &format!("{}%", settings.audio.sfx_volume),
+                        row_cursor == 1,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 1;
+                    }
+                    if let Some(v) = u {
+                        settings.audio.sfx_volume = (v * 100.0).round() as u8;
+                        settings_dirty = true;
+                    }
+
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "sa_bgm",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 2.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.bgm_vol"),
+                        settings.audio.bgm_volume as f32 / 100.0,
+                        &format!("{}%", settings.audio.bgm_volume),
+                        row_cursor == 2,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 2;
+                    }
+                    if let Some(v) = u {
+                        settings.audio.bgm_volume = (v * 100.0).round() as u8;
+                        settings_dirty = true;
+                    }
+
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "sa_ui",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 3.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.ui_vol"),
+                        settings.audio.ui_volume as f32 / 100.0,
+                        &format!("{}%", settings.audio.ui_volume),
+                        row_cursor == 3,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 3;
+                    }
+                    if let Some(v) = u {
+                        settings.audio.ui_volume = (v * 100.0).round() as u8;
+                        settings_dirty = true;
+                    }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "sa_mute",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 4.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.mute_unfocused"),
+                        settings.audio.mute_unfocused,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 4,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 4;
+                    }
+                    if t {
+                        settings.audio.mute_unfocused = !settings.audio.mute_unfocused;
+                        settings_dirty = true;
+                    }
+                }
+                2 => {
+                    let row_h = 44.0;
+                    let step = 52.0;
+                    let (d, h) = draw_stepper_row(
+                        ui,
+                        "si_lang",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.language"),
+                        &locale.as_code().to_uppercase(),
+                        row_cursor == 0,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 0;
+                    }
+                    if d != 0 {
+                        self.pending_actions.push(UiScreenAction::CycleLocale);
+                        settings_dirty = true;
+                    }
+
+                    let hud_norm = ((settings.hud.hud_scale - 0.80) / 0.45).clamp(0.0, 1.0);
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "si_scale",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.hud_scale"),
+                        hud_norm,
+                        &format!("{:.0}%", settings.hud.hud_scale * 100.0),
+                        row_cursor == 1,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 1;
+                    }
+                    if let Some(v) = u {
+                        settings.hud.hud_scale = 0.80 + v * 0.45;
+                        settings_dirty = true;
+                    }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "si_hints",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 2.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.show_footer_hints"),
+                        settings.hud.show_footer_hints,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 2,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 2;
+                    }
+                    if t {
+                        settings.hud.show_footer_hints = !settings.hud.show_footer_hints;
+                        settings_dirty = true;
+                    }
+
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "si_shake",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 3.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.camera_shake"),
+                        settings.hud.camera_shake_intensity as f32 / 100.0,
+                        &format!("{}%", settings.hud.camera_shake_intensity),
+                        row_cursor == 3,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 3;
+                    }
+                    if let Some(v) = u {
+                        settings.hud.camera_shake_intensity = (v * 100.0).round() as u8;
+                        settings_dirty = true;
+                    }
+                }
+                _ => {
+                    let top_h = 34.0;
+                    let half_w = (row_w - 12.0) * 0.5;
+                    let sens_norm = ((controls.mouse_sensitivity - 0.1) / 2.9).clamp(0.0, 1.0);
+                    let (u, h) = draw_slider_row(
+                        ui,
+                        "sc_sens",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(row_w, top_h)),
+                        i18n.get(locale, "controls.mouse_sens"),
+                        sens_norm,
+                        &format!("{:.2}x", controls.mouse_sensitivity),
+                        row_cursor == 0,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 0;
+                    }
+                    if let Some(v) = u {
+                        controls.mouse_sensitivity = 0.1 + v * 2.9;
+                        controls_dirty = true;
+                    }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "sc_invy",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + 40.0), Vec2::new(half_w, top_h)),
+                        i18n.get(locale, "controls.invert_y"),
+                        controls.invert_mouse_y,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 1,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 1;
+                    }
+                    if t {
+                        controls.invert_mouse_y = !controls.invert_mouse_y;
+                        controls_dirty = true;
+                    }
+
+                    let (d, h) = draw_stepper_row(
+                        ui,
+                        "sc_rmb",
+                        Rect::from_min_size(
+                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top + 40.0),
+                            Vec2::new(half_w, top_h),
+                        ),
+                        i18n.get(locale, "controls.rmb_mode"),
+                        i18n.get(locale, controls.rmb_mode.i18n_key()),
+                        row_cursor == 2,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 2;
+                    }
+                    if d != 0 {
+                        controls.rmb_mode = controls.rmb_mode.toggle();
+                        controls_dirty = true;
+                    }
+
+                    let bind_top = body_top + 84.0;
+                    let bind_h = 30.0;
+                    let bind_step = 34.0;
+                    for (idx, act) in ControlAction::ALL.iter().enumerate() {
+                        let col = idx % 2;
+                        let row = idx / 2;
+                        let x = modal.min.x + 28.0 + (col as f32) * (half_w + 12.0);
+                        let y = bind_top + (row as f32) * bind_step;
+                        let is_await = awaiting_rebind == Some(*act);
+                        let lbl = if is_await {
+                            i18n.get(locale, "controls.press_any").to_owned()
+                        } else {
+                            controls
+                                .binding_for(*act)
+                                .map(InputBinding::short_label)
+                                .unwrap_or_else(|| "-".to_owned())
+                        };
+                        let (c, h) = draw_keybind_row(
+                            ui,
+                            &format!("sc_bind_{idx}"),
+                            Rect::from_min_size(Pos2::new(x, y), Vec2::new(half_w, bind_h)),
+                            i18n.get(locale, act.i18n_key()),
+                            &lbl,
+                            is_await,
+                            row_cursor == idx + 3,
+                            accent,
+                        );
+                        if h {
+                            row_cursor = idx + 3;
+                        }
+                        if c {
+                            awaiting_rebind = Some(*act);
+                        }
+                    }
+                }
+            }
+
+            let restore_rect = Rect::from_min_size(
+                Pos2::new(modal.min.x + 28.0, modal.max.y - 54.0),
+                Vec2::new(220.0, 38.0),
+            );
+            let (rest_click, _) = draw_menu_button(
+                ui,
+                "set_restore",
+                restore_rect,
+                i18n.get(locale, "settings.restore_defaults"),
+                None,
+                false,
+                0.0,
+                GUARD_AMBER,
+            );
+            if rest_click {
+                settings.restore_defaults();
+                controls.restore_defaults();
+                awaiting_rebind = None;
+                settings_dirty = true;
+                controls_dirty = true;
+            }
+
+            let back_rect = Rect::from_min_size(
+                Pos2::new(modal.max.x - 196.0, modal.max.y - 54.0),
+                Vec2::new(168.0, 38.0),
+            );
+            let (back_click, _) = draw_menu_button(
+                ui,
+                "set_back",
+                back_rect,
+                i18n.get(locale, "nav.back"),
+                None,
+                true,
+                1.0,
+                accent,
+            );
+            if back_click {
+                close_settings = true;
+            }
+        });
+
+        if settings_dirty {
+            self.pending_actions.push(UiScreenAction::SaveSettings);
+        }
+        if controls_dirty {
+            self.pending_actions.push(UiScreenAction::SaveControls);
+        }
+        if close_settings {
+            if return_to_match {
+                self.enter_screen(AppScreen::InMatch {
+                    paused: true,
+                    show_move_list: false,
+                    move_list_player: 0,
+                    pause_cursor: 2,
+                });
+            } else {
+                self.enter_screen(AppScreen::MainMenu);
+            }
+        } else {
+            self.screen = AppScreen::Settings {
+                return_to_match,
+                tab,
+                row_cursor,
+                awaiting_rebind,
+            };
+        }
+    }
+}
+
+const fn settings_tab_row_count(tab: usize) -> usize {
+    match tab {
+        0 => 5,
+        1 => 5,
+        2 => 4,
+        _ => 17,
+    }
 }
 
 #[cfg(test)]
@@ -1477,6 +2211,8 @@ mod tests {
         // Render all 3 states through egui context and confirm clean TexturesDelta lifecycle.
         let ctx = egui::Context::default();
         crate::ui_theme::configure_theme_and_fonts(&ctx);
+        let mut settings = AppSettings::default();
+        let mut controls = ControlsConfig::default();
         for screen in [
             AppScreen::MainMenu,
             AppScreen::CharacterSelect {
@@ -1485,6 +2221,12 @@ mod tests {
                 p1_ready: true,
                 p2_ready: false,
                 active_slot: 1,
+            },
+            AppScreen::Settings {
+                return_to_match: false,
+                tab: 3,
+                row_cursor: 0,
+                awaiting_rebind: None,
             },
             AppScreen::InMatch {
                 paused: true,
@@ -1508,6 +2250,9 @@ mod tests {
                     SessionMode::Local,
                     0,
                     false,
+                    &mut settings,
+                    &mut controls,
+                    120.0,
                 );
             });
             out.textures_delta.clear();

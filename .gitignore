@@ -7,5 +7,7 @@
 /site/*.tsbuildinfo
 /replays/*.krep
 /reports/desync_*/
+/settings.toml
+/controls.toml
 **/*.rs.bk
 .DS_Store

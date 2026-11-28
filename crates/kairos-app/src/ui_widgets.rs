@@ -430,3 +430,254 @@ pub fn draw_footer_hints(painter: &egui::Painter, bar: Rect, hints: &[(&str, &st
         }
     }
 }
+
+/// Interactive Swiss-Brutalist settings row with `< value >` stepper controls.
+/// Returns `-1` (prev), `1` (next), or `0` (unchanged), plus `hovered`.
+pub fn draw_stepper_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    rect: Rect,
+    label: &str,
+    value_label: &str,
+    focused: bool,
+    accent: Color32,
+) -> (i8, bool) {
+    let row_resp = ui.interact(rect, ui.make_persistent_id(format!("{id}_row")), Sense::hover());
+    draw_row_bg(ui.painter(), rect, focused, accent);
+    ui.painter().text(
+        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font_body(14.5),
+        TEXT_PRIMARY,
+    );
+
+    let ctrl_w = 210.0_f32.min(rect.width() * 0.44);
+    let ctrl_rect = Rect::from_min_size(
+        Pos2::new(rect.max.x - ctrl_w - 12.0, rect.min.y + 6.0),
+        Vec2::new(ctrl_w, rect.height() - 12.0),
+    );
+    let left_rect = Rect::from_min_size(ctrl_rect.min, Vec2::new(32.0, ctrl_rect.height()));
+    let right_rect = Rect::from_min_size(
+        Pos2::new(ctrl_rect.max.x - 32.0, ctrl_rect.min.y),
+        Vec2::new(32.0, ctrl_rect.height()),
+    );
+    let mid_rect = Rect::from_min_max(
+        Pos2::new(left_rect.max.x + 4.0, ctrl_rect.min.y),
+        Pos2::new(right_rect.min.x - 4.0, ctrl_rect.max.y),
+    );
+
+    let l_resp = ui.interact(left_rect, ui.make_persistent_id(format!("{id}_prev")), Sense::click());
+    let r_resp = ui.interact(right_rect, ui.make_persistent_id(format!("{id}_next")), Sense::click());
+    let m_resp = ui.interact(mid_rect, ui.make_persistent_id(format!("{id}_mid")), Sense::click());
+
+    for (box_r, txt, hot) in [
+        (left_rect, "<", l_resp.hovered()),
+        (right_rect, ">", r_resp.hovered()),
+    ] {
+        draw_chamfered_rect(
+            ui.painter(),
+            box_r,
+            4.0,
+            if hot { accent } else { BG_PANEL_ELEVATED },
+            Stroke::new(1.0, if hot { accent } else { HAIRLINE }),
+        );
+        ui.painter().text(
+            box_r.center(),
+            Align2::CENTER_CENTER,
+            txt,
+            font_mono(13.0),
+            if hot { TEXT_DARK } else { TEXT_PRIMARY },
+        );
+    }
+
+    draw_chamfered_rect(
+        ui.painter(),
+        mid_rect,
+        4.0,
+        BG_BAR_TRACK,
+        Stroke::new(1.0, if focused { accent } else { HAIRLINE }),
+    );
+    ui.painter().text(
+        mid_rect.center(),
+        Align2::CENTER_CENTER,
+        value_label,
+        font_mono(12.5),
+        TEXT_PRIMARY,
+    );
+
+    let delta = if l_resp.clicked() {
+        -1
+    } else if r_resp.clicked() || m_resp.clicked() {
+        1
+    } else {
+        0
+    };
+    let hovered = row_resp.hovered() || l_resp.hovered() || r_resp.hovered() || m_resp.hovered();
+    (delta, hovered)
+}
+
+/// Interactive Swiss-Brutalist toggle row (`ON` / `OFF`). Returns `(toggled, hovered)`.
+pub fn draw_toggle_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    rect: Rect,
+    label: &str,
+    enabled: bool,
+    on_label: &str,
+    off_label: &str,
+    focused: bool,
+    accent: Color32,
+) -> (bool, bool) {
+    let resp = ui.interact(rect, ui.make_persistent_id(id), Sense::click());
+    draw_row_bg(ui.painter(), rect, focused, accent);
+    ui.painter().text(
+        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font_body(14.5),
+        TEXT_PRIMARY,
+    );
+
+    let pill = Rect::from_min_size(
+        Pos2::new(rect.max.x - 114.0, rect.min.y + 6.0),
+        Vec2::new(102.0, rect.height() - 12.0),
+    );
+    draw_chamfered_rect(
+        ui.painter(),
+        pill,
+        5.0,
+        if enabled { accent } else { BG_PANEL_ELEVATED },
+        Stroke::new(1.0, if enabled { accent } else { HAIRLINE }),
+    );
+    ui.painter().text(
+        pill.center(),
+        Align2::CENTER_CENTER,
+        if enabled { on_label } else { off_label },
+        font_mono(12.0),
+        if enabled { TEXT_DARK } else { TEXT_MUTED },
+    );
+
+    (resp.clicked(), resp.hovered())
+}
+
+/// Interactive horizontal slider row for `0.0..=1.0` normalized value.
+/// Returns `(Option<new_norm>, hovered)`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_slider_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    rect: Rect,
+    label: &str,
+    norm: f32,
+    value_label: &str,
+    focused: bool,
+    accent: Color32,
+) -> (Option<f32>, bool) {
+    let row_resp = ui.interact(rect, ui.make_persistent_id(format!("{id}_row")), Sense::hover());
+    draw_row_bg(ui.painter(), rect, focused, accent);
+    ui.painter().text(
+        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font_body(14.5),
+        TEXT_PRIMARY,
+    );
+
+    let bar_w = 190.0_f32.min(rect.width() * 0.36);
+    let track = Rect::from_min_size(
+        Pos2::new(rect.max.x - bar_w - 76.0, rect.center().y - 6.0),
+        Vec2::new(bar_w, 12.0),
+    );
+    let drag_rect = track.expand2(Vec2::new(0.0, 8.0));
+    let drag_resp = ui.interact(
+        drag_rect,
+        ui.make_persistent_id(format!("{id}_drag")),
+        Sense::click_and_drag(),
+    );
+
+    draw_skewed_bar(
+        ui.painter(),
+        track,
+        4.0,
+        norm,
+        BG_BAR_TRACK,
+        accent,
+        if focused { accent } else { HAIRLINE },
+        false,
+    );
+    ui.painter().text(
+        Pos2::new(rect.max.x - 14.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        value_label,
+        font_mono(12.5),
+        TEXT_PRIMARY,
+    );
+
+    let updated = if (drag_resp.dragged() || drag_resp.clicked())
+        && let Some(ptr) = drag_resp.interact_pointer_pos()
+    {
+        Some(((ptr.x - track.min.x) / track.width().max(1.0)).clamp(0.0, 1.0))
+    } else {
+        None
+    };
+
+    (updated, row_resp.hovered() || drag_resp.hovered())
+}
+
+/// Interactive keybind pill row (`[W]` / `[LMB]` / `[PRESS KEY...]`). Returns `(clicked, hovered)`.
+pub fn draw_keybind_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    rect: Rect,
+    label: &str,
+    binding_label: &str,
+    awaiting: bool,
+    focused: bool,
+    accent: Color32,
+) -> (bool, bool) {
+    let resp = ui.interact(rect, ui.make_persistent_id(id), Sense::click());
+    draw_row_bg(ui.painter(), rect, focused || awaiting, accent);
+    ui.painter().text(
+        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font_body(14.0),
+        TEXT_PRIMARY,
+    );
+
+    let pill = Rect::from_min_size(
+        Pos2::new(rect.max.x - 166.0, rect.min.y + 4.0),
+        Vec2::new(154.0, rect.height() - 8.0),
+    );
+    draw_chamfered_rect(
+        ui.painter(),
+        pill,
+        5.0,
+        if awaiting { accent } else { BG_PANEL_ELEVATED },
+        Stroke::new(1.0, if awaiting || focused { accent } else { HAIRLINE }),
+    );
+    ui.painter().text(
+        pill.center(),
+        Align2::CENTER_CENTER,
+        binding_label,
+        font_mono(11.5),
+        if awaiting { TEXT_DARK } else { TEXT_PRIMARY },
+    );
+
+    (resp.clicked(), resp.hovered())
+}
+
+fn draw_row_bg(painter: &egui::Painter, rect: Rect, focused: bool, accent: Color32) {
+    draw_chamfered_rect(
+        painter,
+        rect,
+        6.0,
+        if focused {
+            mix_color(BG_PANEL_ELEVATED, accent, 0.14)
+        } else {
+            Color32::from_rgba_unmultiplied(16, 20, 28, 195)
+        },
+        Stroke::new(1.0, if focused { accent } else { HAIRLINE }),
+    );
+}

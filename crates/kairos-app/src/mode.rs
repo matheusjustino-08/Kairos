@@ -9,7 +9,7 @@ use kairos_net::{
 };
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
-use kairos_sim::{GameState, RawInput, SimConfig};
+use kairos_sim::{GameState, RawInput, SimConfig, SimEvent};
 
 use crate::editor::EditorState;
 use crate::fighter_select::FighterSelectUi;
@@ -247,10 +247,10 @@ impl SessionCoordinator {
         mut inputs: [RawInput; 2],
         locale: Locale,
         i18n: &I18n,
-    ) {
+    ) -> Vec<SimEvent> {
         match self.active_mode() {
             SessionMode::Online => {
-                let _ = self.online.poll_and_step(inputs[0]);
+                let events = self.online.poll_and_step(inputs[0]);
                 if let Some(desync) = self.online.detected_desync.take() {
                     let tag = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
@@ -271,20 +271,23 @@ impl SessionCoordinator {
                         },
                     );
                 }
+                events
             }
             SessionMode::Replay => {
                 if let Some(player) = &mut self.replay_ui.player {
                     player.step_playback();
                 }
+                Vec::new()
             }
             SessionMode::ReplayTakeover => {
                 if let Some(player) = &mut self.replay_ui.player {
                     player.step_takeover(inputs[0]);
                 }
+                Vec::new()
             }
             SessionMode::Local => {
                 inputs[1] = self.training.resolve_p2_input(inputs[1]);
-                self.runner.step(inputs).unwrap_or_else(|err| {
+                let events = self.runner.step(inputs).unwrap_or_else(|err| {
                     panic!(
                         "{}",
                         i18n.format(locale, "errors.desync_detected", &[("err", &err.to_string())])
@@ -292,6 +295,7 @@ impl SessionCoordinator {
                 });
                 self.training
                     .observe_frame(&self.runner.state, &self.runner.cfg);
+                events
             }
         }
     }
@@ -462,10 +466,9 @@ impl SessionCoordinator {
         mut renderer: Option<&mut WireframeRenderer>,
         locale: Locale,
         i18n: &I18n,
-    ) -> (ShortcutOutcome, bool) {
+    ) -> UiActionBatch {
         let actions = self.ui_flow.drain_actions();
-        let mut outcome = ShortcutOutcome::None;
-        let mut title_dirty = false;
+        let mut batch = UiActionBatch::default();
         for action in actions {
             match action {
                 UiScreenAction::None => {}
@@ -473,7 +476,7 @@ impl SessionCoordinator {
                     self.fighter_select.p1_id = p1_id;
                     self.fighter_select.p2_id = p2_id;
                     self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
-                    title_dirty = true;
+                    batch.title_dirty = true;
                 }
                 UiScreenAction::EnterMatch {
                     p1_id,
@@ -488,7 +491,7 @@ impl SessionCoordinator {
                     self.net_ui.open = false;
                     self.training.open = training;
                     self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
-                    title_dirty = true;
+                    batch.title_dirty = true;
                 }
                 UiScreenAction::OpenOnlineLobby => {
                     self.training.open = false;
@@ -502,16 +505,22 @@ impl SessionCoordinator {
                     self.net_ui.open = false;
                     self.replay_ui.open = true;
                 }
+                UiScreenAction::SaveSettings => {
+                    batch.save_settings = true;
+                }
+                UiScreenAction::SaveControls => {
+                    batch.save_controls = true;
+                }
                 UiScreenAction::CycleLocale => {
-                    outcome = ShortcutOutcome::CycleLocale;
+                    batch.outcome = ShortcutOutcome::CycleLocale;
                 }
                 UiScreenAction::ExitApp => {
                     self.save_session_replay_once(locale, i18n);
-                    outcome = ShortcutOutcome::Exit;
+                    batch.outcome = ShortcutOutcome::Exit;
                 }
             }
         }
-        (outcome, title_dirty)
+        batch
     }
 
     pub fn save_session_replay_once(&mut self, locale: Locale, i18n: &I18n) {
@@ -542,9 +551,18 @@ impl SessionCoordinator {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum ShortcutOutcome {
+    #[default]
     None,
     Exit,
     CycleLocale,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct UiActionBatch {
+    pub outcome: ShortcutOutcome,
+    pub title_dirty: bool,
+    pub save_settings: bool,
+    pub save_controls: bool,
 }

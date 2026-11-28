@@ -487,6 +487,91 @@ impl EditorState {
                                     }
                                 }
                             });
+
+                        // 5. Visuals & Shaders (visuals.toml — client-only)
+                        egui::CollapsingHeader::new(i18n.get(locale, "editor.visual_section"))
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                let v = &mut pack.visuals;
+                                egui::ComboBox::from_label(i18n.get(locale, "editor.filter_preset"))
+                                    .selected_text(i18n.get(locale, filter_key(v.filter_preset)))
+                                    .show_ui(ui, |ui| {
+                                        for preset in kairos_mod::PostFilterPreset::ALL {
+                                            ui.selectable_value(
+                                                &mut v.filter_preset,
+                                                preset,
+                                                i18n.get(locale, filter_key(preset)),
+                                            );
+                                        }
+                                    });
+
+                                ui.checkbox(
+                                    &mut v.outline_enabled,
+                                    i18n.get(locale, "editor.outline_enabled"),
+                                );
+
+                                egui::Grid::new("kairos_visuals_grid")
+                                    .num_columns(2)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label(i18n.get(locale, "editor.outline_thickness"));
+                                        ui.add(
+                                            egui::Slider::new(&mut v.outline_thickness, 0.0..=0.06)
+                                                .fixed_decimals(3),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(i18n.get(locale, "editor.outline_color"));
+                                        let mut rgb = v.outline_rgb_u8();
+                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                            v.set_outline_rgb_u8(rgb);
+                                        }
+                                        ui.end_row();
+
+                                        ui.label(i18n.get(locale, "editor.cel_bands"));
+                                        ui.add(egui::Slider::new(&mut v.cel_bands, 2..=6));
+                                        ui.end_row();
+
+                                        ui.label(i18n.get(locale, "editor.cel_smoothness"));
+                                        ui.add(
+                                            egui::Slider::new(&mut v.cel_smoothness, 0.01..=0.4)
+                                                .fixed_decimals(2),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(i18n.get(locale, "editor.rim_strength"));
+                                        ui.add(
+                                            egui::Slider::new(&mut v.rim_strength, 0.0..=1.0)
+                                                .fixed_decimals(2),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(i18n.get(locale, "editor.shadow_intensity"));
+                                        ui.add(
+                                            egui::Slider::new(&mut v.shadow_intensity, 0.0..=1.0)
+                                                .fixed_decimals(2),
+                                        );
+                                        ui.end_row();
+                                    });
+
+                                ui.separator();
+                                if ui.button(i18n.get(locale, "editor.save_visuals")).clicked() {
+                                    match pack.save_visuals_toml() {
+                                        Ok(()) => {
+                                            self.status_msg = Some(
+                                                i18n.get(locale, "editor.save_visuals_ok").to_owned(),
+                                            );
+                                        }
+                                        Err(err) => {
+                                            self.status_msg = Some(i18n.format(
+                                                locale,
+                                                "editor.save_err",
+                                                &[("err", &err.to_string())],
+                                            ));
+                                        }
+                                    }
+                                }
+                            });
                     });
 
                 if let Some(msg) = &self.status_msg {
@@ -503,6 +588,15 @@ fn kind_key(kind: MoveKind) -> &'static str {
     match kind {
         MoveKind::Melee => "editor.kind_melee",
         MoveKind::Projectile => "editor.kind_projectile",
+    }
+}
+
+fn filter_key(preset: kairos_mod::PostFilterPreset) -> &'static str {
+    match preset {
+        kairos_mod::PostFilterPreset::None => "editor.filter_none",
+        kairos_mod::PostFilterPreset::SwissBrutalist => "editor.filter_swiss",
+        kairos_mod::PostFilterPreset::AnimeCel => "editor.filter_anime",
+        kairos_mod::PostFilterPreset::ComicHalftone => "editor.filter_comic",
     }
 }
 

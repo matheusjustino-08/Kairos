@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use kairos_sim::RawInput;
-use winit::event::ElementState;
+use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
+
+use crate::settings::{ControlAction, ControlsConfig, InputBinding, RmbMode};
 
 /// High-level shell shortcuts decoupled from simulation bitflags.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -35,14 +37,20 @@ pub enum NavAction {
     CycleLanguage,
 }
 
-/// Tracks live keyboard + `gilrs` gamepad state and maps inputs to [`RawInput`] bitmasks,
-/// UI [`NavAction`]s, and global debug shortcuts.
+/// Tracks live keyboard, mouse, and `gilrs` gamepad state and maps inputs to
+/// deterministic [`RawInput`] bitmasks, UI [`NavAction`]s, and global debug shortcuts.
 pub struct InputRouter {
     pressed_keys: BTreeSet<KeyCode>,
+    pressed_mouse: BTreeSet<MouseButton>,
     gilrs: Option<Gilrs>,
     pad_slots: Vec<GamepadId>,
     stick_menu_dir: [i8; 2],
     nav_queue: Vec<NavAction>,
+    pub lock_on_active: bool,
+    pub free_cam_yaw_offset_deg: f32,
+    pub cam_pitch_offset_deg: f32,
+    awaiting_capture: bool,
+    captured_binding: Option<InputBinding>,
 }
 
 impl Default for InputRouter {
@@ -54,10 +62,16 @@ impl Default for InputRouter {
             .unwrap_or_default();
         Self {
             pressed_keys: BTreeSet::new(),
+            pressed_mouse: BTreeSet::new(),
             gilrs,
             pad_slots,
             stick_menu_dir: [0, 0],
             nav_queue: Vec::new(),
+            lock_on_active: true,
+            free_cam_yaw_offset_deg: 0.0,
+            cam_pitch_offset_deg: 0.0,
+            awaiting_capture: false,
+            captured_binding: None,
         }
     }
 }
@@ -66,6 +80,7 @@ impl std::fmt::Debug for InputRouter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InputRouter")
             .field("pressed_keys", &self.pressed_keys.len())
+            .field("pressed_mouse", &self.pressed_mouse.len())
             .field("pad_slots", &self.pad_slots.len())
             .finish()
     }
@@ -78,11 +93,34 @@ impl InputRouter {
 
     pub fn clear(&mut self) {
         self.pressed_keys.clear();
+        self.pressed_mouse.clear();
         self.nav_queue.clear();
     }
 
     pub fn connected_gamepad_count(&self) -> usize {
         self.pad_slots.len()
+    }
+
+    pub fn set_awaiting_capture(&mut self, active: bool) {
+        if self.awaiting_capture != active {
+            self.awaiting_capture = active;
+            self.captured_binding = None;
+        }
+    }
+
+    pub fn take_captured_binding(&mut self) -> Option<InputBinding> {
+        self.captured_binding.take()
+    }
+
+    /// Quantized camera yaw offset (`-PI..PI` approx radians) for visual `ArenaCamera` orbit.
+    #[inline]
+    pub fn camera_yaw_offset_rad(&self) -> f32 {
+        self.free_cam_yaw_offset_deg.to_radians()
+    }
+
+    #[inline]
+    pub fn camera_pitch_offset_rad(&self) -> f32 {
+        self.cam_pitch_offset_deg.to_radians()
     }
 
     /// Processes a keyboard event, queuing menu [`NavAction`]s when `menu_mode` is true and
@@ -108,6 +146,19 @@ impl InputRouter {
     ) -> Option<GlobalShortcut> {
         match state {
             ElementState::Pressed => {
+                if self.awaiting_capture {
+                    if code == KeyCode::Escape {
+                        self.awaiting_capture = false;
+                        self.nav_queue.push(NavAction::Back);
+                        return None;
+                    }
+                    if let Some(binding) = InputBinding::from_key_code(code) {
+                        self.captured_binding = Some(binding);
+                        self.awaiting_capture = false;
+                        return None;
+                    }
+                }
+
                 match code {
                     KeyCode::Escape => {
                         self.nav_queue.push(if menu_mode {
@@ -136,6 +187,9 @@ impl InputRouter {
                         return None;
                     }
                 } else if !egui_wants_keyboard {
+                    if code == KeyCode::Tab {
+                        self.toggle_or_recenter_lock_on();
+                    }
                     self.pressed_keys.insert(code);
                 }
                 None
@@ -144,6 +198,74 @@ impl InputRouter {
                 self.pressed_keys.remove(&code);
                 None
             }
+        }
+    }
+
+    /// Processes a mouse button event for combat attacks, lock-on toggle/recenter, or rebinding.
+    pub fn handle_mouse_button(
+        &mut self,
+        button: MouseButton,
+        state: ElementState,
+        controls: &ControlsConfig,
+        in_active_combat: bool,
+    ) {
+        match state {
+            ElementState::Pressed => {
+                if self.awaiting_capture {
+                    if let Some(binding) = InputBinding::from_mouse_button(button) {
+                        self.captured_binding = Some(binding);
+                        self.awaiting_capture = false;
+                    }
+                    return;
+                }
+                if !in_active_combat {
+                    return;
+                }
+                if controls
+                    .binding_for(ControlAction::LockOnToggle)
+                    .and_then(InputBinding::as_mouse_button)
+                    == Some(button)
+                {
+                    self.toggle_or_recenter_lock_on();
+                }
+                self.pressed_mouse.insert(button);
+            }
+            ElementState::Released => {
+                self.pressed_mouse.remove(&button);
+            }
+        }
+    }
+
+    /// Applies raw mouse deltas to the camera orbit / look offset when cursor grab is active.
+    pub fn handle_mouse_motion(
+        &mut self,
+        dx: f64,
+        dy: f64,
+        controls: &ControlsConfig,
+        cursor_grabbed: bool,
+    ) {
+        if !cursor_grabbed {
+            return;
+        }
+        let sens = controls.mouse_sensitivity.clamp(0.1, 3.0);
+        let y_sign = if controls.invert_mouse_y { -1.0 } else { 1.0 };
+
+        if self.lock_on_active {
+            self.free_cam_yaw_offset_deg =
+                (self.free_cam_yaw_offset_deg + (dx as f32) * 0.14 * sens).clamp(-45.0, 45.0);
+        } else {
+            self.free_cam_yaw_offset_deg =
+                (self.free_cam_yaw_offset_deg + (dx as f32) * 0.18 * sens).rem_euclid(360.0);
+        }
+        self.cam_pitch_offset_deg =
+            (self.cam_pitch_offset_deg + (dy as f32) * 0.10 * sens * y_sign).clamp(-22.0, 28.0);
+    }
+
+    fn toggle_or_recenter_lock_on(&mut self) {
+        self.lock_on_active = !self.lock_on_active;
+        if self.lock_on_active {
+            self.free_cam_yaw_offset_deg = 0.0;
+            self.cam_pitch_offset_deg = 0.0;
         }
     }
 
@@ -173,7 +295,9 @@ impl InputRouter {
                         self.nav_queue.push(NavAction::CycleLanguage);
                     }
                 }
-                EventType::AxisChanged(axis, val, _) if menu_mode && Some(&ev.id) == self.pad_slots.first() => {
+                EventType::AxisChanged(axis, val, _)
+                    if menu_mode && Some(&ev.id) == self.pad_slots.first() =>
+                {
                     match axis {
                         Axis::LeftStickX => {
                             let dir = quantize_axis(val);
@@ -209,9 +333,14 @@ impl InputRouter {
         std::mem::take(&mut self.nav_queue)
     }
 
-    /// Samples current P1 and P2 combat inputs from keyboard merged with connected gamepads.
+    /// Samples current P1 and P2 combat inputs using default controls.
     pub fn sample_inputs(&self) -> [RawInput; 2] {
-        let mut p1 = self.sample_p1_keyboard();
+        self.sample_inputs_with_controls(&ControlsConfig::default())
+    }
+
+    /// Samples P1 (configured KBM + mouse + P1 gamepad) and P2 (local arrows + P2 gamepad).
+    pub fn sample_inputs_with_controls(&self, controls: &ControlsConfig) -> [RawInput; 2] {
+        let mut p1 = self.sample_p1_kbm(controls);
         let mut p2 = self.sample_p2_keyboard();
 
         if let Some(ref gilrs) = self.gilrs {
@@ -230,42 +359,89 @@ impl InputRouter {
         [p1, p2]
     }
 
-    fn sample_p1_keyboard(&self) -> RawInput {
+    fn is_bound_pressed(&self, controls: &ControlsConfig, action: ControlAction) -> bool {
+        let Some(binding) = controls.binding_for(action) else {
+            return false;
+        };
+        if let Some(code) = binding.as_key_code() {
+            return self.pressed_keys.contains(&code);
+        }
+        if let Some(btn) = binding.as_mouse_button() {
+            return self.pressed_mouse.contains(&btn);
+        }
+        false
+    }
+
+    fn sample_p1_kbm(&self, controls: &ControlsConfig) -> RawInput {
         let mut p1 = RawInput::NONE;
-        if self.pressed_keys.contains(&KeyCode::KeyW) {
+        if self.is_bound_pressed(controls, ControlAction::MoveForward) {
             p1.set(RawInput::MOVE_FORWARD, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyS) {
+        if self.is_bound_pressed(controls, ControlAction::MoveBack) {
             p1.set(RawInput::MOVE_BACK, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyA) {
+        if self.is_bound_pressed(controls, ControlAction::MoveLeft) {
             p1.set(RawInput::MOVE_LEFT, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyD) {
+        if self.is_bound_pressed(controls, ControlAction::MoveRight) {
             p1.set(RawInput::MOVE_RIGHT, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyJ) {
-            p1.set(RawInput::ATTACK_LIGHT, true);
-        }
-        if self.pressed_keys.contains(&KeyCode::KeyU) {
-            p1.set(RawInput::ATTACK_PROJECTILE, true);
-        }
-        if self.pressed_keys.contains(&KeyCode::KeyH) {
-            p1.set(RawInput::ATTACK_GUARD_BREAK, true);
-        }
-        if self.pressed_keys.contains(&KeyCode::Space) {
+        if self.is_bound_pressed(controls, ControlAction::Jump) {
             p1.set(RawInput::JUMP, true);
         }
-        if self.pressed_keys.contains(&KeyCode::ShiftLeft) {
+        if self.is_bound_pressed(controls, ControlAction::Dash) {
             p1.set(RawInput::DASH, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyL) {
-            p1.set(RawInput::GUARD, true);
+
+        // Light attack + legacy J fallback (only when J isn't bound elsewhere)
+        if self.is_bound_pressed(controls, ControlAction::AttackLight)
+            || (!is_key_claimed(controls, KeyCode::KeyJ)
+                && self.pressed_keys.contains(&KeyCode::KeyJ))
+        {
+            p1.set(RawInput::ATTACK_LIGHT, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyO) {
+
+        // Secondary mouse action (Guard by default, or HeavyAttack when configured)
+        if self.is_bound_pressed(controls, ControlAction::SecondaryMouse) {
+            match controls.rmb_mode {
+                RmbMode::Guard => p1.set(RawInput::GUARD, true),
+                RmbMode::HeavyAttack => p1.set(RawInput::ATTACK_GUARD_BREAK, true),
+            }
+        }
+
+        // Projectile skill (`F` / `Z` + legacy `U` fallback)
+        if self.is_bound_pressed(controls, ControlAction::SkillProjectile)
+            || self.is_bound_pressed(controls, ControlAction::SkillExtra1)
+            || (!is_key_claimed(controls, KeyCode::KeyU)
+                && self.pressed_keys.contains(&KeyCode::KeyU))
+        {
+            p1.set(RawInput::ATTACK_PROJECTILE, true);
+        }
+
+        // Guard-break skill (`X` / `V` + legacy `H` fallback)
+        if self.is_bound_pressed(controls, ControlAction::SkillGuardBreak)
+            || self.is_bound_pressed(controls, ControlAction::SkillExtra2)
+            || (!is_key_claimed(controls, KeyCode::KeyH)
+                && self.pressed_keys.contains(&KeyCode::KeyH))
+        {
+            p1.set(RawInput::ATTACK_GUARD_BREAK, true);
+        }
+
+        // Dodge / Substitution skill (`C` + legacy `O` fallback)
+        if self.is_bound_pressed(controls, ControlAction::SkillDodge)
+            || (!is_key_claimed(controls, KeyCode::KeyO)
+                && self.pressed_keys.contains(&KeyCode::KeyO))
+        {
             p1.set(RawInput::DODGE, true);
         }
-        p1
+
+        // Legacy L fallback for Guard
+        if !is_key_claimed(controls, KeyCode::KeyL) && self.pressed_keys.contains(&KeyCode::KeyL) {
+            p1.set(RawInput::GUARD, true);
+        }
+
+        let yaw_step = quantize_yaw_step(self.free_cam_yaw_offset_deg);
+        p1.with_yaw_step(yaw_step)
     }
 
     fn sample_p2_keyboard(&self) -> RawInput {
@@ -307,6 +483,22 @@ impl InputRouter {
         }
         p2
     }
+}
+
+fn is_key_claimed(controls: &ControlsConfig, key: KeyCode) -> bool {
+    controls
+        .bindings
+        .values()
+        .any(|b| b.as_key_code() == Some(key))
+}
+
+#[inline]
+pub fn quantize_yaw_step(yaw_deg: f32) -> u8 {
+    let wrapped = yaw_deg.rem_euclid(360.0);
+    if wrapped < 5.625 || wrapped > 354.375 {
+        return 0;
+    }
+    ((wrapped / 11.25).round() as u8) & 0x1F
 }
 
 pub fn menu_nav_from_key(code: KeyCode) -> Option<NavAction> {
@@ -406,6 +598,27 @@ mod tests {
     }
 
     #[test]
+    fn kbm_modern_defaults_route_mouse_buttons_skills_and_yaw_offset() {
+        let mut router = InputRouter::new();
+        let controls = ControlsConfig::default();
+
+        router.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &controls, true);
+        router.handle_mouse_button(MouseButton::Right, ElementState::Pressed, &controls, true);
+        router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
+        router.handle_key_with_mode(KeyCode::KeyC, ElementState::Pressed, false, false);
+        router.handle_key_with_mode(KeyCode::KeyX, ElementState::Pressed, false, false);
+        router.handle_mouse_motion(160.0, 0.0, &controls, true);
+
+        let [p1, _] = router.sample_inputs_with_controls(&controls);
+        assert!(p1.has(RawInput::ATTACK_LIGHT));
+        assert!(p1.has(RawInput::GUARD));
+        assert!(p1.has(RawInput::ATTACK_PROJECTILE));
+        assert!(p1.has(RawInput::DODGE));
+        assert!(p1.has(RawInput::ATTACK_GUARD_BREAK));
+        assert_ne!(p1.yaw_step(), 0);
+    }
+
+    #[test]
     fn gamepad_button_mapping_and_stick_quantization_work_deterministically() {
         assert_eq!(menu_nav_from_gamepad(Button::South), Some(NavAction::Confirm));
         assert_eq!(menu_nav_from_gamepad(Button::East), Some(NavAction::Back));
@@ -413,5 +626,7 @@ mod tests {
         assert_eq!(quantize_axis(0.2), 0);
         assert_eq!(quantize_axis(0.6), 1);
         assert_eq!(quantize_axis(-0.7), -1);
+        assert_eq!(quantize_yaw_step(0.0), 0);
+        assert_eq!(quantize_yaw_step(90.0), 8);
     }
 }

@@ -1,13 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kairos_app::egui_bridge::EguiBridge;
 use kairos_app::i18n::{I18n, Locale};
 use kairos_app::input_router::InputRouter;
-use kairos_app::mode::{SessionCoordinator, SessionMode, ShortcutOutcome};
+use kairos_app::mode::{SessionCoordinator, SessionMode, ShortcutOutcome, UiActionBatch};
 use kairos_app::session::{
     SyncTestRunner, fuzzed_combat_inputs, scripted_combat_inputs,
+};
+use kairos_app::settings::{
+    AppSettings, ControlsConfig, DEFAULT_CONTROLS_PATH, DEFAULT_SETTINGS_PATH, WindowMode,
 };
 use kairos_app::training::TrainingUiAction;
 use kairos_mod::BaseModPack;
@@ -15,10 +18,10 @@ use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
 use kairos_sim::SimConfig;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 
 const FIXED_DT: Duration = Duration::from_nanos(16_666_667);
 const ROLLBACK_CHECK_DISTANCE: usize = 4;
@@ -26,7 +29,17 @@ const HOT_RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let locale = Locale::detect_from_args_or_env(&args);
+    let has_cli_lang = args
+        .iter()
+        .any(|a| a == "--lang" || a.starts_with("--lang="));
+    let mut settings = AppSettings::load_or_default(Path::new(DEFAULT_SETTINGS_PATH));
+    let controls = ControlsConfig::load_or_default(Path::new(DEFAULT_CONTROLS_PATH));
+    let mut locale = Locale::detect_from_args_or_env(&args);
+    if !has_cli_lang {
+        locale = Locale::from_tag(&settings.hud.language);
+    } else {
+        settings.hud.language = locale.as_code().to_owned();
+    }
     let i18n = I18n::load_default().unwrap_or_else(|_| I18n::emergency_en());
 
     if args.iter().any(|a| a == "--headless-check") {
@@ -65,15 +78,23 @@ fn main() {
     });
     event_loop.set_control_flow(ControlFlow::Poll);
 
+    let applied_window_mode = settings.video.window_mode;
     let mut app = KairosApp {
         window: None,
         renderer: None,
         egui: EguiBridge::new(),
         input: InputRouter::new(),
         session,
+        settings,
+        controls,
+        applied_window_mode,
+        window_focused: true,
+        cursor_grabbed: false,
         i18n,
         locale,
         last_tick: Instant::now(),
+        last_render_instant: Instant::now(),
+        fps_ema: 60.0,
         accumulator: Duration::ZERO,
         should_exit: false,
     };
@@ -215,14 +236,97 @@ struct KairosApp {
     egui: EguiBridge,
     input: InputRouter,
     session: SessionCoordinator,
+    settings: AppSettings,
+    controls: ControlsConfig,
+    applied_window_mode: WindowMode,
+    window_focused: bool,
+    cursor_grabbed: bool,
     i18n: I18n,
     locale: Locale,
     last_tick: Instant,
+    last_render_instant: Instant,
+    fps_ema: f32,
     accumulator: Duration,
     should_exit: bool,
 }
 
 impl KairosApp {
+    fn sync_cursor_grab(&mut self) {
+        let should_grab = self.window_focused
+            && !self.session.ui_flow.is_menu_or_paused()
+            && !self.session.technical_overlay_open();
+        if should_grab == self.cursor_grabbed {
+            return;
+        }
+        let Some(window) = &self.window else {
+            return;
+        };
+        if should_grab {
+            let locked = window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+                .is_ok();
+            if locked {
+                window.set_cursor_visible(false);
+                self.cursor_grabbed = true;
+            }
+        } else {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_visible(true);
+            self.cursor_grabbed = false;
+        }
+    }
+
+    fn apply_video_settings(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_vsync(self.settings.video.vsync);
+        }
+        if self.applied_window_mode != self.settings.video.window_mode
+            && let Some(window) = &self.window
+        {
+            match self.settings.video.window_mode {
+                WindowMode::Windowed => window.set_fullscreen(None),
+                WindowMode::BorderlessFullscreen => {
+                    window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                }
+                WindowMode::Fullscreen => {
+                    let exclusive = window
+                        .current_monitor()
+                        .and_then(|m| m.video_modes().next())
+                        .map(Fullscreen::Exclusive);
+                    window.set_fullscreen(exclusive.or(Some(Fullscreen::Borderless(None))));
+                }
+            }
+            self.applied_window_mode = self.settings.video.window_mode;
+        }
+    }
+
+    fn handle_ui_batch(&mut self, batch: UiActionBatch) {
+        match batch.outcome {
+            ShortcutOutcome::CycleLocale => {
+                self.set_locale(self.locale.next());
+                let _ = self
+                    .settings
+                    .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+            }
+            ShortcutOutcome::Exit => self.should_exit = true,
+            ShortcutOutcome::None => {}
+        }
+        if batch.save_settings {
+            self.apply_video_settings();
+            let _ = self
+                .settings
+                .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+        }
+        if batch.save_controls {
+            let _ = self
+                .controls
+                .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
+        }
+        if batch.title_dirty && let Some(window) = &self.window {
+            window.set_title(&self.window_title());
+        }
+    }
     fn window_title(&self) -> String {
         let code = self.locale.as_code();
         let p1_name = self
@@ -252,6 +356,7 @@ impl KairosApp {
             return;
         }
         self.locale = locale;
+        self.settings.hud.language = locale.as_code().to_owned();
         if let Some(window) = &self.window {
             window.set_title(&self.window_title());
         }
@@ -266,6 +371,16 @@ impl KairosApp {
     }
 
     fn render_redraw(&mut self) {
+        let now = Instant::now();
+        let render_dt = now
+            .saturating_duration_since(self.last_render_instant)
+            .as_secs_f32();
+        self.last_render_instant = now;
+        if render_dt > 0.0001 && render_dt < 0.5 {
+            let inst_fps = 1.0 / render_dt;
+            self.fps_ema = self.fps_ema * 0.90 + inst_fps * 0.10;
+        }
+
         let online_locked = self.session.is_online_locked();
         if online_locked {
             self.session.editor.open = false;
@@ -315,6 +430,9 @@ impl KairosApp {
                     active_mode,
                     gamepad_count,
                     tech_open,
+                    &mut self.settings,
+                    &mut self.controls,
+                    self.fps_ema,
                 );
 
                 session.net_ui.ui(ctx, locale, i18n, &mut session.online);
@@ -390,20 +508,23 @@ impl KairosApp {
         self.session
             .apply_training_action(training_action, self.locale, &self.i18n);
 
-        let (ui_outcome, ui_title_dirty) =
+        let ui_batch =
             self.session
                 .apply_ui_actions(self.renderer.as_mut(), self.locale, &self.i18n);
-        match ui_outcome {
-            ShortcutOutcome::CycleLocale => self.set_locale(self.locale.next()),
-            ShortcutOutcome::Exit => self.should_exit = true,
-            ShortcutOutcome::None => {}
-        }
-        if ui_title_dirty && let Some(window) = &self.window {
-            window.set_title(&self.window_title());
-        }
+        self.handle_ui_batch(ui_batch);
 
         if let Some(renderer) = &mut self.renderer {
             renderer.set_camera_mode(self.session.camera_mode());
+            if !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open() {
+                renderer.camera.user_yaw_offset_rad = self.input.camera_yaw_offset_rad();
+                renderer.camera.user_pitch_offset_rad = self.input.camera_pitch_offset_rad();
+            } else {
+                renderer.camera.user_yaw_offset_rad = 0.0;
+                renderer.camera.user_pitch_offset_rad = 0.0;
+            }
+            renderer.camera.shake_scale = self.settings.hud.shake_scale();
+            renderer.vfx.density = self.settings.video.quality.vfx_density();
+            renderer.visuals = self.session.pack.visuals.clone();
             let surface_size = renderer.surface_size();
             let overlay = egui_frame
                 .as_mut()
@@ -476,6 +597,7 @@ impl ApplicationHandler for KairosApp {
         }
 
         self.egui.init(&window, &renderer);
+        renderer.set_vsync(self.settings.video.vsync);
         self.session.start_watcher();
 
         println!(
@@ -488,7 +610,22 @@ impl ApplicationHandler for KairosApp {
         );
         self.window = Some(window);
         self.renderer = Some(renderer);
+        self.applied_window_mode = WindowMode::Windowed;
+        self.apply_video_settings();
         self.last_tick = Instant::now();
+        self.last_render_instant = Instant::now();
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            self.input
+                .handle_mouse_motion(dx, dy, &self.controls, self.cursor_grabbed);
+        }
     }
 
     fn window_event(
@@ -506,14 +643,35 @@ impl ApplicationHandler for KairosApp {
                 self.session.save_session_replay_once(self.locale, &self.i18n);
                 event_loop.exit();
             }
+            WindowEvent::Focused(focused) => {
+                self.window_focused = focused;
+                if !focused {
+                    self.input.clear();
+                }
+                self.sync_cursor_grab();
+            }
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
                 }
             }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let in_active_combat = !self.session.ui_flow.is_menu_or_paused()
+                    && !self.session.technical_overlay_open()
+                    && !self.egui.wants_keyboard_input();
+                self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
+                self.input
+                    .handle_mouse_button(button, state, &self.controls, in_active_combat);
+                if let Some(binding) = self.input.take_captured_binding() {
+                    self.session
+                        .ui_flow
+                        .apply_captured_binding(binding, &mut self.controls);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let menu_mode = self.session.ui_flow.is_menu_or_paused()
                     && !self.session.technical_overlay_open();
+                self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
                 if let PhysicalKey::Code(code) = event.physical_key
                     && let Some(shortcut) = self.input.handle_key_with_mode(
                         code,
@@ -524,9 +682,19 @@ impl ApplicationHandler for KairosApp {
                 {
                     match self.session.handle_shortcut(shortcut, self.locale, &self.i18n) {
                         ShortcutOutcome::Exit => event_loop.exit(),
-                        ShortcutOutcome::CycleLocale => self.set_locale(self.locale.next()),
+                        ShortcutOutcome::CycleLocale => {
+                            self.set_locale(self.locale.next());
+                            let _ = self
+                                .settings
+                                .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+                        }
                         ShortcutOutcome::None => {}
                     }
+                }
+                if let Some(binding) = self.input.take_captured_binding() {
+                    self.session
+                        .ui_flow
+                        .apply_captured_binding(binding, &mut self.controls);
                 }
             }
             WindowEvent::RedrawRequested => self.render_redraw(),
@@ -591,20 +759,15 @@ impl ApplicationHandler for KairosApp {
             .ui_flow
             .update_visuals(dt_secs, &state_ref, p1_max_hp, p2_max_hp);
 
-        let (ui_outcome, ui_title_dirty) =
+        let ui_batch =
             self.session
                 .apply_ui_actions(self.renderer.as_mut(), self.locale, &self.i18n);
-        match ui_outcome {
-            ShortcutOutcome::CycleLocale => self.set_locale(self.locale.next()),
-            ShortcutOutcome::Exit => {
-                event_loop.exit();
-                return;
-            }
-            ShortcutOutcome::None => {}
+        self.handle_ui_batch(ui_batch);
+        if self.should_exit {
+            event_loop.exit();
+            return;
         }
-        if ui_title_dirty && let Some(window) = &self.window {
-            window.set_title(&self.window_title());
-        }
+        self.sync_cursor_grab();
 
         if !self
             .session
@@ -616,9 +779,13 @@ impl ApplicationHandler for KairosApp {
             self.accumulator += dt.min(Duration::from_millis(100));
             let mut steps = 0;
             while self.accumulator >= FIXED_DT && steps < 4 {
-                let inputs = self.input.sample_inputs();
-                self.session
+                let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                let events = self
+                    .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.ingest_sim_events(&events);
+                }
                 self.accumulator -= FIXED_DT;
                 steps += 1;
             }
@@ -639,25 +806,37 @@ impl ApplicationHandler for KairosApp {
             } else if self.session.editor.step_forward_requested {
                 self.session.editor.step_forward_requested = false;
                 self.accumulator = Duration::ZERO;
-                let inputs = self.input.sample_inputs();
-                self.session
+                let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                let events = self
+                    .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.ingest_sim_events(&events);
+                }
             } else if self.session.editor.paused {
                 self.accumulator = Duration::ZERO;
             } else {
                 self.accumulator += dt.min(Duration::from_millis(100));
                 let mut steps = 0;
                 while self.accumulator >= FIXED_DT && steps < 4 {
-                    let inputs = self.input.sample_inputs();
-                    self.session
+                    let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                    let events = self
+                        .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.ingest_sim_events(&events);
+                    }
                     self.accumulator -= FIXED_DT;
                     steps += 1;
                 }
             }
         }
 
-        if let Some(window) = &self.window {
+        let should_render = match self.settings.video.fps_limit.frame_interval() {
+            Some(interval) => now.saturating_duration_since(self.last_render_instant) >= interval,
+            None => true,
+        };
+        if should_render && let Some(window) = &self.window {
             window.request_redraw();
         }
     }
