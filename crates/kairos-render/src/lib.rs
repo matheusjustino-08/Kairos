@@ -55,8 +55,27 @@ impl std::error::Error for RenderError {}
 pub struct EguiPaintPayload<'a> {
     pub renderer: &'a mut egui_wgpu::Renderer,
     pub primitives: &'a [egui::ClippedPrimitive],
-    pub textures_delta: &'a egui::TexturesDelta,
+    pub textures_delta: &'a mut egui::TexturesDelta,
     pub screen_descriptor: egui_wgpu::ScreenDescriptor,
+}
+
+impl EguiPaintPayload<'_> {
+    /// Applies any pending texture uploads and frees/clears remaining deltas so
+    /// `epaint::TexturesDelta::drop` never panics even when a frame is aborted early.
+    fn apply_set_deltas(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        for (id, deltas) in std::mem::take(&mut self.textures_delta.set) {
+            for delta in deltas {
+                self.renderer.update_texture(device, queue, id, &delta);
+            }
+        }
+    }
+
+    fn flush_free_and_clear(&mut self) {
+        for id in std::mem::take(&mut self.textures_delta.free) {
+            self.renderer.free_texture(&id);
+        }
+        self.textures_delta.clear();
+    }
 }
 
 struct SkinnedGpuResources {
@@ -82,7 +101,7 @@ pub struct WireframeRenderer {
     vertex_capacity: usize,
     skin_uniform_buffers: [wgpu::Buffer; 2],
     skin_bind_groups: [wgpu::BindGroup; 2],
-    skinned_model: Option<SkinnedGpuResources>,
+    skinned_models: [Option<SkinnedGpuResources>; 2],
     pub camera: ArenaCamera,
     pub show_debug_capsules: bool,
     pub online_visual_lock: bool,
@@ -324,7 +343,7 @@ impl WireframeRenderer {
             vertex_capacity,
             skin_uniform_buffers,
             skin_bind_groups,
-            skinned_model: None,
+            skinned_models: [None, None],
             camera: ArenaCamera::new(),
             show_debug_capsules: true,
             online_visual_lock: false,
@@ -354,8 +373,25 @@ impl WireframeRenderer {
         [self.config.width, self.config.height]
     }
 
-    /// Loads or hot-reloads the `.glb` skinned fighter model onto the GPU.
+    #[inline]
+    pub fn is_surface_ready(&self) -> bool {
+        self.config.width > 0 && self.config.height > 0
+    }
+
+    /// Loads or hot-reloads the `.glb` skinned fighter model onto the GPU for both fighter slots.
     pub fn reload_model(&mut self, glb_path: &Path) -> Result<(), RenderError> {
+        self.reload_fighter_model(0, glb_path)?;
+        self.reload_fighter_model(1, glb_path)?;
+        Ok(())
+    }
+
+    /// Loads or hot-reloads a `.glb` skinned fighter model for a single fighter slot (`0` or `1`).
+    pub fn reload_fighter_model(
+        &mut self,
+        player_index: usize,
+        glb_path: &Path,
+    ) -> Result<(), RenderError> {
+        let slot = player_index.min(1);
         let asset = SkinnedModelAsset::load_from_glb(glb_path)?;
         let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Skinned Fighter Vertex Buffer"),
@@ -368,7 +404,7 @@ impl WireframeRenderer {
             usage: wgpu::BufferUsages::INDEX,
         });
         let index_count = asset.indices.len() as u32;
-        self.skinned_model = Some(SkinnedGpuResources {
+        self.skinned_models[slot] = Some(SkinnedGpuResources {
             asset,
             vertex_buffer,
             index_buffer,
@@ -399,7 +435,16 @@ impl WireframeRenderer {
         preview_hitbox: Option<Capsule3D>,
         mut egui_overlay: Option<EguiPaintPayload<'_>>,
     ) -> Result<(), RenderError> {
-        if self.config.width == 0 || self.config.height == 0 {
+        if let Some(ref mut ui) = egui_overlay {
+            // Apply any texture uploads immediately so epaint font-atlas deltas are never lost,
+            // even if surface acquisition returns Outdated/Lost/Occluded on this frame.
+            ui.apply_set_deltas(&self.device, &self.queue);
+        }
+
+        if !self.is_surface_ready() {
+            if let Some(ref mut ui) = egui_overlay {
+                ui.flush_free_and_clear();
+            }
             return Ok(());
         }
 
@@ -410,12 +455,21 @@ impl WireframeRenderer {
                 self.surface.configure(&self.device, &self.config);
                 self.depth_view =
                     create_depth_view(&self.device, self.config.width, self.config.height);
+                if let Some(ref mut ui) = egui_overlay {
+                    ui.flush_free_and_clear();
+                }
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                if let Some(ref mut ui) = egui_overlay {
+                    ui.flush_free_and_clear();
+                }
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Validation => {
+                if let Some(ref mut ui) = egui_overlay {
+                    ui.flush_free_and_clear();
+                }
                 return Err(RenderError::SurfaceValidation);
             }
         };
@@ -429,11 +483,11 @@ impl WireframeRenderer {
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
 
-        if let Some(skinned) = &self.skinned_model {
-            for p in 0..2 {
+        for p in 0..2 {
+            if let Some(skinned) = &self.skinned_models[p] {
                 let skin_uni = skinned
                     .asset
-                    .build_skin_uniform(&state.fighters[p], state.frame, p);
+                    .build_skin_uniform(&state.fighters[p], cfg, state.frame, p);
                 self.queue.write_buffer(
                     &self.skin_uniform_buffers[p],
                     0,
@@ -443,8 +497,9 @@ impl WireframeRenderer {
         }
 
         // Visual Anti-Cheat lock forces debug capsules and preview hitboxes OFF online.
+        let both_skinned_ready = self.skinned_models[0].is_some() && self.skinned_models[1].is_some();
         let draw_capsules = !self.online_visual_lock
-            && (self.show_debug_capsules || self.skinned_model.is_none());
+            && (self.show_debug_capsules || !both_skinned_ready);
         let safe_preview = if self.online_visual_lock {
             None
         } else {
@@ -501,12 +556,12 @@ impl WireframeRenderer {
                 multiview_mask: None,
             });
 
-            if let Some(skinned) = &self.skinned_model {
-                pass.set_pipeline(&self.skin_pipeline);
-                pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                pass.set_vertex_buffer(0, skinned.vertex_buffer.slice(..));
-                pass.set_index_buffer(skinned.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                for p in 0..2 {
+            for p in 0..2 {
+                if let Some(skinned) = &self.skinned_models[p] {
+                    pass.set_pipeline(&self.skin_pipeline);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    pass.set_vertex_buffer(0, skinned.vertex_buffer.slice(..));
+                    pass.set_index_buffer(skinned.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.set_bind_group(1, &self.skin_bind_groups[p], &[]);
                     pass.draw_indexed(0..skinned.index_count, 0, 0..1);
                 }
@@ -523,12 +578,7 @@ impl WireframeRenderer {
         // 2. egui UI Overlay Pass (if provided)
         let mut user_cmd_bufs = Vec::new();
         if let Some(ref mut ui) = egui_overlay {
-            for (id, deltas) in &ui.textures_delta.set {
-                for delta in deltas {
-                    ui.renderer
-                        .update_texture(&self.device, &self.queue, *id, delta);
-                }
-            }
+            ui.apply_set_deltas(&self.device, &self.queue);
             user_cmd_bufs = ui.renderer.update_buffers(
                 &self.device,
                 &self.queue,
@@ -566,10 +616,8 @@ impl WireframeRenderer {
         self.queue.submit(user_cmd_bufs);
         self.queue.present(surface_texture);
 
-        if let Some(ui) = egui_overlay {
-            for id in &ui.textures_delta.free {
-                ui.renderer.free_texture(id);
-            }
+        if let Some(ref mut ui) = egui_overlay {
+            ui.flush_free_and_clear();
         }
 
         Ok(())

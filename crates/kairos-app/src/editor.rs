@@ -43,14 +43,16 @@ impl EditorState {
         state: &mut GameState,
         cfg: &SimConfig,
     ) -> Option<Capsule3D> {
-        let move_idx = self
-            .selected_move_idx
-            .min(cfg.move_count.saturating_sub(1));
+        let p1_moves = cfg.fighter_moves(0);
+        if p1_moves.is_empty() {
+            return None;
+        }
+        let move_idx = self.selected_move_idx.min(p1_moves.len().saturating_sub(1));
         if self.preview_mode {
             if self.saved_fighter_state.is_none() {
                 self.saved_fighter_state = Some(state.fighters[0].state);
             }
-            let max_frame = cfg.moves[move_idx].total_frames().saturating_sub(1);
+            let max_frame = p1_moves[move_idx].total_frames().saturating_sub(1);
             if self.preview_frame > max_frame {
                 self.preview_frame = max_frame;
             }
@@ -59,7 +61,7 @@ impl EditorState {
                 elapsed: self.preview_frame,
                 has_connected: false,
             };
-            Some(state.fighters[0].local_hitbox_capsule(&cfg.moves[move_idx]))
+            Some(state.fighters[0].local_hitbox_capsule(&p1_moves[move_idx]))
         } else {
             if let Some(prev) = self.saved_fighter_state.take() {
                 state.fighters[0].state = prev;
@@ -547,7 +549,7 @@ mod tests {
 
         let mut editor = EditorState::new();
         editor.preview_mode = true;
-        editor.preview_frame = cfg.moves[0].startup_frames;
+        editor.preview_frame = cfg.movesets[0].moves[0].startup_frames;
 
         let cap = editor.apply_preview_pose(&mut state, &cfg);
         assert!(cap.is_some());
@@ -557,7 +559,7 @@ mod tests {
                 move_id: 0,
                 elapsed,
                 has_connected: false
-            } if elapsed == cfg.moves[0].startup_frames
+            } if elapsed == cfg.movesets[0].moves[0].startup_frames
         ));
 
         editor.preview_mode = false;

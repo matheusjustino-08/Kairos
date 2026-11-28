@@ -1,5 +1,9 @@
 pub mod editor;
+pub mod egui_bridge;
+pub mod fighter_select;
 pub mod i18n;
+pub mod input_router;
+pub mod mode;
 pub mod net_ui;
 pub mod replay_ui;
 pub mod session;

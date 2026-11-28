@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::Gltf;
 use gltf::animation::util::ReadOutputs;
-use kairos_sim::{Fighter, FighterState};
+use kairos_sim::{Fighter, FighterState, MoveKind, SimConfig};
 
 use crate::RenderError;
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
@@ -275,6 +275,7 @@ impl SkinnedModelAsset {
     pub fn build_skin_uniform(
         &self,
         fighter: &Fighter,
+        cfg: &SimConfig,
         sim_frame: u32,
         player_idx: usize,
     ) -> SkinUniform {
@@ -309,10 +310,26 @@ impl SkinnedModelAsset {
             FighterState::Dash { elapsed, .. } => ("dash", elapsed as f32 / 60.0, false),
             FighterState::Guard => ("guard", sim_frame as f32 / 60.0, true),
             FighterState::Dodge { elapsed, .. } => ("dodge", elapsed as f32 / 60.0, false),
-            FighterState::Attack { move_id: 1, elapsed, .. } => {
-                ("energy_blast", elapsed as f32 / 60.0, false)
+            FighterState::Attack {
+                move_id, elapsed, ..
+            } => {
+                let clip = cfg
+                    .fighter_move(player_idx, move_id)
+                    .map(|mv| {
+                        let tag = mv.anim_name();
+                        if !tag.is_empty() && self.animations.contains_key(tag) {
+                            tag
+                        } else if mv.kind == MoveKind::Projectile
+                            && self.animations.contains_key("energy_blast")
+                        {
+                            "energy_blast"
+                        } else {
+                            "jab"
+                        }
+                    })
+                    .unwrap_or("jab");
+                (clip, elapsed as f32 / 60.0, false)
             }
-            FighterState::Attack { elapsed, .. } => ("jab", elapsed as f32 / 60.0, false),
             FighterState::Hitstun { remaining } => ("hitstun", remaining as f32 / 60.0, true),
             FighterState::Blockstun { remaining } => ("blockstun", remaining as f32 / 60.0, true),
             FighterState::GuardBreak { remaining } => ("guard_break", remaining as f32 / 60.0, true),

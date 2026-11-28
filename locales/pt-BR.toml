@@ -1,6 +1,6 @@
 [app]
 window_title = "KAIROS — {p1} vs {p2} @ {arena} [GGRS SyncTest {rollback}f | {lang}]"
-controls_hint = "P1: WASD + J(Golpe)/U(Projétil)/Espaço(Pulo)/Shift(Dash)/L(Defesa)/O(Esquiva) | P2: Setas + K/I/Numpad0/RShift/M/P | F1: Editor | F2: Treino | F3: Replay | F4: Online | F5/F6: Salvar/Carregar | F9: Idioma ({lang}) | Esc: Sair"
+controls_hint = "P1: WASD + J(Golpe)/U(Projétil)/H(Quebra)/Espaço(Pulo)/Shift(Dash)/L(Defesa)/O(Esquiva) | P2: Setas + K/I/N/Numpad0/RShift/M/P | F1: Editor | F2: Treino | F3: Replay | F4: Online | F10: Lutadores | F5/F6: Salvar/Carregar | F9: Idioma ({lang}) | Esc: Sair"
 locale_switched = "Idioma alterado para {lang}"
 hot_reloaded_toml = "Hot-reload: dados TOML do mod recarregados"
 hot_reloaded_glb = "Hot-reload: Root Motion 60Hz re-assado e .glb recarregado"
@@ -20,6 +20,10 @@ renderer_init = "Falha ao inicializar o renderizador wgpu: {err}"
 render_frame = "Erro ao renderizar frame: {err}"
 model_reload_err = "Falha ao carregar modelo .glb: {err}"
 bake_err = "Erro no Asset Baker: {err}"
+mod_api_incompatible = "O mod '{mod_id}' usa mod_api {found}, mas a engine espera {expected}"
+mod_missing_dependency = "O mod '{mod_id}' requer a dependência ausente '{dependency}'"
+mod_cyclic_dependency = "Dependência circular de mods detectada envolvendo '{mod_id}'"
+hash_mismatch = "Divergência no hash de determinismo: esperado={expected}, obtido={actual}"
 
 [menu]
 play_local = "Versus Local"
@@ -175,3 +179,12 @@ export_desync = "Exportar Report de Desync"
 desync_exported = "Report de desync salvo em {path}"
 saved_auto = "Replay salvo: {path}"
 desync_err = "Erro no report de desync: {err}"
+
+[fighter_select]
+title = "Seleção de Lutadores (F10)"
+p1_slot = "Jogador 1"
+p2_slot = "Jogador 2"
+apply_matchup = "Aplicar Confronto"
+applied_status = "Confronto ativo: {p1} vs {p2}"
+stats_summary = "Vida {hp} | STM {stamina} | Corrida {run} | Dash {dash}"
+online_locked = "Seleção de lutadores bloqueada durante partida online."

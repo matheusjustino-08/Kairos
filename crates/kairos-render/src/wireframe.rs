@@ -40,8 +40,8 @@ pub fn build_scene_lines(
     push_arena_bounds(&mut verts, cfg);
 
     if show_capsules {
-        let active_moves = &cfg.moves[..cfg.move_count];
         for p in 0..2 {
+            let active_moves = cfg.fighter_moves(p);
             let fighter = &state.fighters[p];
             let stats = &cfg.fighters[p];
 

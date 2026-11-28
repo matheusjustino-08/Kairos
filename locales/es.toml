@@ -1,6 +1,6 @@
 [app]
 window_title = "KAIROS — {p1} vs {p2} @ {arena} [GGRS SyncTest {rollback}f | {lang}]"
-controls_hint = "P1: WASD + J(Golpe)/U(Proyectil)/Espacio(Salto)/Shift(Dash)/L(Guardia)/O(Esquiva) | P2: Flechas + K/I/Numpad0/RShift/M/P | F1: Editor | F2: Entrenamiento | F3: Replay | F4: Online | F5/F6: Guardar/Cargar | F9: Idioma ({lang}) | Esc: Salir"
+controls_hint = "P1: WASD + J(Golpe)/U(Proyectil)/H(Ruptura)/Espacio(Salto)/Shift(Dash)/L(Guardia)/O(Esquiva) | P2: Flechas + K/I/N/Numpad0/RShift/M/P | F1: Editor | F2: Entrenamiento | F3: Replay | F4: Online | F10: Luchadores | F5/F6: Guardar/Cargar | F9: Idioma ({lang}) | Esc: Salir"
 locale_switched = "Idioma cambiado a {lang}"
 hot_reloaded_toml = "Hot-reload: datos TOML del mod recargados"
 hot_reloaded_glb = "Hot-reload: Root Motion 60Hz re-horneado y .glb recargado"
@@ -20,6 +20,10 @@ renderer_init = "Error al inicializar el renderizador wgpu: {err}"
 render_frame = "Error de renderizado de cuadro: {err}"
 model_reload_err = "Error al cargar modelo .glb: {err}"
 bake_err = "Error del Asset Baker: {err}"
+mod_api_incompatible = "El mod '{mod_id}' usa mod_api {found}, pero el motor espera {expected}"
+mod_missing_dependency = "El mod '{mod_id}' requiere la dependencia faltante '{dependency}'"
+mod_cyclic_dependency = "Dependencia circular de mods detectada en '{mod_id}'"
+hash_mismatch = "Divergencia en el hash de determinismo: esperado={expected}, actual={actual}"
 
 [menu]
 play_local = "Versus Local"
@@ -175,3 +179,12 @@ export_desync = "Exportar Reporte de Desync"
 desync_exported = "Reporte de desync guardado en {path}"
 saved_auto = "Replay guardado: {path}"
 desync_err = "Error al exportar reporte: {err}"
+
+[fighter_select]
+title = "Selección de Luchadores (F10)"
+p1_slot = "Jugador 1"
+p2_slot = "Jugador 2"
+apply_matchup = "Iniciar Combate"
+applied_status = "Combate activo: {p1} vs {p2}"
+stats_summary = "Salud {hp} | STM {stamina} | Carrera {run} | Dash {dash}"
+online_locked = "Selección de luchadores bloqueada durante partida online."

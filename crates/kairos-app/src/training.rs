@@ -101,13 +101,12 @@ impl TrainingState {
         Some(cloned)
     }
 
-    pub fn remaining_action_frames(fighter: &Fighter, cfg: &SimConfig) -> i32 {
+    pub fn remaining_action_frames(fighter: &Fighter, cfg: &SimConfig, player_idx: usize) -> i32 {
         match fighter.state {
             FighterState::Attack {
                 move_id, elapsed, ..
             } => cfg
-                .moves
-                .get(move_id as usize)
+                .fighter_move(player_idx, move_id)
                 .map(|m| m.total_frames().saturating_sub(elapsed) as i32)
                 .unwrap_or(0),
             FighterState::Hitstun { remaining }
@@ -121,8 +120,8 @@ impl TrainingState {
         if state.hitstop_remaining > 0 {
             return;
         }
-        let rem0 = Self::remaining_action_frames(&state.fighters[0], cfg);
-        let rem1 = Self::remaining_action_frames(&state.fighters[1], cfg);
+        let rem0 = Self::remaining_action_frames(&state.fighters[0], cfg, 0);
+        let rem1 = Self::remaining_action_frames(&state.fighters[1], cfg, 1);
         if rem0 > 0 && rem1 > 0 {
             self.last_frame_advantage_p1 = rem1 - rem0;
         }
@@ -325,16 +324,17 @@ impl TrainingState {
                         ui.colored_label(color, format!("{adv:+}"));
                     });
 
-                    let mv = &cfg.moves[0];
-                    ui.label(i18n.format(
-                        locale,
-                        "training.move_startup_active_rec",
-                        &[
-                            ("s", &mv.startup_frames.to_string()),
-                            ("a", &mv.active_frames.to_string()),
-                            ("r", &mv.recovery_frames.to_string()),
-                        ],
-                    ));
+                    if let Some(mv) = cfg.fighter_move(0, 0) {
+                        ui.label(i18n.format(
+                            locale,
+                            "training.move_startup_active_rec",
+                            &[
+                                ("s", &mv.startup_frames.to_string()),
+                                ("a", &mv.active_frames.to_string()),
+                                ("r", &mv.recovery_frames.to_string()),
+                            ],
+                        ));
+                    }
                 });
         }
 

@@ -1,0 +1,441 @@
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use kairos_math::Capsule3D;
+use kairos_mod::{BaseModPack, BudgetConfig, ModWatcher};
+use kairos_net::{
+    DesyncReportInput, ENGINE_PROTOCOL_VERSION, OnlineSessionManager, compute_logic_mods_hash,
+    export_desync_report, is_online_anticheat_locked,
+};
+use kairos_render::WireframeRenderer;
+use kairos_render::camera::CameraMode;
+use kairos_sim::{GameState, RawInput, SimConfig};
+
+use crate::editor::EditorState;
+use crate::fighter_select::FighterSelectUi;
+use crate::i18n::{I18n, Locale};
+use crate::input_router::GlobalShortcut;
+use crate::net_ui::OnlineUiState;
+use crate::replay_ui::{ReplayUiState, auto_save_replay_file};
+use crate::session::SyncTestRunner;
+use crate::training::{TrainingState, TrainingUiAction};
+
+const ROLLBACK_CHECK_DISTANCE: usize = 4;
+
+/// High-level active execution mode of the KAIROS shell.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SessionMode {
+    Local,
+    Online,
+    Replay,
+    ReplayTakeover,
+}
+
+/// Coordinates simulation modes (`Local`, `Online`, `Replay`, `ReplayTakeover`),
+/// in-game tools, mod hot-reload, and replay/desync persistence.
+pub struct SessionCoordinator {
+    pub runner: SyncTestRunner,
+    pub online: OnlineSessionManager,
+    pub net_ui: OnlineUiState,
+    pub replay_ui: ReplayUiState,
+    pub editor: EditorState,
+    pub training: TrainingState,
+    pub fighter_select: FighterSelectUi,
+    pub pack: BaseModPack,
+    pub watcher: Option<ModWatcher>,
+    pub pending_reload: Option<(bool, bool, Instant)>,
+    pub preview_hitbox: Option<Capsule3D>,
+    pub saved_on_exit: bool,
+}
+
+impl SessionCoordinator {
+    pub fn new(pack: BaseModPack, cfg: SimConfig, replays_dir: PathBuf, reports_dir: PathBuf) -> Result<Self, ggrs::GgrsError> {
+        let (logic_hash, logic_mods) =
+            compute_logic_mods_hash(&[pack.root_dir.as_path()]).unwrap_or(([0u8; 32], Vec::new()));
+        let fighter_select = FighterSelectUi::new(&pack);
+        let runner = SyncTestRunner::new(cfg.clone(), ROLLBACK_CHECK_DISTANCE)?;
+        let initial_seed = runner.state.seed;
+        let online = OnlineSessionManager::new(cfg, initial_seed, logic_hash, logic_mods);
+
+        Ok(Self {
+            runner,
+            online,
+            net_ui: OnlineUiState::new(),
+            replay_ui: ReplayUiState::new(replays_dir, reports_dir),
+            editor: EditorState::new(),
+            training: TrainingState::new(),
+            fighter_select,
+            pack,
+            watcher: None,
+            pending_reload: None,
+            preview_hitbox: None,
+            saved_on_exit: false,
+        })
+    }
+
+    pub fn active_mode(&self) -> SessionMode {
+        if self.online.is_active() {
+            SessionMode::Online
+        } else if let Some(ref p) = self.replay_ui.player {
+            if p.takeover.is_some() {
+                SessionMode::ReplayTakeover
+            } else {
+                SessionMode::Replay
+            }
+        } else {
+            SessionMode::Local
+        }
+    }
+
+    #[inline]
+    pub fn is_online_locked(&self) -> bool {
+        is_online_anticheat_locked(self.online.is_active())
+    }
+
+    pub fn start_watcher(&mut self) {
+        let watch_root = self
+            .pack
+            .root_dir
+            .parent()
+            .unwrap_or(&self.pack.root_dir);
+        self.watcher = ModWatcher::new(watch_root).ok();
+    }
+
+    pub fn poll_watcher(&mut self, now: Instant) {
+        if self.online.is_active() {
+            return;
+        }
+        if let Some(watcher) = &self.watcher {
+            let (toml_chg, glb_chg) = watcher.poll_changes();
+            if toml_chg || glb_chg {
+                let (prev_toml, prev_glb, _) = self.pending_reload.unwrap_or((false, false, now));
+                self.pending_reload = Some((prev_toml || toml_chg, prev_glb || glb_chg, now));
+            }
+        }
+    }
+
+    pub fn render_state(&self) -> &GameState {
+        if self.online.is_active() {
+            &self.online.state
+        } else if let Some(ref p) = self.replay_ui.player {
+            &p.current_state
+        } else {
+            &self.runner.state
+        }
+    }
+
+    pub fn camera_mode(&self) -> CameraMode {
+        if self.online.is_active() {
+            CameraMode::BehindShoulder {
+                player_index: self.online.local_player_index(),
+            }
+        } else if self.replay_ui.player.is_some() {
+            self.replay_ui.camera_mode()
+        } else {
+            CameraMode::BehindShoulder { player_index: 0 }
+        }
+    }
+
+    pub fn handle_shortcut(
+        &mut self,
+        shortcut: GlobalShortcut,
+        locale: Locale,
+        i18n: &I18n,
+    ) -> ShortcutOutcome {
+        let online_locked = self.is_online_locked();
+        match shortcut {
+            GlobalShortcut::Quit => {
+                self.save_session_replay_once(locale, i18n);
+                return ShortcutOutcome::Exit;
+            }
+            GlobalShortcut::ToggleEditor if !online_locked => {
+                self.editor.open = !self.editor.open;
+            }
+            GlobalShortcut::ToggleTraining if !online_locked => {
+                self.training.open = !self.training.open;
+            }
+            GlobalShortcut::ToggleReplay if !online_locked => {
+                self.replay_ui.open = !self.replay_ui.open;
+            }
+            GlobalShortcut::ToggleOnline => {
+                self.net_ui.open = !self.net_ui.open;
+            }
+            GlobalShortcut::ToggleFighterSelect if !online_locked => {
+                self.fighter_select.open = !self.fighter_select.open;
+            }
+            GlobalShortcut::SaveState if !online_locked => {
+                self.training.save_state(&self.runner.state, locale, i18n);
+            }
+            GlobalShortcut::LoadStateOrReturnTakeover if !online_locked => {
+                if let Some(player) = &mut self.replay_ui.player
+                    && player.return_to_paused_frame()
+                {
+                    return ShortcutOutcome::None;
+                }
+                if let Some(restored) = self.training.load_state(locale, i18n) {
+                    let _ = self.runner.reset_state(restored);
+                }
+            }
+            GlobalShortcut::ToggleDummyRecord if !online_locked => {
+                self.training.toggle_record();
+            }
+            GlobalShortcut::ToggleDummyPlayback if !online_locked => {
+                self.training.toggle_playback();
+            }
+            GlobalShortcut::CycleLocale => {
+                return ShortcutOutcome::CycleLocale;
+            }
+            _ => {}
+        }
+        ShortcutOutcome::None
+    }
+
+    pub fn step_simulation_one_frame(
+        &mut self,
+        mut inputs: [RawInput; 2],
+        locale: Locale,
+        i18n: &I18n,
+    ) {
+        match self.active_mode() {
+            SessionMode::Online => {
+                let _ = self.online.poll_and_step(inputs[0]);
+                if let Some(desync) = self.online.detected_desync.take() {
+                    let tag = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs().to_string())
+                        .unwrap_or_else(|_| "0".into());
+                    let _ = export_desync_report(
+                        &self.replay_ui.reports_dir,
+                        &tag,
+                        DesyncReportInput {
+                            engine_version: ENGINE_PROTOCOL_VERSION,
+                            mod_api_version: self.pack.manifest.mod_api as u16,
+                            seed: self.online.state.seed,
+                            desync_frame: desync.frame.max(0) as u32,
+                            local_checksum: Some(desync.local_checksum),
+                            remote_checksum: Some(desync.remote_checksum),
+                            logic_mods: &self.online.logic_mods,
+                            inputs: &self.online.recorded_inputs,
+                        },
+                    );
+                }
+            }
+            SessionMode::Replay => {
+                if let Some(player) = &mut self.replay_ui.player {
+                    player.step_playback();
+                }
+            }
+            SessionMode::ReplayTakeover => {
+                if let Some(player) = &mut self.replay_ui.player {
+                    player.step_takeover(inputs[0]);
+                }
+            }
+            SessionMode::Local => {
+                inputs[1] = self.training.resolve_p2_input(inputs[1]);
+                self.runner.step(inputs).unwrap_or_else(|err| {
+                    panic!(
+                        "{}",
+                        i18n.format(locale, "errors.desync_detected", &[("err", &err.to_string())])
+                    )
+                });
+                self.training
+                    .observe_frame(&self.runner.state, &self.runner.cfg);
+            }
+        }
+    }
+
+    pub fn apply_training_action(
+        &mut self,
+        action: TrainingUiAction,
+        locale: Locale,
+        i18n: &I18n,
+    ) {
+        if self.is_online_locked() {
+            return;
+        }
+        match action {
+            TrainingUiAction::SaveState => {
+                self.training.save_state(&self.runner.state, locale, i18n);
+            }
+            TrainingUiAction::LoadState => {
+                if let Some(restored) = self.training.load_state(locale, i18n) {
+                    let _ = self.runner.reset_state(restored);
+                }
+            }
+            TrainingUiAction::None => {}
+        }
+    }
+
+    pub fn apply_fighter_matchup(
+        &mut self,
+        renderer: Option<&mut WireframeRenderer>,
+        locale: Locale,
+        i18n: &I18n,
+    ) {
+        if self.is_online_locked() {
+            return;
+        }
+        match self
+            .pack
+            .to_sim_config_for(&self.fighter_select.p1_id, &self.fighter_select.p2_id)
+        {
+            Ok(cfg) => {
+                let fresh = GameState::new(&cfg);
+                self.runner.cfg = cfg.clone();
+                let _ = self.runner.reset_state(fresh);
+                self.online.cfg = cfg;
+                if let Some(renderer) = renderer {
+                    for (slot, fid) in [&self.fighter_select.p1_id, &self.fighter_select.p2_id]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if let Some(glb) = self.pack.model_glb_path_for(fid)
+                            && glb.is_file()
+                            && let Err(err) = renderer.reload_fighter_model(slot, &glb)
+                        {
+                            eprintln!(
+                                "{}",
+                                i18n.format(
+                                    locale,
+                                    "errors.model_reload_err",
+                                    &[("err", &err.to_string())]
+                                )
+                            );
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "{}",
+                    i18n.format(locale, "errors.arena_invalid", &[("err", &err.to_string())])
+                );
+            }
+        }
+    }
+
+    pub fn process_hot_reload(
+        &mut self,
+        toml_changed: bool,
+        glb_changed: bool,
+        renderer: Option<&mut WireframeRenderer>,
+        locale: Locale,
+        i18n: &I18n,
+    ) -> bool {
+        let mut title_dirty = false;
+        if toml_changed {
+            match BaseModPack::load_from_dir(&self.pack.root_dir) {
+                Ok(new_pack) => match new_pack
+                    .to_sim_config_for(&self.fighter_select.p1_id, &self.fighter_select.p2_id)
+                {
+                    Ok(cfg) => {
+                        self.pack = new_pack;
+                        self.runner.cfg = cfg.clone();
+                        self.online.cfg = cfg;
+                        if let Ok((h, mods)) =
+                            compute_logic_mods_hash(&[self.pack.root_dir.as_path()])
+                        {
+                            self.online.logic_hash = h;
+                            self.online.logic_mods = mods;
+                        }
+                        title_dirty = true;
+                        let msg = i18n.get(locale, "app.hot_reloaded_toml").to_owned();
+                        self.editor.status_msg = Some(msg.clone());
+                        println!("{msg}");
+                    }
+                    Err(err) => {
+                        let msg = i18n.format(
+                            locale,
+                            "errors.arena_invalid",
+                            &[("err", &err.to_string())],
+                        );
+                        self.editor.status_msg = Some(msg.clone());
+                        eprintln!("{msg}");
+                    }
+                },
+                Err(err) => {
+                    let msg = i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())]);
+                    self.editor.status_msg = Some(msg.clone());
+                    eprintln!("{msg}");
+                }
+            }
+        }
+
+        if glb_changed {
+            match self.pack.rebake_model(&BudgetConfig::default()) {
+                Ok(_) => {
+                    if let Ok(cfg) = self
+                        .pack
+                        .to_sim_config_for(&self.fighter_select.p1_id, &self.fighter_select.p2_id)
+                    {
+                        self.runner.cfg = cfg.clone();
+                        self.online.cfg = cfg;
+                    }
+                    if let Ok((h, mods)) = compute_logic_mods_hash(&[self.pack.root_dir.as_path()])
+                    {
+                        self.online.logic_hash = h;
+                        self.online.logic_mods = mods;
+                    }
+                    let glb_path = self.pack.model_glb_path();
+                    if let Some(renderer) = renderer
+                        && glb_path.is_file()
+                        && let Err(err) = renderer.reload_model(&glb_path)
+                    {
+                        let msg = i18n.format(
+                            locale,
+                            "errors.model_reload_err",
+                            &[("err", &err.to_string())],
+                        );
+                        self.editor.status_msg = Some(msg.clone());
+                        eprintln!("{msg}");
+                        return title_dirty;
+                    }
+                    let msg = i18n.get(locale, "app.hot_reloaded_glb").to_owned();
+                    self.editor.status_msg = Some(msg.clone());
+                    println!("{msg}");
+                }
+                Err(err) => {
+                    let msg = i18n.format(locale, "errors.bake_err", &[("err", &err.to_string())]);
+                    self.editor.status_msg = Some(msg.clone());
+                    eprintln!("{msg}");
+                }
+            }
+        }
+
+        title_dirty
+    }
+
+    pub fn save_session_replay_once(&mut self, locale: Locale, i18n: &I18n) {
+        if self.saved_on_exit {
+            return;
+        }
+        self.saved_on_exit = true;
+        let (seed, inputs) = if !self.online.recorded_inputs.is_empty() {
+            (self.online.state.seed, self.online.recorded_inputs.clone())
+        } else {
+            (self.runner.state.seed, self.runner.recorded_inputs.clone())
+        };
+        if let Some(path) = auto_save_replay_file(
+            &self.replay_ui.replays_dir,
+            seed,
+            self.online.logic_mods.clone(),
+            inputs,
+        ) {
+            println!(
+                "{}",
+                i18n.format(
+                    locale,
+                    "replay.saved_auto",
+                    &[("path", &path.display().to_string())]
+                )
+            );
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ShortcutOutcome {
+    None,
+    Exit,
+    CycleLocale,
+}
