@@ -4,6 +4,8 @@ description = "Modelo comentado de lutador inicial para criadores de mods no KAI
 
 [fighters.template_hero]
 display_name = "Atacante Template"
+title = "Lutador Modelo"
+bio = "Lutador de referência demonstrando status, gatilhos declarativos e hooks WASM."
 description = "Lutador de referência demonstrando status, gatilhos declarativos e hooks WASM."
 
 [arenas.template_arena]

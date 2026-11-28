@@ -1,0 +1,28 @@
+[fighter]
+name = "Kuro"
+title = "O Sentinela Cinético"
+bio = "Estrategista disciplinado que combina disparos cinéticos de longo alcance, defesa consistente e fundamentos limpos de dash-cancel."
+
+[moves.jab]
+name = "Golpe de Arena"
+description = "Ataque corpo a corpo rápido cancelável em dash no acerto, com tracking limitado."
+
+[moves.cross_slash]
+name = "Corte Cruzado"
+description = "Finalizador de combo após Golpe de Arena com elevação vertical e cancelamento."
+
+[moves.air_kick]
+name = "Chute Aéreo"
+description = "Golpe aéreo para contestar aproximações no ar."
+
+[moves.dash_lunge]
+name = "Avanço em Dash"
+description = "Estocada veloz ativada durante a janela de cancelamento de dash."
+
+[moves.guard_crusher]
+name = "Quebra-Guarda"
+description = "Golpe pesado focado em drenar massivamente a barra de guarda do oponente."
+
+[moves.energy_blast]
+name = "Disparo Cinético"
+description = "Projétil 3D com custo de stamina capaz de colidir no ar e pressionar a barra de guarda."

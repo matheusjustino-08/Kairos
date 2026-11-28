@@ -4,6 +4,8 @@ description = "Commented starter fighter template for KAIROS mod authors."
 
 [fighters.template_hero]
 display_name = "Template Striker"
+title = "Blueprint Fighter"
+bio = "Reference template character demonstrating stats, declarative triggers, and WASM hooks."
 description = "Reference template character demonstrating stats, declarative triggers, and WASM hooks."
 
 [arenas.template_arena]

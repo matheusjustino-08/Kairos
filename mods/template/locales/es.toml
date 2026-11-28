@@ -4,6 +4,8 @@ description = "Plantilla comentada de luchador inicial para creadores de mods en
 
 [fighters.template_hero]
 display_name = "Atacante Template"
+title = "Luchador Modelo"
+bio = "Luchador de referencia que demuestra atributos, gatillos declarativos y hooks WASM."
 description = "Luchador de referencia que demuestra atributos, gatillos declarativos y hooks WASM."
 
 [arenas.template_arena]

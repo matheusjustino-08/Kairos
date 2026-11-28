@@ -146,8 +146,11 @@ fn collect_logic_files(
             collect_logic_files(root, &path, out)?;
         } else if path.is_file() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            // Skip client-side visual mesh model.glb (logic Root Motion lives in baked_motion.bin).
-            if file_name.eq_ignore_ascii_case("model.glb") {
+            // Skip client-side visual mesh model.glb (logic Root Motion lives in baked_motion.bin)
+            // and presentation-only profile.toml metadata.
+            if file_name.eq_ignore_ascii_case("model.glb")
+                || file_name.eq_ignore_ascii_case("profile.toml")
+            {
                 continue;
             }
             if matches!(ext, "toml" | "bin" | "wasm")

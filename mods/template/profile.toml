@@ -1,0 +1,10 @@
+# Optional fighter presentation metadata (zero impact on deterministic simulation)
+archetype = "all_rounder"
+accent_color = "#F4A261"
+# portrait = "portrait.png"
+
+[ratings]
+speed = 3
+range = 3
+damage = 3
+defense = 3

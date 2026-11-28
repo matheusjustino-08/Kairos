@@ -296,14 +296,21 @@ pub struct LocalizedEntry {
     #[serde(default, alias = "display_name")]
     pub name: Option<String>,
     #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
     pub description: Option<String>,
 }
 
-/// Optional localization catalog loaded from `mods/<id>/locales/<lang>.toml`.
+/// Optional localization catalog loaded from `mods/<id>/locales/<lang>.toml`
+/// or per-fighter `fighters/<id>/locales/<lang>.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModLocaleFile {
     #[serde(default, rename = "mod")]
     pub mod_info: Option<LocalizedEntry>,
+    #[serde(default)]
+    pub fighter: Option<LocalizedEntry>,
     #[serde(default)]
     pub fighters: BTreeMap<String, LocalizedEntry>,
     #[serde(default)]
@@ -312,11 +319,102 @@ pub struct ModLocaleFile {
     pub moves: BTreeMap<String, LocalizedEntry>,
 }
 
+const fn default_rating() -> u8 {
+    3
+}
+
+/// Character rating bars (1..=5) loaded from `profile.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FighterRatings {
+    #[serde(default = "default_rating")]
+    pub speed: u8,
+    #[serde(default = "default_rating")]
+    pub range: u8,
+    #[serde(default = "default_rating")]
+    pub damage: u8,
+    #[serde(default = "default_rating")]
+    pub defense: u8,
+}
+
+impl Default for FighterRatings {
+    fn default() -> Self {
+        Self {
+            speed: 3,
+            range: 3,
+            damage: 3,
+            defense: 3,
+        }
+    }
+}
+
+impl FighterRatings {
+    /// Returns ratings clamped to the visual 1..=5 scale.
+    pub fn clamped(&self) -> Self {
+        Self {
+            speed: self.speed.clamp(1, 5),
+            range: self.range.clamp(1, 5),
+            damage: self.damage.clamp(1, 5),
+            defense: self.defense.clamp(1, 5),
+        }
+    }
+}
+
+fn default_archetype() -> String {
+    "all_rounder".to_owned()
+}
+
+fn default_accent_color() -> String {
+    "#00D4AA".to_owned()
+}
+
+/// Presentation-only character profile loaded from optional `profile.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FighterProfile {
+    #[serde(default = "default_archetype")]
+    pub archetype: String,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
+    #[serde(default)]
+    pub portrait: Option<String>,
+    #[serde(default)]
+    pub ratings: FighterRatings,
+}
+
+impl Default for FighterProfile {
+    fn default() -> Self {
+        Self {
+            archetype: default_archetype(),
+            accent_color: default_accent_color(),
+            portrait: None,
+            ratings: FighterRatings::default(),
+        }
+    }
+}
+
+impl FighterProfile {
+    /// Parses `accent_color` (`#RRGGBB` or `RRGGBB`) with safe cyan-teal fallback.
+    pub fn accent_rgb(&self) -> [u8; 3] {
+        let hex = self.accent_color.trim().trim_start_matches('#');
+        if hex.len() == 6
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+            )
+        {
+            return [r, g, b];
+        }
+        [0, 212, 170]
+    }
+}
+
 /// Single playable fighter definition loaded from `fighters/<id>/` (or mod root).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FighterPack {
     pub id: String,
     pub stats: FighterStats,
+    pub profile: FighterProfile,
+    pub locales: BTreeMap<String, ModLocaleFile>,
     pub moves: Vec<MoveDef>,
     pub triggers: Vec<MoveTriggerDef>,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
@@ -672,9 +770,38 @@ impl BaseModPack {
             .get(fighter_id)
             .map(|fp| fp.stats.display_name.as_str())
             .unwrap_or(fighter_id);
-        self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
+        self.resolve_fighter_entry(fighter_id, locale)
             .and_then(|e| e.name.as_deref())
+            .or_else(|| {
+                self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
+                    .and_then(|e| e.name.as_deref())
+            })
             .unwrap_or(fallback)
+    }
+
+    pub fn fighter_title_for(&self, fighter_id: &str, locale: &str) -> Option<&str> {
+        self.resolve_fighter_entry(fighter_id, locale)
+            .and_then(|e| e.title.as_deref())
+            .or_else(|| {
+                self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
+                    .and_then(|e| e.title.as_deref())
+            })
+    }
+
+    pub fn fighter_bio_for(&self, fighter_id: &str, locale: &str) -> Option<&str> {
+        self.resolve_fighter_entry(fighter_id, locale)
+            .and_then(|e| e.bio.as_deref().or(e.description.as_deref()))
+            .or_else(|| {
+                self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
+                    .and_then(|e| e.bio.as_deref().or(e.description.as_deref()))
+            })
+    }
+
+    pub fn fighter_profile(&self, fighter_id: &str) -> FighterProfile {
+        self.fighters
+            .get(fighter_id)
+            .map(|fp| fp.profile.clone())
+            .unwrap_or_default()
     }
 
     pub fn fighter_description(&self, locale: &str) -> Option<&str> {
@@ -682,8 +809,7 @@ impl BaseModPack {
     }
 
     pub fn fighter_description_for(&self, fighter_id: &str, locale: &str) -> Option<&str> {
-        self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
-            .and_then(|e| e.description.as_deref())
+        self.fighter_bio_for(fighter_id, locale)
     }
 
     pub fn arena_display_name(&self, locale: &str) -> &str {
@@ -708,34 +834,91 @@ impl BaseModPack {
             .and_then(|e| e.description.as_deref())
     }
 
+    /// Resolves localized move name preferring per-fighter `fighters/<id>/locales/<lang>.toml`,
+    /// falling back to English and then mod-root `locales/<lang>.toml`.
+    pub fn move_display_name_for<'a>(
+        &'a self,
+        fighter_id: &str,
+        move_id: &'a str,
+        locale: &str,
+    ) -> &'a str {
+        if let Some(fp) = self.fighters.get(fighter_id)
+            && let Some(name) =
+                resolve_locale_map_entry(&fp.locales, locale, |f| f.moves.get(move_id))
+                    .and_then(|e| e.name.as_deref())
+        {
+            return name;
+        }
+        self.move_display_name(move_id, locale)
+    }
+
+    /// Resolves localized move description preferring per-fighter locales,
+    /// falling back to English and then mod-root locales.
+    pub fn move_description_for(
+        &self,
+        fighter_id: &str,
+        move_id: &str,
+        locale: &str,
+    ) -> Option<&str> {
+        if let Some(fp) = self.fighters.get(fighter_id)
+            && let Some(desc) =
+                resolve_locale_map_entry(&fp.locales, locale, |f| f.moves.get(move_id))
+                    .and_then(|e| e.description.as_deref())
+        {
+            return Some(desc);
+        }
+        self.move_description(move_id, locale)
+    }
+
+    fn resolve_fighter_entry(&self, fighter_id: &str, locale: &str) -> Option<&LocalizedEntry> {
+        let fp = self.fighters.get(fighter_id)?;
+        resolve_locale_map_entry(&fp.locales, locale, |f| {
+            f.fighter.as_ref().or_else(|| f.fighters.get(fighter_id))
+        })
+    }
+
     fn resolve_entry<'a, F>(&'a self, locale: &str, select: F) -> Option<&'a LocalizedEntry>
     where
         F: Fn(&'a ModLocaleFile) -> Option<&'a LocalizedEntry>,
     {
-        if let Some(loc) = self.find_locale(locale)
-            && let Some(entry) = select(loc)
-        {
-            return Some(entry);
-        }
-        if !locale.eq_ignore_ascii_case("en")
-            && let Some(en) = self.find_locale("en")
-            && let Some(entry) = select(en)
-        {
-            return Some(entry);
-        }
-        None
+        resolve_locale_map_entry(&self.locales, locale, select)
     }
+}
 
-    fn find_locale(&self, locale: &str) -> Option<&ModLocaleFile> {
-        if let Some(exact) = self.locales.get(locale) {
-            return Some(exact);
-        }
-        let target = locale.to_ascii_lowercase();
-        self.locales
-            .iter()
-            .find(|(k, _)| k.to_ascii_lowercase() == target)
-            .map(|(_, v)| v)
+fn find_locale_in_map<'a>(
+    locales: &'a BTreeMap<String, ModLocaleFile>,
+    locale: &str,
+) -> Option<&'a ModLocaleFile> {
+    if let Some(exact) = locales.get(locale) {
+        return Some(exact);
     }
+    let target = locale.to_ascii_lowercase();
+    locales
+        .iter()
+        .find(|(k, _)| k.to_ascii_lowercase() == target)
+        .map(|(_, v)| v)
+}
+
+fn resolve_locale_map_entry<'a, F>(
+    locales: &'a BTreeMap<String, ModLocaleFile>,
+    locale: &str,
+    select: F,
+) -> Option<&'a LocalizedEntry>
+where
+    F: Fn(&'a ModLocaleFile) -> Option<&'a LocalizedEntry>,
+{
+    if let Some(loc) = find_locale_in_map(locales, locale)
+        && let Some(entry) = select(loc)
+    {
+        return Some(entry);
+    }
+    if !locale.eq_ignore_ascii_case("en")
+        && let Some(en) = find_locale_in_map(locales, "en")
+        && let Some(entry) = select(en)
+    {
+        return Some(entry);
+    }
+    None
 }
 
 fn join_vfs_rel(prefix: &str, child: &str) -> String {
@@ -786,6 +969,24 @@ fn load_fighter_pack_from_vfs(
         Vec::new()
     };
 
+    let profile_rel = join_vfs_rel(prefix, "profile.toml");
+    let mut profile: FighterProfile = if vfs.resolve_path(&profile_rel).is_some() {
+        vfs.read_merged_toml(&profile_rel)?
+    } else {
+        FighterProfile::default()
+    };
+    profile.ratings = profile.ratings.clamped();
+
+    let mut fighter_locales = BTreeMap::new();
+    if !prefix.is_empty() {
+        for rel in vfs.list_files_in_dir(&join_vfs_rel(prefix, "locales"), "toml")? {
+            if let Some(stem) = Path::new(&rel).file_stem().and_then(|s| s.to_str()) {
+                let parsed: ModLocaleFile = vfs.read_merged_toml(&rel)?;
+                fighter_locales.insert(stem.to_owned(), parsed);
+            }
+        }
+    }
+
     let glb_path = vfs.resolve_path(&join_vfs_rel(prefix, "model.glb"));
     let bin_path = vfs.resolve_path(&join_vfs_rel(prefix, "baked_motion.bin"));
     let mut budget_report = None;
@@ -818,6 +1019,8 @@ fn load_fighter_pack_from_vfs(
     Ok(FighterPack {
         id: stats.fighter_id.clone(),
         stats,
+        profile,
+        locales: fighter_locales,
         moves,
         triggers,
         baked_motion,
@@ -1189,4 +1392,82 @@ mod tests {
         let ticks = u32::from_le_bytes(state.fighters[0].custom_data[0..4].try_into().unwrap());
         assert_eq!(ticks, 1);
     }
+
+    #[test]
+    fn loads_fighter_profiles_and_per_fighter_locales() {
+        let pack = BaseModPack::load_default().expect("mods/base should load");
+        let kuro = pack.fighter_profile("kuro");
+        assert_eq!(kuro.archetype, "all_rounder");
+        assert_eq!(kuro.accent_color, "#00D4AA");
+        assert_eq!(kuro.accent_rgb(), [0, 212, 170]);
+        assert_eq!(kuro.ratings.range, 5);
+
+        let kaze = pack.fighter_profile("kaze");
+        assert_eq!(kaze.archetype, "rushdown");
+        assert_eq!(kaze.accent_color, "#E63946");
+        assert_eq!(kaze.accent_rgb(), [230, 57, 70]);
+        assert_eq!(kaze.ratings.speed, 5);
+
+        assert_eq!(
+            pack.fighter_title_for("kuro", "pt-BR"),
+            Some("O Sentinela Cinético")
+        );
+        assert_eq!(
+            pack.fighter_title_for("kaze", "es"),
+            Some("El Vendaval Carmesí")
+        );
+        assert!(pack.fighter_bio_for("kaze", "en").is_some());
+        assert_eq!(
+            pack.move_display_name_for("kaze", "wind_kunai", "pt-BR"),
+            "Kunai do Vento"
+        );
+        assert!(
+            pack.move_description_for("kaze", "jab", "en")
+                .is_some_and(|d| d.contains("5-frame"))
+        );
+    }
+
+    #[test]
+    fn profile_defaults_cleanly_when_missing_and_clamps_ratings() {
+        let dir = unique_temp_dir("kairos_profile_fallback");
+        let base_dir = BaseModPack::find_base_mod_dir().expect("mods/base");
+        let template_dir = base_dir.parent().unwrap().join("template");
+        copy_dir_all(&template_dir, &dir).unwrap();
+        let _ = fs::remove_file(dir.join("profile.toml"));
+
+        let pack = BaseModPack::load_from_dir(&dir).expect("loads without profile.toml");
+        let profile = pack.fighter_profile("template_hero");
+        assert_eq!(profile, FighterProfile::default());
+        assert_eq!(profile.ratings.speed, 3);
+        assert_eq!(profile.accent_rgb(), [0, 212, 170]);
+
+        fs::write(
+            dir.join("profile.toml"),
+            "archetype = \"zoner\"\naccent_color = \"invalid\"\n[ratings]\nspeed = 0\nrange = 99\n",
+        )
+        .unwrap();
+        let clamped_pack = BaseModPack::load_from_dir(&dir).expect("clamps ratings");
+        let clamped = clamped_pack.fighter_profile("template_hero");
+        assert_eq!(clamped.archetype, "zoner");
+        assert_eq!(clamped.accent_rgb(), [0, 212, 170]);
+        assert_eq!(clamped.ratings.speed, 1);
+        assert_eq!(clamped.ratings.range, 5);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_dir_all(&entry.path(), &dst.join(entry.file_name()))?;
+        } else {
+            fs::copy(entry.path(), dst.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
 }

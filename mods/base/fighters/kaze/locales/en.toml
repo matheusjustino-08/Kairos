@@ -1,0 +1,28 @@
+[fighter]
+name = "Kaze"
+title = "The Crimson Gale"
+bio = "Relentless close-quarters specialist built around 5-frame startups, aggressive dash chains, and vertical combo launchers."
+
+[moves.jab]
+name = "Arena Strike"
+description = "Rapid 5-frame close-quarters starter opening Kaze's rushdown chains."
+
+[moves.cyclone_combo]
+name = "Cyclone Launcher"
+description = "Rapid rushdown combo finisher launching opponents upward."
+
+[moves.air_dive]
+name = "Gale Dive"
+description = "Fast downward aerial kick built for aggressive air-to-ground pressure."
+
+[moves.flash_dash_strike]
+name = "Flash Dash Strike"
+description = "High-momentum rushdown dash attack cancelable into another dash on hit."
+
+[moves.shatter_palm]
+name = "Shatter Palm"
+description = "Close-range palm strike specialized in shattering opponent guard gauges."
+
+[moves.wind_kunai]
+name = "Wind Kunai"
+description = "Low-cost high-velocity projectile poke for closing space."

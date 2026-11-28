@@ -1,0 +1,28 @@
+[fighter]
+name = "Kaze"
+title = "O Vendaval Carmesim"
+bio = "Especialista implacável de curta distância com startups de 5 frames, cadeias agressivas de dash e lançadores verticais."
+
+[moves.jab]
+name = "Golpe de Arena"
+description = "Ataque inicial veloz de 5 frames que abre as sequências de rushdown de Kaze."
+
+[moves.cyclone_combo]
+name = "Combo Ciclone"
+description = "Finalizador veloz de rushdown que lança o oponente para cima."
+
+[moves.air_dive]
+name = "Mergulho do Vendaval"
+description = "Chute aéreo descendente rápido para pressão agressiva de rushdown."
+
+[moves.flash_dash_strike]
+name = "Golpe Relâmpago"
+description = "Ataque de dash de alto momento cancelável em novo dash no acerto."
+
+[moves.shatter_palm]
+name = "Palma Estilhaçadora"
+description = "Golpe de curta distância especializado em estilhaçar a guarda."
+
+[moves.wind_kunai]
+name = "Kunai do Vento"
+description = "Projétil rápido e econômico para encurtar distância."

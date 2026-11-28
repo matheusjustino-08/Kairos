@@ -4,10 +4,14 @@ description = "Core competitive 3D Arena Fighter benchmark with 2 distinct fight
 
 [fighters.kuro]
 display_name = "Kuro"
+title = "The Kinetic Sentinel"
+bio = "Balanced All-Rounder / Zoner with long-range kinetic blasts, solid guard pressure, and reliable fundamentals."
 description = "Balanced All-Rounder / Zoner with long-range kinetic blasts, solid guard pressure, and reliable fundamentals."
 
 [fighters.kaze]
 display_name = "Kaze"
+title = "The Crimson Gale"
+bio = "High-speed Rushdown specialist with 5-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
 description = "High-speed Rushdown specialist with 5-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
 
 [arenas.octagon_dojo]

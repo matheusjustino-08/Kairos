@@ -1,0 +1,8 @@
+archetype = "rushdown"
+accent_color = "#E63946"
+
+[ratings]
+speed = 5
+range = 2
+damage = 4
+defense = 2

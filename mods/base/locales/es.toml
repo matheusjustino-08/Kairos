@@ -4,10 +4,14 @@ description = "Referencia competitiva 3D Arena Fighter con 2 luchadores distinto
 
 [fighters.kuro]
 display_name = "Kuro"
+title = "El Centinela Cinético"
+bio = "All-Rounder / Zoner equilibrado con disparos cinéticos de largo alcance, sólida presión de guardia y fundamentos confiables."
 description = "All-Rounder / Zoner equilibrado con disparos cinéticos de largo alcance, sólida presión de guardia y fundamentos confiables."
 
 [fighters.kaze]
 display_name = "Kaze"
+title = "El Vendaval Carmesí"
+bio = "Especialista en Rushdown veloz con startups de 5 cuadros, dash cancels rápidos, lanzadores de combo y kunais ágiles."
 description = "Especialista en Rushdown veloz con startups de 5 cuadros, dash cancels rápidos, lanzadores de combo y kunais ágiles."
 
 [arenas.octagon_dojo]

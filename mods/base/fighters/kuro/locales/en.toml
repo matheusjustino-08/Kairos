@@ -1,0 +1,28 @@
+[fighter]
+name = "Kuro"
+title = "The Kinetic Sentinel"
+bio = "Disciplined arena tactician combining long-range kinetic blasts, solid guard integrity, and clean dash-cancel fundamentals."
+
+[moves.jab]
+name = "Arena Strike"
+description = "Fast cancelable melee strike with bounded lock-on tracking and air utility."
+
+[moves.cross_slash]
+name = "Cross Slash"
+description = "Combo follow-up finisher from Arena Strike with vertical lift and dash-cancel window."
+
+[moves.air_kick]
+name = "Aerial Heel"
+description = "Mid-air melee strike designed to contest airborne approaches."
+
+[moves.dash_lunge]
+name = "Dash Lunge"
+description = "Advancing thrust triggered during a dash-cancel window."
+
+[moves.guard_crusher]
+name = "Guard Crusher"
+description = "Heavy guard-breaking strike dealing massive guard-gauge damage."
+
+[moves.energy_blast]
+name = "Kinetic Blast"
+description = "Stamina-gated 3D energy projectile capable of clashing and pressuring guard gauges."
