@@ -5,6 +5,8 @@ members = [
     "crates/kairos-mod",
     "crates/kairos-sim",
     "crates/kairos-render",
+    "crates/kairos-net",
+    "crates/kairos-signal",
     "crates/kairos-app",
 ]
 
@@ -30,3 +32,10 @@ notify = "9.0.0"
 egui = { version = "0.37.0", features = ["default_fonts"] }
 egui-wgpu = "0.37.0"
 egui-winit = { version = "0.37.0", default-features = false }
+axum = { version = "0.8.9", features = ["ws", "json"] }
+tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+futures = "0.3"
+matchbox_socket = { version = "0.15.0", features = ["ggrs"] }
+matchbox_protocol = { version = "0.15.0", features = ["json"] }
+uuid = { version = "1.16", features = ["v4", "serde"] }
+postcard = { version = "1.2.0", features = ["use-std"] }

@@ -1,5 +1,11 @@
 /target/
+/site/.next/
+/site/out/
 /site/dist/
 /site/node_modules/
+/site/next-env.d.ts
+/site/*.tsbuildinfo
+/replays/*.krep
+/reports/desync_*/
 **/*.rs.bk
 .DS_Store

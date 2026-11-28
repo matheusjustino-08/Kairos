@@ -1,4 +1,3 @@
-use kairos_math::Fix;
 use kairos_sim::{Fighter, FighterState, GameState, RawInput, SimConfig};
 
 use crate::i18n::{I18n, Locale};
@@ -23,8 +22,6 @@ pub enum DummyMode {
     },
 }
 
-/// Deterministic SplitMix64 generator used purely for Training Dummy slot randomization
-/// outside `kairos-sim`.
 #[derive(Copy, Clone, Debug)]
 struct SplitMix64(u64);
 
@@ -43,8 +40,8 @@ impl SplitMix64 {
     }
 }
 
-/// Training Mode state: 1-button Save/Load State (`F5`/`F6`), real-time Frame Data HUD,
-/// and 5-slot Recordable P2 Dummy (`F7`/`F8`).
+/// Training Mode state: 1-button Save/Load State (`F5`/`F6`), real-time Frame Data HUD
+/// (HP, Stamina, Guard Gauge, State, Advantage), and 5-slot Recordable P2 Dummy (`F7`/`F8`).
 #[derive(Debug)]
 pub struct TrainingState {
     pub open: bool,
@@ -104,7 +101,6 @@ impl TrainingState {
         Some(cloned)
     }
 
-    /// Remaining busy frames for `fighter` in its current attack or stun state.
     pub fn remaining_action_frames(fighter: &Fighter, cfg: &SimConfig) -> i32 {
         match fighter.state {
             FighterState::Attack {
@@ -114,15 +110,13 @@ impl TrainingState {
                 .get(move_id as usize)
                 .map(|m| m.total_frames().saturating_sub(elapsed) as i32)
                 .unwrap_or(0),
-            FighterState::Hitstun { remaining } | FighterState::Blockstun { remaining } => {
-                remaining as i32
-            }
-            FighterState::Idle | FighterState::Walk { .. } | FighterState::Sidestep { .. } => 0,
+            FighterState::Hitstun { remaining }
+            | FighterState::Blockstun { remaining }
+            | FighterState::GuardBreak { remaining } => remaining as i32,
+            _ => 0,
         }
     }
 
-    /// Updates `last_frame_advantage_p1` whenever both fighters are simultaneously
-    /// recovering from a hit/block exchange outside hitstop.
     pub fn observe_frame(&mut self, state: &GameState, cfg: &SimConfig) {
         if state.hitstop_remaining > 0 {
             return;
@@ -189,7 +183,6 @@ impl TrainingState {
         }
     }
 
-    /// Resolves P2's input for the upcoming 60Hz tick depending on the active Dummy mode.
     pub fn resolve_p2_input(&mut self, manual_p2: RawInput) -> RawInput {
         match self.mode {
             DummyMode::Manual => manual_p2,
@@ -266,13 +259,6 @@ impl TrainingState {
         }
     }
 
-    /// Converts screen/directional input to character-relative P2 playback when dummy is playing.
-    pub fn p2_facing_right(fighter: &Fighter) -> bool {
-        fighter.facing.x >= Fix::ZERO
-    }
-
-    /// Renders both the live Frame Data HUD (when enabled) and Training Menu (`F2`).
-    /// Returns `Some(true)` if Save State clicked, `Some(false)` if Load State clicked.
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -280,48 +266,51 @@ impl TrainingState {
         i18n: &I18n,
         state: &GameState,
         cfg: &SimConfig,
+        online_locked: bool,
     ) -> TrainingUiAction {
         let mut action = TrainingUiAction::None;
 
-        if self.show_frame_data {
+        if self.show_frame_data && !online_locked {
             let hud_title = i18n.get(locale, "training.frame_data_title").to_owned();
             egui::Window::new(hud_title)
                 .default_pos([16.0, 16.0])
                 .resizable(false)
                 .show(ctx, |ui| {
-                    let p1 = &state.fighters[0];
-                    let p2 = &state.fighters[1];
-
-                    ui.horizontal(|ui| {
+                    for p in 0..2 {
+                        let f = &state.fighters[p];
+                        let stats = &cfg.fighters[p];
+                        let p_lbl = i18n.get(
+                            locale,
+                            if p == 0 { "training.p1_label" } else { "training.p2_label" },
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "{p_lbl} {}: {}/{}",
+                                i18n.get(locale, "training.hp_label"),
+                                f.hp,
+                                stats.max_hp
+                            ));
+                            ui.separator();
+                            ui.label(format!(
+                                "{}: {}/{}",
+                                i18n.get(locale, "training.stamina_label"),
+                                f.stamina,
+                                stats.max_stamina
+                            ));
+                            ui.separator();
+                            ui.label(format!(
+                                "{}: {}/{}",
+                                i18n.get(locale, "training.guard_label"),
+                                f.guard_gauge,
+                                stats.max_guard_gauge
+                            ));
+                        });
                         ui.label(format!(
-                            "{} {}: {}",
-                            i18n.get(locale, "training.p1_label"),
-                            i18n.get(locale, "training.hp_label"),
-                            p1.hp
+                            "{p_lbl} {}: {}",
+                            i18n.get(locale, "training.state_label"),
+                            format_fighter_state(f.state, locale, i18n)
                         ));
-                        ui.separator();
-                        ui.label(format!(
-                            "{} {}: {}",
-                            i18n.get(locale, "training.p2_label"),
-                            i18n.get(locale, "training.hp_label"),
-                            p2.hp
-                        ));
-                    });
-
-                    let p1_state_str = format_fighter_state(p1.state, locale, i18n);
-                    let p2_state_str = format_fighter_state(p2.state, locale, i18n);
-                    ui.label(format!(
-                        "{} {}: {}",
-                        i18n.get(locale, "training.p1_label"),
-                        i18n.get(locale, "training.state_label"),
-                        p1_state_str
-                    ));
-                    ui.label(format!(
-                        "{} {}: {}",
-                        i18n.get(locale, "training.p2_label"),
-                        i18n.get(locale, "training.state_label"),
-                        p2_state_str
-                    ));
+                    }
 
                     ui.horizontal(|ui| {
                         ui.label(i18n.get(locale, "training.advantage_label"));
@@ -349,13 +338,13 @@ impl TrainingState {
                 });
         }
 
-        if !self.open {
+        if !self.open || online_locked {
             return action;
         }
 
         let menu_title = i18n.get(locale, "training.title").to_owned();
         egui::Window::new(menu_title)
-            .default_width(330.0)
+            .default_width(340.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(i18n.get(locale, "training.save_state")).clicked() {
@@ -457,8 +446,19 @@ pub enum TrainingUiAction {
 fn format_fighter_state(fs: FighterState, locale: Locale, i18n: &I18n) -> String {
     match fs {
         FighterState::Idle => i18n.get(locale, "training.state_idle").to_owned(),
-        FighterState::Walk { .. } => i18n.get(locale, "training.state_walk").to_owned(),
-        FighterState::Sidestep { .. } => i18n.get(locale, "training.state_sidestep").to_owned(),
+        FighterState::Run => i18n.get(locale, "training.state_run").to_owned(),
+        FighterState::Jump => i18n.get(locale, "training.state_jump").to_owned(),
+        FighterState::Dash { elapsed, .. } => i18n.format(
+            locale,
+            "training.state_dash",
+            &[("elapsed", &elapsed.to_string())],
+        ),
+        FighterState::Guard => i18n.get(locale, "training.state_guard").to_owned(),
+        FighterState::Dodge { elapsed, .. } => i18n.format(
+            locale,
+            "training.state_dodge",
+            &[("elapsed", &elapsed.to_string())],
+        ),
         FighterState::Attack { elapsed, .. } => i18n.format(
             locale,
             "training.state_attack",
@@ -472,6 +472,11 @@ fn format_fighter_state(fs: FighterState, locale: Locale, i18n: &I18n) -> String
         FighterState::Blockstun { remaining } => i18n.format(
             locale,
             "training.state_blockstun",
+            &[("rem", &remaining.to_string())],
+        ),
+        FighterState::GuardBreak { remaining } => i18n.format(
+            locale,
+            "training.state_guard_break",
             &[("rem", &remaining.to_string())],
         ),
     }
@@ -490,16 +495,15 @@ mod tests {
 
         let mut state = GameState::new(&cfg);
         for _ in 0..10 {
-            state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput::NONE]);
+            state.advance_frame(&cfg, [RawInput(RawInput::MOVE_FORWARD), RawInput::NONE]);
         }
         let saved_hash = state.blake3_hash();
 
         let mut training = TrainingState::new();
         training.save_state(&state, Locale::En, &i18n);
 
-        // Mutate state significantly before loading.
         for _ in 0..20 {
-            state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_1), RawInput(RawInput::BACK)]);
+            state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::MOVE_BACK)]);
         }
         assert_ne!(state.blake3_hash(), saved_hash);
 
@@ -515,15 +519,14 @@ mod tests {
         let pack = BaseModPack::load_default().expect("mods/base must load");
         let cfg = pack.to_sim_config().expect("valid config");
 
-        // Hit scenario: walk into range, P1 jabs, P2 stays neutral.
         let mut hit_state = GameState::new(&cfg);
         let mut hit_training = TrainingState::new();
         for _ in 0..15 {
-            hit_state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput(RawInput::FORWARD)]);
+            hit_state.advance_frame(&cfg, [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)]);
         }
         for f in 0..25 {
             let p1 = if f == 0 {
-                RawInput(RawInput::ATTACK_1)
+                RawInput(RawInput::ATTACK_LIGHT)
             } else {
                 RawInput::NONE
             };
@@ -536,19 +539,18 @@ mod tests {
             hit_training.last_frame_advantage_p1
         );
 
-        // Block scenario: walk into range, P1 jabs, P2 holds Back to block.
         let mut blk_state = GameState::new(&cfg);
         let mut blk_training = TrainingState::new();
         for _ in 0..15 {
-            blk_state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput(RawInput::FORWARD)]);
+            blk_state.advance_frame(&cfg, [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)]);
         }
         for f in 0..25 {
             let p1 = if f == 0 {
-                RawInput(RawInput::ATTACK_1)
+                RawInput(RawInput::ATTACK_LIGHT)
             } else {
                 RawInput::NONE
             };
-            blk_state.advance_frame(&cfg, [p1, RawInput(RawInput::BACK)]);
+            blk_state.advance_frame(&cfg, [p1, RawInput(RawInput::GUARD)]);
             blk_training.observe_frame(&blk_state, &cfg);
         }
         assert!(
@@ -564,24 +566,22 @@ mod tests {
         training.selected_slot = 0;
         training.toggle_record();
 
-        let rec_a = [RawInput(RawInput::BACK), RawInput(RawInput::ATTACK_1)];
+        let rec_a = [RawInput(RawInput::GUARD), RawInput(RawInput::ATTACK_LIGHT)];
         for &inp in &rec_a {
             assert_eq!(training.resolve_p2_input(inp), inp);
         }
         training.toggle_record();
         assert_eq!(training.slots[0], rec_a);
 
-        // Record slot 1 as well
         training.selected_slot = 1;
         training.toggle_record();
-        let rec_b = [RawInput(RawInput::UP), RawInput(RawInput::DOWN)];
+        let rec_b = [RawInput(RawInput::MOVE_LEFT), RawInput(RawInput::MOVE_RIGHT)];
         for &inp in &rec_b {
             training.resolve_p2_input(inp);
         }
         training.toggle_record();
         assert_eq!(training.slots[1], rec_b);
 
-        // Single slot loop playback on slot 0
         training.selected_slot = 0;
         training.toggle_playback();
         let played: Vec<RawInput> = (0..4)
@@ -589,7 +589,6 @@ mod tests {
             .collect();
         assert_eq!(played, vec![rec_a[0], rec_a[1], rec_a[0], rec_a[1]]);
 
-        // Random playback emits valid recorded sequences from populated slots
         training.start_random_playback();
         for _ in 0..6 {
             let out = training.resolve_p2_input(RawInput::NONE);

@@ -9,6 +9,7 @@ kairos-math = { path = "../kairos-math" }
 kairos-mod = { path = "../kairos-mod" }
 kairos-sim = { path = "../kairos-sim" }
 kairos-render = { path = "../kairos-render" }
+kairos-net = { path = "../kairos-net" }
 ggrs.workspace = true
 winit.workspace = true
 blake3.workspace = true

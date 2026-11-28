@@ -1,13 +1,21 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kairos_app::editor::EditorState;
 use kairos_app::i18n::{I18n, Locale};
+use kairos_app::net_ui::OnlineUiState;
+use kairos_app::replay_ui::{ReplayUiState, auto_save_replay_file};
 use kairos_app::session::{SyncTestRunner, scripted_combat_inputs};
 use kairos_app::training::{TrainingState, TrainingUiAction};
-use kairos_math::{Capsule3D, Fix};
+use kairos_math::Capsule3D;
 use kairos_mod::{BaseModPack, BudgetConfig, ModWatcher};
+use kairos_net::{
+    DesyncReportInput, ENGINE_PROTOCOL_VERSION, OnlineSessionManager, compute_logic_mods_hash,
+    export_desync_report, is_online_anticheat_locked,
+};
+use kairos_render::camera::CameraMode;
 use kairos_render::{EguiPaintPayload, WireframeRenderer};
 use kairos_sim::{RawInput, SimConfig};
 use winit::application::ApplicationHandler;
@@ -36,12 +44,16 @@ fn main() {
     }
 
     let (pack, cfg) = load_mod_and_config(locale, &i18n);
-    let runner = SyncTestRunner::new(cfg, ROLLBACK_CHECK_DISTANCE).unwrap_or_else(|err| {
+    let (logic_hash, logic_mods) = compute_logic_mods_hash(&[pack.root_dir.as_path()])
+        .unwrap_or(([0u8; 32], Vec::new()));
+    let runner = SyncTestRunner::new(cfg.clone(), ROLLBACK_CHECK_DISTANCE).unwrap_or_else(|err| {
         panic!(
             "{}",
             i18n.format(locale, "errors.synctest_init", &[("err", &err.to_string())])
         )
     });
+    let initial_seed = runner.state.seed;
+    let online = OnlineSessionManager::new(cfg, initial_seed, logic_hash, logic_mods);
 
     let event_loop = EventLoop::new().unwrap_or_else(|err| {
         panic!(
@@ -55,6 +67,9 @@ fn main() {
         window: None,
         renderer: None,
         runner,
+        online,
+        net_ui: OnlineUiState::new(),
+        replay_ui: ReplayUiState::new(PathBuf::from("replays"), PathBuf::from("reports")),
         pack,
         i18n,
         locale,
@@ -69,6 +84,7 @@ fn main() {
         watcher: None,
         pending_reload: None,
         preview_hitbox: None,
+        saved_on_exit: false,
     };
 
     if let Err(err) = event_loop.run_app(&mut app) {
@@ -138,6 +154,9 @@ struct KairosApp {
     window: Option<Arc<Window>>,
     renderer: Option<WireframeRenderer>,
     runner: SyncTestRunner,
+    online: OnlineSessionManager,
+    net_ui: OnlineUiState,
+    replay_ui: ReplayUiState,
     pack: BaseModPack,
     i18n: I18n,
     locale: Locale,
@@ -152,6 +171,7 @@ struct KairosApp {
     watcher: Option<ModWatcher>,
     pending_reload: Option<(bool, bool, Instant)>,
     preview_hitbox: Option<Capsule3D>,
+    saved_on_exit: bool,
 }
 
 impl KairosApp {
@@ -187,55 +207,98 @@ impl KairosApp {
         );
     }
 
+    fn save_session_replay_once(&mut self) {
+        if self.saved_on_exit {
+            return;
+        }
+        self.saved_on_exit = true;
+        let (seed, inputs) = if !self.online.recorded_inputs.is_empty() {
+            (self.online.state.seed, self.online.recorded_inputs.clone())
+        } else {
+            (self.runner.state.seed, self.runner.recorded_inputs.clone())
+        };
+        if let Some(path) = auto_save_replay_file(
+            &self.replay_ui.replays_dir,
+            seed,
+            self.online.logic_mods.clone(),
+            inputs,
+        ) {
+            println!(
+                "{}",
+                self.i18n.format(
+                    self.locale,
+                    "replay.saved_auto",
+                    &[("path", &path.display().to_string())]
+                )
+            );
+        }
+    }
+
     fn sample_inputs(&self) -> [RawInput; 2] {
-        let p1_faces_right = self.runner.state.fighters[0].facing.x >= Fix::ZERO;
         let mut p1 = RawInput::NONE;
         if self.pressed_keys.contains(&KeyCode::KeyW) {
-            p1.set(RawInput::UP, true);
+            p1.set(RawInput::MOVE_FORWARD, true);
         }
         if self.pressed_keys.contains(&KeyCode::KeyS) {
-            p1.set(RawInput::DOWN, true);
+            p1.set(RawInput::MOVE_BACK, true);
         }
-        let (p1_fwd, p1_back) = if p1_faces_right {
-            (KeyCode::KeyD, KeyCode::KeyA)
-        } else {
-            (KeyCode::KeyA, KeyCode::KeyD)
-        };
-        if self.pressed_keys.contains(&p1_fwd) {
-            p1.set(RawInput::FORWARD, true);
+        if self.pressed_keys.contains(&KeyCode::KeyA) {
+            p1.set(RawInput::MOVE_LEFT, true);
         }
-        if self.pressed_keys.contains(&p1_back) {
-            p1.set(RawInput::BACK, true);
+        if self.pressed_keys.contains(&KeyCode::KeyD) {
+            p1.set(RawInput::MOVE_RIGHT, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyJ)
-            || self.pressed_keys.contains(&KeyCode::Space)
-        {
-            p1.set(RawInput::ATTACK_1, true);
+        if self.pressed_keys.contains(&KeyCode::KeyJ) {
+            p1.set(RawInput::ATTACK_LIGHT, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyU) {
+            p1.set(RawInput::ATTACK_PROJECTILE, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::Space) {
+            p1.set(RawInput::JUMP, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::ShiftLeft) {
+            p1.set(RawInput::DASH, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyL) {
+            p1.set(RawInput::GUARD, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyO) {
+            p1.set(RawInput::DODGE, true);
         }
 
-        let p2_faces_left = self.runner.state.fighters[1].facing.x <= Fix::ZERO;
         let mut p2 = RawInput::NONE;
         if self.pressed_keys.contains(&KeyCode::ArrowUp) {
-            p2.set(RawInput::UP, true);
+            p2.set(RawInput::MOVE_FORWARD, true);
         }
         if self.pressed_keys.contains(&KeyCode::ArrowDown) {
-            p2.set(RawInput::DOWN, true);
+            p2.set(RawInput::MOVE_BACK, true);
         }
-        let (p2_fwd, p2_back) = if p2_faces_left {
-            (KeyCode::ArrowLeft, KeyCode::ArrowRight)
-        } else {
-            (KeyCode::ArrowRight, KeyCode::ArrowLeft)
-        };
-        if self.pressed_keys.contains(&p2_fwd) {
-            p2.set(RawInput::FORWARD, true);
+        if self.pressed_keys.contains(&KeyCode::ArrowLeft) {
+            p2.set(RawInput::MOVE_LEFT, true);
         }
-        if self.pressed_keys.contains(&p2_back) {
-            p2.set(RawInput::BACK, true);
+        if self.pressed_keys.contains(&KeyCode::ArrowRight) {
+            p2.set(RawInput::MOVE_RIGHT, true);
         }
-        if self.pressed_keys.contains(&KeyCode::KeyK)
+        if self.pressed_keys.contains(&KeyCode::KeyK) {
+            p2.set(RawInput::ATTACK_LIGHT, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyI) {
+            p2.set(RawInput::ATTACK_PROJECTILE, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::Numpad0)
             || self.pressed_keys.contains(&KeyCode::Enter)
         {
-            p2.set(RawInput::ATTACK_1, true);
+            p2.set(RawInput::JUMP, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::ShiftRight) {
+            p2.set(RawInput::DASH, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyM) {
+            p2.set(RawInput::GUARD, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyP) {
+            p2.set(RawInput::DODGE, true);
         }
 
         [p1, p2]
@@ -247,7 +310,14 @@ impl KairosApp {
                 Ok(new_pack) => match new_pack.to_sim_config() {
                     Ok(cfg) => {
                         self.pack = new_pack;
-                        self.runner.cfg = cfg;
+                        self.runner.cfg = cfg.clone();
+                        self.online.cfg = cfg;
+                        if let Ok((h, mods)) =
+                            compute_logic_mods_hash(&[self.pack.root_dir.as_path()])
+                        {
+                            self.online.logic_hash = h;
+                            self.online.logic_mods = mods;
+                        }
                         if let Some(window) = &self.window {
                             window.set_title(&self.window_title());
                         }
@@ -281,20 +351,26 @@ impl KairosApp {
             match self.pack.rebake_model(&BudgetConfig::default()) {
                 Ok(_) => {
                     if let Ok(cfg) = self.pack.to_sim_config() {
-                        self.runner.cfg = cfg;
+                        self.runner.cfg = cfg.clone();
+                        self.online.cfg = cfg;
+                    }
+                    if let Ok((h, mods)) = compute_logic_mods_hash(&[self.pack.root_dir.as_path()])
+                    {
+                        self.online.logic_hash = h;
+                        self.online.logic_mods = mods;
                     }
                     let glb_path = self.pack.model_glb_path();
-                    if let Some(renderer) = &mut self.renderer {
-                        if let Err(err) = renderer.reload_model(&glb_path) {
-                            let msg = self.i18n.format(
-                                self.locale,
-                                "errors.model_reload_err",
-                                &[("err", &err.to_string())],
-                            );
-                            self.editor.status_msg = Some(msg.clone());
-                            eprintln!("{msg}");
-                            return;
-                        }
+                    if let Some(renderer) = &mut self.renderer
+                        && let Err(err) = renderer.reload_model(&glb_path)
+                    {
+                        let msg = self.i18n.format(
+                            self.locale,
+                            "errors.model_reload_err",
+                            &[("err", &err.to_string())],
+                        );
+                        self.editor.status_msg = Some(msg.clone());
+                        eprintln!("{msg}");
+                        return;
                     }
                     let msg = self.i18n.get(self.locale, "app.hot_reloaded_glb").to_owned();
                     self.editor.status_msg = Some(msg.clone());
@@ -314,6 +390,44 @@ impl KairosApp {
     }
 
     fn step_simulation_one_frame(&mut self) {
+        if self.online.is_active() {
+            let local_p1 = self.sample_inputs()[0];
+            let _ = self.online.poll_and_step(local_p1);
+            if let Some(desync) = self.online.detected_desync.take() {
+                let tag = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs().to_string())
+                    .unwrap_or_else(|_| "0".into());
+                let _ = export_desync_report(
+                    &self.replay_ui.reports_dir,
+                    &tag,
+                    DesyncReportInput {
+                        engine_version: ENGINE_PROTOCOL_VERSION,
+                        mod_api_version: self.pack.manifest.mod_api as u16,
+                        seed: self.online.state.seed,
+                        desync_frame: desync.frame.max(0) as u32,
+                        local_checksum: Some(desync.local_checksum),
+                        remote_checksum: Some(desync.remote_checksum),
+                        logic_mods: &self.online.logic_mods,
+                        inputs: &self.online.recorded_inputs,
+                    },
+                );
+            }
+            return;
+        }
+
+        if self.replay_ui.player.is_some() {
+            let human = self.sample_inputs()[0];
+            if let Some(player) = &mut self.replay_ui.player {
+                if player.takeover.is_some() {
+                    player.step_takeover(human);
+                } else {
+                    player.step_playback();
+                }
+            }
+            return;
+        }
+
         let mut inputs = self.sample_inputs();
         inputs[1] = self.training.resolve_p2_input(inputs[1]);
         self.runner.step(inputs).unwrap_or_else(|err| {
@@ -352,6 +466,7 @@ impl ApplicationHandler for KairosApp {
             )
         });
 
+        renderer.set_camera_mode(CameraMode::BehindShoulder { player_index: 0 });
         let glb_path = self.pack.model_glb_path();
         if glb_path.is_file()
             && let Err(err) = renderer.reload_model(&glb_path)
@@ -413,7 +528,10 @@ impl ApplicationHandler for KairosApp {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.save_session_replay_once();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
@@ -423,41 +541,70 @@ impl ApplicationHandler for KairosApp {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
+                            let online_locked = is_online_anticheat_locked(self.online.is_active());
                             match code {
                                 KeyCode::Escape => {
+                                    self.save_session_replay_once();
                                     event_loop.exit();
                                     return;
                                 }
                                 KeyCode::F1 => {
-                                    self.editor.open = !self.editor.open;
+                                    if !online_locked {
+                                        self.editor.open = !self.editor.open;
+                                    }
                                     return;
                                 }
                                 KeyCode::F2 => {
-                                    self.training.open = !self.training.open;
+                                    if !online_locked {
+                                        self.training.open = !self.training.open;
+                                    }
+                                    return;
+                                }
+                                KeyCode::F3 => {
+                                    if !online_locked {
+                                        self.replay_ui.open = !self.replay_ui.open;
+                                    }
+                                    return;
+                                }
+                                KeyCode::F4 => {
+                                    self.net_ui.open = !self.net_ui.open;
                                     return;
                                 }
                                 KeyCode::F5 => {
-                                    self.training.save_state(
-                                        &self.runner.state,
-                                        self.locale,
-                                        &self.i18n,
-                                    );
+                                    if !online_locked {
+                                        self.training.save_state(
+                                            &self.runner.state,
+                                            self.locale,
+                                            &self.i18n,
+                                        );
+                                    }
                                     return;
                                 }
                                 KeyCode::F6 => {
-                                    if let Some(restored) =
-                                        self.training.load_state(self.locale, &self.i18n)
-                                    {
-                                        let _ = self.runner.reset_state(restored);
+                                    if !online_locked {
+                                        if let Some(player) = &mut self.replay_ui.player
+                                            && player.return_to_paused_frame()
+                                        {
+                                            return;
+                                        }
+                                        if let Some(restored) =
+                                            self.training.load_state(self.locale, &self.i18n)
+                                        {
+                                            let _ = self.runner.reset_state(restored);
+                                        }
                                     }
                                     return;
                                 }
                                 KeyCode::F7 => {
-                                    self.training.toggle_record();
+                                    if !online_locked {
+                                        self.training.toggle_record();
+                                    }
                                     return;
                                 }
                                 KeyCode::F8 => {
-                                    self.training.toggle_playback();
+                                    if !online_locked {
+                                        self.training.toggle_playback();
+                                    }
                                     return;
                                 }
                                 KeyCode::F9 | KeyCode::Tab => {
@@ -478,6 +625,13 @@ impl ApplicationHandler for KairosApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                let online_locked = is_online_anticheat_locked(self.online.is_active());
+                if online_locked {
+                    self.editor.open = false;
+                    self.training.open = false;
+                    self.replay_ui.open = false;
+                }
+
                 let mut requested_locale = None;
                 let mut sync_sim_config = false;
                 let mut training_action = TrainingUiAction::None;
@@ -490,9 +644,20 @@ impl ApplicationHandler for KairosApp {
                     let i18n = &self.i18n;
                     let editor = &mut self.editor;
                     let training = &mut self.training;
+                    let net_ui = &mut self.net_ui;
+                    let replay_ui = &mut self.replay_ui;
+                    let online = &mut self.online;
                     let pack = &mut self.pack;
-                    let state_ref = &self.runner.state;
+                    let state_snapshot = if online.is_active() {
+                        online.state.clone()
+                    } else if let Some(ref p) = replay_ui.player {
+                        p.current_state.clone()
+                    } else {
+                        self.runner.state.clone()
+                    };
+                    let logic_mods_snapshot = online.logic_mods.clone();
                     let cfg_ref = &self.runner.cfg;
+                    let recorded_ref = &self.runner.recorded_inputs;
                     let mut show_capsules = self
                         .renderer
                         .as_ref()
@@ -500,22 +665,44 @@ impl ApplicationHandler for KairosApp {
                         .unwrap_or(false);
 
                     let full_output = self.egui_ctx.run_pass(raw_input, |ctx| {
-                        let ed_out = editor.ui(
+                        net_ui.ui(ctx, locale, i18n, online);
+                        if !online_locked {
+                            let ed_out = editor.ui(
+                                ctx,
+                                locale,
+                                i18n,
+                                state_snapshot.frame,
+                                pack,
+                                &mut show_capsules,
+                            );
+                            requested_locale = ed_out.requested_locale;
+                            sync_sim_config = ed_out.sync_sim_config;
+
+                            replay_ui.ui(
+                                ctx,
+                                locale,
+                                i18n,
+                                cfg_ref,
+                                state_snapshot.seed,
+                                state_snapshot.frame,
+                                recorded_ref,
+                                &logic_mods_snapshot,
+                            );
+                        }
+
+                        training_action = training.ui(
                             ctx,
                             locale,
                             i18n,
-                            state_ref.frame,
-                            pack,
-                            &mut show_capsules,
+                            &state_snapshot,
+                            cfg_ref,
+                            online_locked,
                         );
-                        requested_locale = ed_out.requested_locale;
-                        sync_sim_config = ed_out.sync_sim_config;
-
-                        training_action = training.ui(ctx, locale, i18n, state_ref, cfg_ref);
                     });
 
                     if let Some(renderer) = &mut self.renderer {
-                        renderer.show_debug_capsules = show_capsules;
+                        renderer.online_visual_lock = online_locked;
+                        renderer.show_debug_capsules = show_capsules && !online_locked;
                     }
                     egui_state.handle_platform_output(window, full_output.platform_output);
                     let primitives = self
@@ -530,24 +717,45 @@ impl ApplicationHandler for KairosApp {
                     self.set_locale(new_loc);
                 }
                 if sync_sim_config && let Ok(new_cfg) = self.pack.to_sim_config() {
-                    self.runner.cfg = new_cfg;
+                    self.runner.cfg = new_cfg.clone();
+                    self.online.cfg = new_cfg;
                 }
-                match training_action {
-                    TrainingUiAction::SaveState => {
-                        self.training
-                            .save_state(&self.runner.state, self.locale, &self.i18n);
-                    }
-                    TrainingUiAction::LoadState => {
-                        if let Some(restored) = self.training.load_state(self.locale, &self.i18n) {
-                            let _ = self.runner.reset_state(restored);
+                if !online_locked {
+                    match training_action {
+                        TrainingUiAction::SaveState => {
+                            self.training
+                                .save_state(&self.runner.state, self.locale, &self.i18n);
                         }
+                        TrainingUiAction::LoadState => {
+                            if let Some(restored) = self.training.load_state(self.locale, &self.i18n) {
+                                let _ = self.runner.reset_state(restored);
+                            }
+                        }
+                        TrainingUiAction::None => {}
                     }
-                    TrainingUiAction::None => {}
                 }
 
                 if let (Some(renderer), Some(egui_renderer), Some((primitives, textures_delta, ppp))) =
                     (&mut self.renderer, &mut self.egui_renderer, paint_data)
                 {
+                    if self.online.is_active() {
+                        renderer.set_camera_mode(CameraMode::BehindShoulder {
+                            player_index: self.online.local_player_index(),
+                        });
+                    } else if self.replay_ui.player.is_some() {
+                        renderer.set_camera_mode(self.replay_ui.camera_mode());
+                    } else {
+                        renderer.set_camera_mode(CameraMode::BehindShoulder { player_index: 0 });
+                    }
+
+                    let render_state = if self.online.is_active() {
+                        &self.online.state
+                    } else if let Some(ref p) = self.replay_ui.player {
+                        &p.current_state
+                    } else {
+                        &self.runner.state
+                    };
+
                     let screen_descriptor = egui_wgpu::ScreenDescriptor {
                         size_in_pixels: renderer.surface_size(),
                         pixels_per_point: ppp,
@@ -559,7 +767,7 @@ impl ApplicationHandler for KairosApp {
                         screen_descriptor,
                     };
                     if let Err(err) = renderer.render_frame(
-                        &self.runner.state,
+                        render_state,
                         &self.runner.cfg,
                         self.preview_hitbox,
                         Some(overlay),
@@ -582,7 +790,9 @@ impl ApplicationHandler for KairosApp {
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         let now = Instant::now();
 
-        if let Some(watcher) = &self.watcher {
+        if !self.online.is_active()
+            && let Some(watcher) = &self.watcher
+        {
             let (toml_chg, glb_chg) = watcher.poll_changes();
             if toml_chg || glb_chg {
                 let (prev_toml, prev_glb, _) = self.pending_reload.unwrap_or((false, false, now));
@@ -600,36 +810,45 @@ impl ApplicationHandler for KairosApp {
         let dt = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
 
-        if self.editor.step_back_requested {
-            self.editor.step_back_requested = false;
-            self.editor.preview_mode = false;
-            let _ = self.runner.step_back_one_frame();
-        }
-
-        if self.editor.preview_mode {
-            self.accumulator = Duration::ZERO;
-            self.preview_hitbox = self
-                .editor
-                .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
-        } else {
-            // Ensure saved fighter pose is restored when exiting preview mode.
-            self.preview_hitbox = self
-                .editor
-                .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
-
-            if self.editor.step_forward_requested {
-                self.editor.step_forward_requested = false;
-                self.accumulator = Duration::ZERO;
+        if self.online.is_active() {
+            self.accumulator += dt.min(Duration::from_millis(100));
+            let mut steps = 0;
+            while self.accumulator >= FIXED_DT && steps < 4 {
                 self.step_simulation_one_frame();
-            } else if self.editor.paused {
+                self.accumulator -= FIXED_DT;
+                steps += 1;
+            }
+        } else {
+            if self.editor.step_back_requested {
+                self.editor.step_back_requested = false;
+                self.editor.preview_mode = false;
+                let _ = self.runner.step_back_one_frame();
+            }
+
+            if self.editor.preview_mode {
                 self.accumulator = Duration::ZERO;
+                self.preview_hitbox = self
+                    .editor
+                    .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
             } else {
-                self.accumulator += dt.min(Duration::from_millis(100));
-                let mut steps = 0;
-                while self.accumulator >= FIXED_DT && steps < 4 {
+                self.preview_hitbox = self
+                    .editor
+                    .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
+
+                if self.editor.step_forward_requested {
+                    self.editor.step_forward_requested = false;
+                    self.accumulator = Duration::ZERO;
                     self.step_simulation_one_frame();
-                    self.accumulator -= FIXED_DT;
-                    steps += 1;
+                } else if self.editor.paused {
+                    self.accumulator = Duration::ZERO;
+                } else {
+                    self.accumulator += dt.min(Duration::from_millis(100));
+                    let mut steps = 0;
+                    while self.accumulator >= FIXED_DT && steps < 4 {
+                        self.step_simulation_one_frame();
+                        self.accumulator -= FIXED_DT;
+                        steps += 1;
+                    }
                 }
             }
         }
