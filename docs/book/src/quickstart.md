@@ -39,6 +39,6 @@ priority = 10
 
 Place `model.glb` in your fighter directory. On first load (or via `cargo run -p kairos-mod --example bake_base`), the **Asset Baker** enforces GPU budgets (warning > 30,000 triangles, max 128 bones) and generates `baked_motion.bin` in `I48F16` fixed-point.
 
-## 5. Localize (`locales/{en,pt-BR,es}.toml`)
+## 5. Profile & Localize (`profile.toml` + `locales/{en,pt-BR,es}.toml`)
 
-Provide `en.toml` (mandatory fallback), `pt-BR.toml`, and `es.toml` so your fighter, moves, and descriptions appear cleanly in every supported language without affecting the online BLAKE3 logic hash.
+Add an optional `profile.toml` (`archetype`, `accent_color`, `[ratings]`) for Character Select and HUD styling, plus `en.toml` (mandatory fallback), `pt-BR.toml`, and `es.toml` (`name`, `title`, `bio`, `moves.<id>.{name,description}`) so your fighter appears cleanly in every supported language without affecting the online BLAKE3 logic hash. See [Fighter Profile & Locales](reference/profile.md).

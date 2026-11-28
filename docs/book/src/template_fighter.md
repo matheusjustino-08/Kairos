@@ -6,6 +6,7 @@ The `/mods/template/` directory provides a complete, heavily commented starter m
 mods/template/
 ├── manifest.toml              # mod_api = 1, dependencies = ["base"]
 ├── stats.toml                 # Fixed-point movement, stamina, guard, capsules
+├── profile.toml               # Optional archetype, accent_color, ratings (UI-only)
 ├── arena.toml                 # Convex octagon arena vertices & edge properties
 ├── triggers.toml              # Declarative Ground / Air / Dash / GuardBreak / Projectile
 ├── model.glb                  # 10-bone humanoid mesh + animations

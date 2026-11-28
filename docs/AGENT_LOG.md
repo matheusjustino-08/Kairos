@@ -101,3 +101,35 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **Custo de instanciação por hook no `wasmi`:** Criar `Store` + `Linker` a cada `on_tick` por lutador é seguro e 100% *stateless*, porém pode virar gargalo de CPU durante janelas de rollback com vários scripts ativos simultaneamente; vale pré-construir o `Linker` uma única vez ou reusar um *pool* zerando memória/globais antes de abrir a Fase 4 para mods pesados.
   - **Áudio & `mdBook` no site:** Ainda não há pipeline de áudio ligado aos `SimEvent`s deduplicados, nem integração automática do build HTML do `mdBook` dentro da rota `/docs` do `site/` (o `mdbook` CLI também não está instalado localmente neste ambiente Windows, embora a estrutura `docs/book/` esteja pronta para publicação/CI).
   - **Publicação itch.io & `remote origin`:** A automação de CI (`.github/workflows/ci.yml`) está pronta, mas a publicação de builds no itch.io e o `git push` aguardam configuração do `remote origin` e credenciais externas.
+
+---
+
+## [2026-11-28] — Prompt 7: `profile.toml`, Menus/HUD Autorais Swiss Brutalist e Controle (`gilrs`)
+
+### 1. O que foi feito
+- **Schema `profile.toml` e Localização por Lutador (`kairos-mod`, `kairos-net`, `/mods/base/`, `/mods/template/`):**
+  - Adicionados `FighterProfile` e `FighterRatings` (`speed`, `range`, `damage`, `defense` com *clamp* `1..=5`, `accent_color` em HEX + parser `accent_rgb()`, `archetype` e `portrait` opcional) em `crates/kairos-mod/src/lib.rs`, com fallback automático seguro quando `profile.toml` está ausente.
+  - Expandido `LocalizedEntry` com `title` e `bio` e adicionado suporte a `fighters/<id>/locales/{en,pt-BR,es}.toml` com prioridade sobre o catálogo raiz do mod e fallback em inglês (`fighter_title_for`, `fighter_bio_for`, `move_display_name_for`, `move_description_for`).
+  - Atualizado `crates/kairos-net/src/handshake.rs` para ignorar `profile.toml` no hash BLAKE3 de Logic Mods.
+  - Criados `profile.toml` e `locales/{en,pt-BR,es}.toml` para `kuro`, `kaze` e `/mods/template/`.
+- **Motor Visual Autoral & Controle `gilrs` (`kairos-app`):**
+  - Criados `crates/kairos-app/src/ui_theme.rs` (tokens Swiss Brutalist, registro opcional de fontes customizadas em `assets/fonts/` com fallback seguro, *easings* `ease_out_cubic`, `ease_out_expo`, `approach_exp`) e `crates/kairos-app/src/ui_widgets.rs` (`fullscreen_overlay_area`, `draw_vignette_scrim`, `draw_chamfered_rect`, `draw_skewed_bar`, `draw_menu_button`, `draw_rating_bar`, `draw_fighter_emblem`, `draw_health_bar` com *damage trail*, `draw_resource_bar`, `draw_footer_hints`), 100% desenhados via `egui::Area` + `ui.painter()` sem `egui::Window` nem `ui.button()` nos menus/HUD.
+  - Adicionado `gilrs = "0.11.2"` ao workspace e estendido `crates/kairos-app/src/input_router.rs` com `NavAction`, `poll_gamepads`, `handle_key_with_mode` (`Escape` pausa/volta sem encerrar o processo abruptamente) e fusão teclado + gamepad em `sample_inputs`.
+- **Fluxo de Telas & HUD (`ui_screens.rs`, `mode.rs`, `main.rs`, `locales/`):**
+  - Criado `crates/kairos-app/src/ui_screens.rs` (`AppScreen::{MainMenu, CharacterSelect, InMatch}`): Menu Principal sobre arena 3D viva com câmera orbital, Seleção de Lutadores com preview 3D bilateral em tempo real, fichas modáveis e barras animadas, HUD de combate com *damage trail* / stamina / guarda, Menu de Pausa e Lista de Golpes gerada dinamicamente de `triggers.toml` + `locales`.
+  - Atualizados `locales/{en,pt-BR,es}.toml` (chaves `[archetype]`, `[nav]`, `[char_select]`, `[hud]`, `[pause]`, `[movelist]`, `[menu]`), `docs/MODDING_SPEC.md` e `docs/book/` (`reference/profile.md`, `SUMMARY.md`, `quickstart.md`, `template_fighter.md`).
+
+### 2. Resultados medidos
+- **`cargo test -j 2 --workspace`:** **63 testes passaram, 0 falhas, 0 warnings** (`kairos-app` lib: 15 + `ggrs_synctest`: 2 + `wasm_rollback`: 1, `kairos-math`: 9, `kairos-mod`: 13, `kairos-net`: 6 + `webrtc_loopback`: 2, `kairos-render`: 2, `kairos-signal`: 2, `kairos-sim`: 11).
+- **Determinismo 1200 frames (`--headless-check 1200 --lang pt-BR`):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=74, blake3=fb1536235332b7907248b44f25604c70dae2cde671fac5c087a274e6a925746b` (idêntico ao baseline pré-Prompt 7).
+- **Smoke Test GUI (`kairos-app.exe --lang pt-BR`):** inicializado em janela nativa sem panics (`GUI_ALIVE_2S=True`, zero erros de `TexturesDelta` em `stderr`).
+- **Auditoria anti-float (`kairos-math`, `kairos-sim`):** zero usos de `f32`, `f64`, `HashMap` ou `std::time` no código de produção.
+
+### 3. Opinião técnica honesta
+- **O que ficou sólido:**
+  - A separação estrita entre simulação fixa (`kairos-sim`), metadados visuais (`profile.toml` + `locales/*.toml`) e estado visual de HUD/menus (`UiFlowState`) permitiu construir telas responsivas a 60 FPS com *damage trail*, câmera orbital e navegação por índice (teclado + `gilrs` + mouse) sem alterar um único bit do hash BLAKE3 determinístico.
+- **Gargalos e dívidas técnicas remanescentes:**
+  - **Carregamento de textura PNG para `portrait`:** Quando `portrait = "..."` está presente em `profile.toml`, o schema já valida o caminho, mas o `ui_screens.rs` ainda usa o emblema geométrico (`draw_fighter_emblem`) como renderizador único até adicionarmos cache de `egui::TextureHandle` por mod.
+  - **Fontes customizadas em `assets/fonts/`:** `configure_theme_and_fonts` já carrega arquivos TTF Display/Mono de `assets/fonts/` quando presentes, mas o repositório ainda não inclui binários `.ttf` em `assets/fonts/` e cai de forma limpa nas fontes padrão embutidas do `egui`.
+  - **Lobbies P2P / Replays como painéis técnicos:** Ao acionar `Online P2P` ou `Replays` pelo menu principal, a interface ainda abre os respectivos painéis técnicos do `egui` (`net_ui.rs` / `replay_ui.rs`) em vez de telas completas desenhadas em `ui_screens.rs` (bom candidato para unificação estética antes do release comercial).
+  - **Repositório remoto (`origin`):** Continua sem `remote origin` configurado para `git push`.

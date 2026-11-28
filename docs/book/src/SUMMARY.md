@@ -9,5 +9,6 @@
 # Reference
 - [Manifest, VFS & Granular Patching](reference/manifest.md)
 - [Fighter Stats (`stats.toml`)](reference/stats.md)
+- [Fighter Profile & Locales (`profile.toml`)](reference/profile.md)
 - [Moves & Declarative Triggers](reference/moves_and_triggers.md)
 - [Stateless WASM API & Fuel Metering](reference/wasm_api.md)
