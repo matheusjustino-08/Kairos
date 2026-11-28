@@ -37,8 +37,14 @@ impl Default for CameraMode {
 #[derive(Clone, Debug)]
 pub struct ArenaCamera {
     pub mode: CameraMode,
+    pub user_yaw_offset_rad: f32,
+    pub user_pitch_offset_rad: f32,
+    pub shake_trauma: f32,
+    pub shake_scale: f32,
     smoothed_eye: Option<Vec3>,
     smoothed_target: Option<Vec3>,
+    smoothed_fov_deg: f32,
+    shake_phase: f32,
 }
 
 impl Default for ArenaCamera {
@@ -51,8 +57,14 @@ impl ArenaCamera {
     pub fn new() -> Self {
         Self {
             mode: CameraMode::BehindShoulder { player_index: 0 },
+            user_yaw_offset_rad: 0.0,
+            user_pitch_offset_rad: 0.0,
+            shake_trauma: 0.0,
+            shake_scale: 1.0,
             smoothed_eye: None,
             smoothed_target: None,
+            smoothed_fov_deg: 52.0,
+            shake_phase: 0.0,
         }
     }
 
@@ -61,7 +73,21 @@ impl ArenaCamera {
         self.smoothed_target = None;
     }
 
+    pub fn add_trauma(&mut self, amount: f32) {
+        self.shake_trauma = (self.shake_trauma + amount).clamp(0.0, 1.0);
+    }
+
     pub fn update_and_view_proj(&mut self, state: &GameState, aspect: f32) -> (Mat4, Vec3) {
+        self.update_and_view_proj_dt(state, aspect, 1.0 / 60.0)
+    }
+
+    pub fn update_and_view_proj_dt(
+        &mut self,
+        state: &GameState,
+        aspect: f32,
+        dt: f32,
+    ) -> (Mat4, Vec3) {
+        let dt = dt.clamp(1.0 / 240.0, 0.05);
         let (desired_eye, desired_target) = match self.mode {
             CameraMode::BehindShoulder { player_index } => {
                 let idx = player_index.min(1);
@@ -76,12 +102,21 @@ impl ArenaCamera {
                     lock_dir = lock_dir.normalize();
                 }
                 let shoulder_right = Vec3::new(-lock_dir.z, 0.0, lock_dir.x);
+                let (sy, cy) = self.user_yaw_offset_rad.sin_cos();
+                let cam_fwd = (lock_dir * cy + shoulder_right * sy).normalize_or(lock_dir);
+                let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
+                let pitch_y = self.user_pitch_offset_rad.sin() * 2.1;
 
-                // Behind local fighter's right shoulder, looking ahead toward opponent.
-                let eye = me - lock_dir * 3.45 + shoulder_right * 0.72 + Vec3::new(0.0, 2.05, 0.0);
+                // Behind local fighter's right shoulder, orbited cleanly by mouse look offsets.
+                let eye = me - cam_fwd * 3.45
+                    + cam_right * 0.72
+                    + Vec3::new(0.0, (2.05 + pitch_y).clamp(0.85, 3.6), 0.0);
                 let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
+                let free_focus = me + cam_fwd * 3.4 + Vec3::new(0.0, 1.25 - pitch_y * 0.35, 0.0);
+                let free_weight = (self.user_yaw_offset_rad.abs() / 0.85).clamp(0.0, 1.0);
                 let me_focus = me + Vec3::new(0.0, 1.35, 0.0);
-                let target = me_focus.lerp(opp_focus, 0.62);
+                let locked_target = me_focus.lerp(opp_focus, 0.62);
+                let target = locked_target.lerp(free_focus, free_weight * 0.65);
                 (eye, target)
             }
             CameraMode::FreeOrbit {
@@ -105,15 +140,46 @@ impl ArenaCamera {
             }
         };
 
-        let (eye, target) = match (self.smoothed_eye, self.smoothed_target) {
-            (Some(pe), Some(pt)) => (pe.lerp(desired_eye, 0.22), pt.lerp(desired_target, 0.25)),
+        let alpha_eye = (1.0 - (-13.5 * dt).exp()).clamp(0.0, 1.0);
+        let alpha_tgt = (1.0 - (-16.0 * dt).exp()).clamp(0.0, 1.0);
+        let (mut eye, mut target) = match (self.smoothed_eye, self.smoothed_target) {
+            (Some(pe), Some(pt)) => (
+                pe.lerp(desired_eye, alpha_eye),
+                pt.lerp(desired_target, alpha_tgt),
+            ),
             _ => (desired_eye, desired_target),
         };
         self.smoothed_eye = Some(eye);
         self.smoothed_target = Some(target);
 
+        let is_dashing = match self.mode {
+            CameraMode::BehindShoulder { player_index } => {
+                matches!(
+                    state.fighters[player_index.min(1)].state,
+                    kairos_sim::FighterState::Dash { .. }
+                )
+            }
+            CameraMode::FreeOrbit { .. } => false,
+        };
+        let target_fov = if is_dashing { 59.0 } else { 52.0 };
+        let fov_alpha = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
+        self.smoothed_fov_deg += (target_fov - self.smoothed_fov_deg) * fov_alpha;
+
+        if self.shake_trauma > 0.001 && self.shake_scale > 0.001 {
+            self.shake_phase += dt * 52.0;
+            let mag = self.shake_trauma * self.shake_trauma * 0.16 * self.shake_scale;
+            let offset = Vec3::new(
+                (self.shake_phase * 1.17).sin() * mag,
+                (self.shake_phase * 1.73).cos() * mag * 0.85,
+                (self.shake_phase * 0.83).cos() * mag,
+            );
+            eye += offset;
+            target += offset * 0.6;
+            self.shake_trauma = (self.shake_trauma - dt * 2.8).max(0.0);
+        }
+
         let proj = glam::camera::rh::proj::directx::perspective(
-            52f32.to_radians(),
+            self.smoothed_fov_deg.to_radians(),
             aspect.max(0.01),
             0.1,
             120.0,

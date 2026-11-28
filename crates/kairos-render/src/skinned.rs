@@ -6,12 +6,21 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::Gltf;
 use gltf::animation::util::ReadOutputs;
+use kairos_mod::VisualConfig;
 use kairos_sim::{Fighter, FighterState, MoveKind, SimConfig};
 
 use crate::RenderError;
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
 
 pub const MAX_JOINTS: usize = 64;
+
+/// Render-only rotation & lean smoothing state per fighter (never affects `kairos-sim`).
+#[derive(Clone, Debug, Default)]
+pub struct FighterVisualSmoothing {
+    pub yaw_rad: Option<f32>,
+    pub lean_pitch: f32,
+    pub bank_roll: f32,
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -40,16 +49,41 @@ impl SkinnedVertex {
 pub struct SkinUniform {
     pub model: [[f32; 4]; 4],
     pub base_color: [f32; 4],
+    pub outline_params: [f32; 4],
+    pub cel_params: [f32; 4],
     pub joints: [[[f32; 4]; 4]; MAX_JOINTS],
+}
+
+impl SkinUniform {
+    /// Writes client-only Toon outline and Cel-Shading parameters into the GPU uniform.
+    pub fn apply_visuals(&mut self, visuals: &VisualConfig) {
+        let [r, g, b] = visuals.outline_rgb_f32();
+        let thickness = if visuals.outline_enabled {
+            visuals.outline_thickness
+        } else {
+            0.0
+        };
+        self.outline_params = [r, g, b, thickness];
+        self.cel_params = [
+            visuals.cel_bands as f32,
+            visuals.cel_smoothness,
+            visuals.rim_strength,
+            visuals.shadow_intensity,
+        ];
+    }
 }
 
 impl Default for SkinUniform {
     fn default() -> Self {
-        Self {
+        let mut out = Self {
             model: Mat4::IDENTITY.to_cols_array_2d(),
             base_color: [1.0, 1.0, 1.0, 1.0],
+            outline_params: [0.04, 0.05, 0.08, 0.022],
+            cel_params: [3.0, 0.08, 0.32, 0.35],
             joints: [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS],
-        }
+        };
+        out.apply_visuals(&VisualConfig::default());
+        out
     }
 }
 
@@ -279,20 +313,80 @@ impl SkinnedModelAsset {
         sim_frame: u32,
         player_idx: usize,
     ) -> SkinUniform {
-        let pos = vec3_fix_to_glam(fighter.pos);
-        let fwd = Vec3::new(
+        let mut scratch = FighterVisualSmoothing::default();
+        self.build_skin_uniform_smoothed(
+            fighter,
+            cfg,
+            sim_frame,
+            player_idx,
+            &mut scratch,
+            1.0,
+            Vec3::ZERO,
+        )
+    }
+
+    /// Evaluates GPU skinning uniform data with render-only yaw smoothing, run/dash body lean,
+    /// and impact hit-shake offset.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_skin_uniform_smoothed(
+        &self,
+        fighter: &Fighter,
+        cfg: &SimConfig,
+        sim_frame: u32,
+        player_idx: usize,
+        smooth: &mut FighterVisualSmoothing,
+        dt: f32,
+        hit_shake_offset: Vec3,
+    ) -> SkinUniform {
+        let pos = vec3_fix_to_glam(fighter.pos) + hit_shake_offset;
+        let raw_fwd = Vec3::new(
             fix_to_f32(fighter.facing.x),
             0.0,
             fix_to_f32(fighter.facing.z),
         )
         .normalize_or(Vec3::X);
+        let target_yaw = raw_fwd.z.atan2(raw_fwd.x);
+        let dt_safe = dt.clamp(1.0 / 240.0, 0.25);
+        let yaw_alpha = if dt >= 0.99 {
+            1.0
+        } else {
+            (1.0 - (-20.0 * dt_safe).exp()).clamp(0.0, 1.0)
+        };
+        let (smoothed_yaw, yaw_delta) = if let Some(prev) = smooth.yaw_rad {
+            let mut diff = (target_yaw - prev).rem_euclid(std::f32::consts::TAU);
+            if diff > std::f32::consts::PI {
+                diff -= std::f32::consts::TAU;
+            }
+            (prev + diff * yaw_alpha, diff)
+        } else {
+            (target_yaw, 0.0)
+        };
+        smooth.yaw_rad = Some(smoothed_yaw);
+
+        let fwd = Vec3::new(smoothed_yaw.cos(), 0.0, smoothed_yaw.sin()).normalize_or(Vec3::X);
         let right = Vec3::new(-fwd.z, 0.0, fwd.x);
-        let model = Mat4::from_cols(
+
+        let target_pitch = match fighter.state {
+            FighterState::Dash { .. } => 0.22,
+            FighterState::Run => 0.10,
+            _ => 0.0,
+        };
+        let target_roll = match fighter.state {
+            FighterState::Run | FighterState::Dash { .. } => (yaw_delta * 1.4).clamp(-0.18, 0.18),
+            _ => 0.0,
+        };
+        let lean_alpha = (1.0 - (-16.0 * dt_safe).exp()).clamp(0.0, 1.0);
+        smooth.lean_pitch += (target_pitch - smooth.lean_pitch) * lean_alpha;
+        smooth.bank_roll += (target_roll - smooth.bank_roll) * lean_alpha;
+
+        let basis = Mat4::from_cols(
             Vec4::from((fwd, 0.0)),
             Vec4::new(0.0, 1.0, 0.0, 0.0),
             Vec4::from((right, 0.0)),
-            Vec4::from((pos, 1.0)),
+            Vec4::ZERO,
         );
+        let lean = Mat4::from_rotation_z(-smooth.lean_pitch) * Mat4::from_rotation_x(smooth.bank_roll);
+        let model = Mat4::from_translation(pos) * basis * lean;
 
         let base_color = match (player_idx, fighter.state) {
             (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 1.0],
@@ -336,11 +430,14 @@ impl SkinnedModelAsset {
         };
 
         let joints = self.sample_joint_matrices(clip_name, time_sec, looping);
-        SkinUniform {
+        let mut uni = SkinUniform {
             model: model.to_cols_array_2d(),
             base_color,
             joints,
-        }
+            ..SkinUniform::default()
+        };
+        uni.apply_visuals(&VisualConfig::default());
+        uni
     }
 
     pub fn sample_joint_matrices(
@@ -498,5 +595,28 @@ mod tests {
         // Root joint (0) XZ translation must remain zeroed to stay synced with baked sim pos
         assert_eq!(pose_active[0][3][0], 0.0);
         assert_eq!(pose_active[0][3][2], 0.0);
+    }
+
+    #[test]
+    fn skin_uniform_alignment_and_visual_config_apply() {
+        assert_eq!(size_of::<SkinUniform>() % 16, 0);
+        let mut uni = SkinUniform::default();
+        let mut visuals = VisualConfig::default();
+        visuals.outline_enabled = true;
+        visuals.outline_thickness = 0.04;
+        visuals.outline_color = "#FF0080".to_owned();
+        visuals.cel_bands = 4;
+        visuals.cel_smoothness = 0.12;
+        visuals.rim_strength = 0.55;
+        visuals.shadow_intensity = 0.6;
+        uni.apply_visuals(&visuals);
+        assert!((uni.outline_params[0] - 1.0).abs() < 1e-4);
+        assert!(uni.outline_params[1].abs() < 1e-4);
+        assert!((uni.outline_params[3] - 0.04).abs() < 1e-6);
+        assert_eq!(uni.cel_params[0], 4.0);
+
+        visuals.outline_enabled = false;
+        uni.apply_visuals(&visuals);
+        assert_eq!(uni.outline_params[3], 0.0);
     }
 }

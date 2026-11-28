@@ -2,20 +2,25 @@
 
 pub mod camera;
 pub mod skinned;
+pub mod vfx;
 pub mod wireframe;
 
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use kairos_math::Capsule3D;
-use kairos_sim::{GameState, SimConfig};
+use kairos_mod::VisualConfig;
+use kairos_sim::{FighterState, GameState, SimConfig, SimEvent, SimEventKind};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::camera::{ArenaCamera, CameraMode};
-use crate::skinned::{SkinUniform, SkinnedModelAsset, SkinnedVertex};
+use crate::skinned::{FighterVisualSmoothing, SkinUniform, SkinnedModelAsset, SkinnedVertex};
+use crate::vfx::VfxSystem;
 use crate::wireframe::{LineVertex, build_scene_lines};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -25,6 +30,12 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
     camera_eye: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct PostUniform {
+    params: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -89,20 +100,32 @@ pub type SceneRenderer = WireframeRenderer;
 
 pub struct WireframeRenderer {
     surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth_view: wgpu::TextureView,
+    scene_color_view: wgpu::TextureView,
     line_pipeline: wgpu::RenderPipeline,
     skin_pipeline: wgpu::RenderPipeline,
+    outline_pipeline: wgpu::RenderPipeline,
+    post_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     skin_uniform_buffers: [wgpu::Buffer; 2],
     skin_bind_groups: [wgpu::BindGroup; 2],
+    post_sampler: wgpu::Sampler,
+    post_uniform_buffer: wgpu::Buffer,
+    post_bind_group_layout: wgpu::BindGroupLayout,
+    post_bind_group: wgpu::BindGroup,
     skinned_models: [Option<SkinnedGpuResources>; 2],
+    fighter_smoothing: [FighterVisualSmoothing; 2],
+    last_render_time: Option<Instant>,
     pub camera: ArenaCamera,
+    pub vfx: VfxSystem,
+    pub visuals: VisualConfig,
     pub show_debug_capsules: bool,
     pub online_visual_lock: bool,
 }
@@ -326,34 +349,233 @@ impl WireframeRenderer {
             cache: None,
         });
 
+        let outline_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Toon Outline Inverted-Hull Pipeline"),
+            layout: Some(&skin_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &skin_shader,
+                entry_point: Some("vs_outline"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(SkinnedVertex::LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Front),
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &skin_shader,
+                entry_point: Some("fs_outline"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let scene_color_view = create_scene_color_view(&device, width, height, config.format);
+        let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Post Process Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let visuals = VisualConfig::default();
+        let post_uniform_init = PostUniform {
+            params: [
+                visuals.filter_preset.as_u32() as f32,
+                1.0 / width as f32,
+                1.0 / height as f32,
+                0.0,
+            ],
+        };
+        let post_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Post Uniform Buffer"),
+            contents: bytemuck::bytes_of(&post_uniform_init),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let post_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Post BindGroupLayout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let post_bind_group = create_post_bind_group(
+            &device,
+            &post_bind_group_layout,
+            &scene_color_view,
+            &post_sampler,
+            &post_uniform_buffer,
+        );
+        let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Post Process Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("post_shader.wgsl").into()),
+        });
+        let post_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Post Pipeline Layout"),
+            bind_group_layouts: &[Some(&post_bind_group_layout)],
+            immediate_size: 0,
+        });
+        let post_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Post Process Pipeline"),
+            layout: Some(&post_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &post_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &post_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let vertex_capacity = 4096;
         let vertex_buffer = create_vertex_buffer(&device, vertex_capacity);
 
         Ok(Self {
             surface,
+            adapter,
             device,
             queue,
             config,
             depth_view,
+            scene_color_view,
             line_pipeline,
             skin_pipeline,
+            outline_pipeline,
+            post_pipeline,
             camera_buffer,
             camera_bind_group,
             vertex_buffer,
             vertex_capacity,
             skin_uniform_buffers,
             skin_bind_groups,
+            post_sampler,
+            post_uniform_buffer,
+            post_bind_group_layout,
+            post_bind_group,
             skinned_models: [None, None],
+            fighter_smoothing: [FighterVisualSmoothing::default(), FighterVisualSmoothing::default()],
+            last_render_time: None,
             camera: ArenaCamera::new(),
+            vfx: VfxSystem::new(),
+            visuals,
             show_debug_capsules: true,
             online_visual_lock: false,
         })
+    }
+
+    pub fn set_vsync(&mut self, vsync: bool) {
+        let caps = self.surface.get_capabilities(&self.adapter);
+        let desired = if vsync {
+            if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+                wgpu::PresentMode::AutoVsync
+            } else {
+                wgpu::PresentMode::Fifo
+            }
+        } else if caps.present_modes.contains(&wgpu::PresentMode::AutoNoVsync) {
+            wgpu::PresentMode::AutoNoVsync
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else {
+            wgpu::PresentMode::Fifo
+        };
+        if self.config.present_mode != desired {
+            self.config.present_mode = desired;
+            if self.is_surface_ready() {
+                self.surface.configure(&self.device, &self.config);
+            }
+        }
     }
 
     pub fn set_camera_mode(&mut self, mode: CameraMode) {
         if self.camera.mode != mode {
             self.camera.mode = mode;
             self.camera.snap();
+        }
+    }
+
+    pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        self.vfx.ingest_events(events);
+        for evt in events {
+            match evt.kind {
+                SimEventKind::AttackHit { damage, .. } => {
+                    let trauma = if damage >= 110 { 0.55 } else { 0.34 };
+                    self.camera.add_trauma(trauma);
+                }
+                SimEventKind::AttackBlocked { .. } => self.camera.add_trauma(0.18),
+                SimEventKind::GuardBroken { .. } => self.camera.add_trauma(0.82),
+                SimEventKind::ProjectileClash { .. } => self.camera.add_trauma(0.28),
+                _ => {}
+            }
         }
     }
 
@@ -414,6 +636,19 @@ impl WireframeRenderer {
         Ok(())
     }
 
+    fn rebuild_framebuffers(&mut self, width: u32, height: u32) {
+        self.depth_view = create_depth_view(&self.device, width, height);
+        self.scene_color_view =
+            create_scene_color_view(&self.device, width, height, self.config.format);
+        self.post_bind_group = create_post_bind_group(
+            &self.device,
+            &self.post_bind_group_layout,
+            &self.scene_color_view,
+            &self.post_sampler,
+            &self.post_uniform_buffer,
+        );
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -421,7 +656,7 @@ impl WireframeRenderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth_view = create_depth_view(&self.device, width, height);
+        self.rebuild_framebuffers(width, height);
     }
 
     pub fn render(&mut self, state: &GameState, cfg: &SimConfig) -> Result<(), RenderError> {
@@ -453,8 +688,7 @@ impl WireframeRenderer {
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                self.depth_view =
-                    create_depth_view(&self.device, self.config.width, self.config.height);
+                self.rebuild_framebuffers(self.config.width, self.config.height);
                 if let Some(ref mut ui) = egui_overlay {
                     ui.flush_free_and_clear();
                 }
@@ -474,8 +708,16 @@ impl WireframeRenderer {
             }
         };
 
+        let now = Instant::now();
+        let dt = self
+            .last_render_time
+            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+            .unwrap_or(1.0 / 60.0)
+            .clamp(1.0 / 240.0, 0.05);
+        self.last_render_time = Some(now);
+
         let aspect = self.config.width as f32 / self.config.height as f32;
-        let (view_proj, eye) = self.camera.update_and_view_proj(state, aspect);
+        let (view_proj, eye) = self.camera.update_and_view_proj_dt(state, aspect, dt);
         let camera_uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             camera_eye: [eye.x, eye.y, eye.z, 1.0],
@@ -485,9 +727,28 @@ impl WireframeRenderer {
 
         for p in 0..2 {
             if let Some(skinned) = &self.skinned_models[p] {
-                let skin_uni = skinned
-                    .asset
-                    .build_skin_uniform(&state.fighters[p], cfg, state.frame, p);
+                let hit_shake = if state.hitstop_remaining > 0
+                    && matches!(
+                        state.fighters[p].state,
+                        FighterState::Hitstun { .. }
+                            | FighterState::Blockstun { .. }
+                            | FighterState::GuardBreak { .. }
+                    ) {
+                    let phase = (state.frame as f32) * 2.1 + (p as f32);
+                    Vec3::new(phase.sin() * 0.045, 0.0, phase.cos() * 0.032)
+                } else {
+                    Vec3::ZERO
+                };
+                let mut skin_uni = skinned.asset.build_skin_uniform_smoothed(
+                    &state.fighters[p],
+                    cfg,
+                    state.frame,
+                    p,
+                    &mut self.fighter_smoothing[p],
+                    dt,
+                    hit_shake,
+                );
+                skin_uni.apply_visuals(&self.visuals);
                 self.queue.write_buffer(
                     &self.skin_uniform_buffers[p],
                     0,
@@ -495,6 +756,17 @@ impl WireframeRenderer {
                 );
             }
         }
+
+        let post_uniform = PostUniform {
+            params: [
+                self.visuals.filter_preset.as_u32() as f32,
+                1.0 / (self.config.width.max(1) as f32),
+                1.0 / (self.config.height.max(1) as f32),
+                0.0,
+            ],
+        };
+        self.queue
+            .write_buffer(&self.post_uniform_buffer, 0, bytemuck::bytes_of(&post_uniform));
 
         // Visual Anti-Cheat lock forces debug capsules and preview hitboxes OFF online.
         let both_skinned_ready = self.skinned_models[0].is_some() && self.skinned_models[1].is_some();
@@ -505,7 +777,9 @@ impl WireframeRenderer {
         } else {
             preview_hitbox
         };
-        let vertices = build_scene_lines(state, cfg, draw_capsules, safe_preview);
+        let mut vertices = build_scene_lines(state, cfg, draw_capsules, safe_preview);
+        self.vfx.update(dt, state);
+        self.vfx.build_lines(&mut vertices);
         if vertices.len() > self.vertex_capacity {
             self.vertex_capacity = vertices.len().next_power_of_two();
             self.vertex_buffer = create_vertex_buffer(&self.device, self.vertex_capacity);
@@ -525,12 +799,12 @@ impl WireframeRenderer {
                 label: Some("KAIROS Render Encoder"),
             });
 
-        // 1. 3D Scene Render Pass (grid, arena, skinned .glb fighters, optional wireframe capsules)
+        // 1. 3D Scene Render Pass into offscreen target (grid, arena, cel-shaded fighters, toon outline, VFX/capsules)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Scene 3D Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
+                    view: &self.scene_color_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -556,6 +830,8 @@ impl WireframeRenderer {
                 multiview_mask: None,
             });
 
+            let draw_outline =
+                self.visuals.outline_enabled && self.visuals.outline_thickness > 0.0001;
             for p in 0..2 {
                 if let Some(skinned) = &self.skinned_models[p] {
                     pass.set_pipeline(&self.skin_pipeline);
@@ -564,6 +840,13 @@ impl WireframeRenderer {
                     pass.set_index_buffer(skinned.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.set_bind_group(1, &self.skin_bind_groups[p], &[]);
                     pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+
+                    if draw_outline {
+                        pass.set_pipeline(&self.outline_pipeline);
+                        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                        pass.set_bind_group(1, &self.skin_bind_groups[p], &[]);
+                        pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+                    }
                 }
             }
 
@@ -573,6 +856,29 @@ impl WireframeRenderer {
                 pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
                 pass.draw(0..vertices.len() as u32, 0..1);
             }
+        }
+
+        // 2. Screen-space Post-Process Pass (None / SwissBrutalist / AnimeCel / ComicHalftone) -> swapchain
+        {
+            let mut post_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Post Process Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            post_pass.set_pipeline(&self.post_pipeline);
+            post_pass.set_bind_group(0, &self.post_bind_group, &[]);
+            post_pass.draw(0..3, 0..1);
         }
 
         // 2. egui UI Overlay Pass (if provided)
@@ -649,4 +955,54 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
         view_formats: &[],
     });
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_scene_color_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Offscreen Scene Color Texture"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_post_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    scene_color_view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    uniform_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Post BindGroup"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(scene_color_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: uniform_buffer.as_entire_binding(),
+            },
+        ],
+    })
 }
