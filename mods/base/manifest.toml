@@ -1,0 +1,7 @@
+id = "base"
+name = "KAIROS Base Pack"
+version = "0.1.0"
+mod_api = 1
+priority = 0
+type = "logic"
+dependencies = []

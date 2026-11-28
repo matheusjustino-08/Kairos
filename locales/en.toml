@@ -1,0 +1,38 @@
+[app]
+window_title = "KAIROS — {p1} vs {p2} @ {arena} [GGRS SyncTest {rollback}f | {lang}]"
+controls_hint = "P1: WASD + J/Space | P2: Arrows + K/Enter | Lang: F1(EN) F2(PT-BR) F3(ES) | Esc: Quit"
+locale_switched = "Language switched to {lang}"
+
+[status]
+synctest_ok = "KAIROS SyncTest OK: frames={frames}, check_distance={check_distance}, rollbacks={rollbacks}, unique_events={unique_events}, blake3={blake3}"
+
+[errors]
+mod_load = "Failed to load /mods/base/: {err}"
+arena_invalid = "Failed to validate arena definition: {err}"
+synctest_init = "Failed to start GGRS SyncTestSession: {err}"
+desync_detected = "GGRS SyncTestSession detected desync: {err}"
+event_loop_init = "Failed to initialize winit EventLoop: {err}"
+event_loop_run = "Window event loop terminated with error: {err}"
+window_create = "Failed to create application window: {err}"
+renderer_init = "Failed to initialize wgpu renderer: {err}"
+render_frame = "Frame render error: {err}"
+
+[menu]
+play_local = "Local Versus"
+training_mode = "Training Mode"
+in_game_editor = "In-Game Editor"
+replays = "Replays"
+language = "Language"
+quit = "Quit"
+
+[training]
+save_state = "Save State"
+load_state = "Load State"
+frame_data_overlay = "Frame Data Overlay"
+record_dummy = "Record Dummy"
+playback_dummy = "Playback Dummy"
+
+[editor]
+timeline_60hz = "60Hz Timeline"
+hitbox_gizmos = "Hitbox / Hurtbox Gizmos"
+hot_reload_active = "Hot-Reload Active"

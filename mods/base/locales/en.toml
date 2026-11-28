@@ -1,0 +1,15 @@
+[mod]
+name = "KAIROS Base Pack"
+description = "Core reference fighter, octagon dojo arena, and base move definitions."
+
+[fighters.kuro]
+display_name = "Kuro"
+description = "Balanced martial artist built as the Phase 1 deterministic combat benchmark."
+
+[arenas.octagon_dojo]
+name = "Octagon Dojo"
+description = "Convex octagonal training arena with wall-splat boundaries."
+
+[moves.jab]
+name = "Quick Jab"
+description = "7-frame linear high strike designed to test startup tracking lock and sidestep evasion."

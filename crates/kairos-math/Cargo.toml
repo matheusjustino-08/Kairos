@@ -1,0 +1,9 @@
+[package]
+name = "kairos-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fixed.workspace = true
+serde.workspace = true

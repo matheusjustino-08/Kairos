@@ -1,0 +1,11 @@
+[package]
+name = "kairos-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kairos-math = { path = "../kairos-math" }
+kairos-mod = { path = "../kairos-mod" }
+blake3.workspace = true
+serde.workspace = true

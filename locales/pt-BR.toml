@@ -1,0 +1,38 @@
+[app]
+window_title = "KAIROS — {p1} vs {p2} @ {arena} [GGRS SyncTest {rollback}f | {lang}]"
+controls_hint = "P1: WASD + J/Espaço | P2: Setas + K/Enter | Idioma: F1(EN) F2(PT-BR) F3(ES) | Esc: Sair"
+locale_switched = "Idioma alterado para {lang}"
+
+[status]
+synctest_ok = "KAIROS SyncTest OK: frames={frames}, check_distance={check_distance}, rollbacks={rollbacks}, unique_events={unique_events}, blake3={blake3}"
+
+[errors]
+mod_load = "Falha ao carregar /mods/base/: {err}"
+arena_invalid = "Falha ao validar a definição da arena: {err}"
+synctest_init = "Falha ao iniciar o GGRS SyncTestSession: {err}"
+desync_detected = "GGRS SyncTestSession detectou dessincronização: {err}"
+event_loop_init = "Falha ao inicializar o EventLoop do winit: {err}"
+event_loop_run = "Loop de eventos da janela encerrou com erro: {err}"
+window_create = "Falha ao criar a janela da aplicação: {err}"
+renderer_init = "Falha ao inicializar o renderizador wgpu: {err}"
+render_frame = "Erro ao renderizar frame: {err}"
+
+[menu]
+play_local = "Versus Local"
+training_mode = "Modo Treino"
+in_game_editor = "Editor In-Game"
+replays = "Replays"
+language = "Idioma"
+quit = "Sair"
+
+[training]
+save_state = "Salvar Estado"
+load_state = "Carregar Estado"
+frame_data_overlay = "Overlay de Frame Data"
+record_dummy = "Gravar Dummy"
+playback_dummy = "Reproduzir Dummy"
+
+[editor]
+timeline_60hz = "Linha do Tempo 60Hz"
+hitbox_gizmos = "Gizmos de Hitbox / Hurtbox"
+hot_reload_active = "Hot-Reload Ativo"

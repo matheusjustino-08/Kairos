@@ -1,0 +1,15 @@
+[mod]
+name = "Paquete Base KAIROS"
+description = "Luchador de referencia, arena octogonal y definición base de movimientos."
+
+[fighters.kuro]
+display_name = "Kuro"
+description = "Artista marcial equilibrado construido como referencia determinista de la Fase 1."
+
+[arenas.octagon_dojo]
+name = "Dojo Octogonal"
+description = "Arena octogonal convexa con bordes de wall-splat."
+
+[moves.jab]
+name = "Jab Rápido"
+description = "Golpe alto lineal de 7 cuadros diseñado para probar bloqueo de tracking y sidestep."

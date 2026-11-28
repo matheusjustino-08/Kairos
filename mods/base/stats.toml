@@ -1,0 +1,12 @@
+fighter_id = "kuro"
+display_name = "Kuro"
+max_hp = 1000
+walk_forward_speed = "0.065"
+walk_backward_speed = "0.050"
+sidestep_speed = "0.075"
+sidestep_duration_frames = 18
+pushbox_radius = "0.35"
+pushbox_height = "1.80"
+hurtbox_radius = "0.28"
+hurtbox_bottom_y = "0.10"
+hurtbox_top_y = "1.75"

@@ -1,0 +1,15 @@
+[package]
+name = "kairos-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kairos-math = { path = "../kairos-math" }
+kairos-sim = { path = "../kairos-sim" }
+kairos-mod = { path = "../kairos-mod" }
+wgpu.workspace = true
+winit.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true

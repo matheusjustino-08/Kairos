@@ -1,0 +1,105 @@
+{
+  "meta": {
+    "title": "KAIROS — Deterministic 3D Fighting Engine in Rust",
+    "description": "Custom 3D fighting game engine with sidestep, fixed-point rollback netcode, and 3-layer ultra-moddability."
+  },
+  "nav": {
+    "manifesto": "01 // Manifesto",
+    "specs": "02 // Architecture",
+    "devlog": "03 // Devlog",
+    "funding": "04 // Funding",
+    "github": "GitHub Repo"
+  },
+  "hero": {
+    "kicker": "PHASE 1 // VERTICAL SLICE + GGRS SYNCTEST VERIFIED",
+    "headline": "A deterministic 3D fighting virtual machine built in Rust.",
+    "lead": "KAIROS is a custom 3D fighting engine with lateral sidestep depth, pure fixed-point simulation (I48F16), peer-to-peer rollback netcode, and first-class modding from day one.",
+    "ctaRepo": "Inspect Source on GitHub",
+    "ctaFunding": "Fund Infrastructure",
+    "statSim": "60 Hz Fixed (I48F16, 0 floats)",
+    "statRollback": "GGRS + BLAKE3 Verified (1200f / 4f rollback)",
+    "statLicense": "PolyForm Noncommercial 1.0.0 + MIT SDK"
+  },
+  "manifesto": {
+    "sectionIndex": "01 // MANIFESTO",
+    "title": "Built for competitive precision and total community ownership of mods.",
+    "pillars": [
+      {
+        "tag": "CORE_01",
+        "heading": "Zero Floating-Point Determinism",
+        "body": "kairos-math and kairos-sim forbid f32, f64, std::time, and HashMap. Every position, orbital axis, sidestep arc, capsule collision, and wall pushback runs in I48F16 fixed-point and hashes identically via BLAKE3."
+      },
+      {
+        "tag": "CORE_02",
+        "heading": "True 3D Sidestep & Startup Tracking Lock",
+        "body": "Fighters orbit along a dynamic P1-P2 XZ vector. Forward/back tracks the opponent in neutral; attack startup locks orientation so linear strikes whiff cleanly against lateral sidesteps unless homing = true."
+      },
+      {
+        "tag": "CORE_03",
+        "heading": "3-Layer Ultra-Moddability",
+        "body": "Layer 1: TOML data + in-game frame editor. Layer 2: hot-reload event DSL. Layer 3: stateless wasmi WebAssembly with strict fuel metering reading only a fixed 4096-byte GameState slice per fighter."
+      },
+      {
+        "tag": "CORE_04",
+        "heading": "Source-Available Licensing",
+        "body": "The engine, launcher, and signaling server are licensed under PolyForm Noncommercial 1.0.0. The modding SDK, templates, and examples are MIT/CC0 so creators keep maximum freedom; base assets are CC BY-NC-SA 4.0."
+      }
+    ]
+  },
+  "specs": {
+    "sectionIndex": "02 // ARCHITECTURE MATRIX",
+    "title": "Strict crate isolation across simulation, modding, rendering, and netcode.",
+    "rows": [
+      { "crate": "kairos-math", "role": "I48F16 fixed-point, Vec3Fix, Capsule3D, const LUT sin/cos", "status": "DONE // 9 TESTS" },
+      { "crate": "kairos-mod", "role": "TOML parser, direct fixed-point load, optional mod locales", "status": "DONE // 3 TESTS" },
+      { "crate": "kairos-sim", "role": "60Hz GameState, SOCD InputBuffer, convex 2D arena, BLAKE3", "status": "DONE // 8 TESTS" },
+      { "crate": "kairos-render", "role": "wgpu 30 + winit wireframe grid, capsules, orbital camera", "status": "DONE // 1 TEST" },
+      { "crate": "kairos-app", "role": "GGRS SyncTestSession (4f rollback), keyboard, i18n", "status": "DONE // 4 TESTS" },
+      { "crate": "kairos-net", "role": "matchbox_socket WebRTC P2P, axum signaling, replays", "status": "PHASE 2" }
+    ]
+  },
+  "devlog": {
+    "sectionIndex": "03 // DEVLOG",
+    "title": "Engineering logs and Phase 1 milestones",
+    "subtitle": "Entries are authored directly as Markdown files under site/content/devlog/ with GIFs, WebM clips, or technical diagrams.",
+    "readMore": "Read entry",
+    "collapse": "Collapse",
+    "fallbackNotice": "Translated summary unavailable for this entry; displaying English original."
+  },
+  "funding": {
+    "sectionIndex": "04 // INFRASTRUCTURE & FUNDING",
+    "title": "Transparent infrastructure funding",
+    "subtitle": "Donations go strictly toward public signaling servers, coturn relay bandwidth, domain/DNS, and mod hub storage.",
+    "goalLabel": "MONTHLY INFRASTRUCTURE TARGET",
+    "goalBreakdown": "axum WebRTC signaling VPS + coturn TURN relay + Cloudflare R2 reserve + domain",
+    "goalUnit": "USD",
+    "primaryBadge": "RECOMMENDED // GLOBAL",
+    "secondaryBadge": "AVAILABLE // BRAZIL",
+    "copyBtn": "Copy PIX Key",
+    "copiedBtn": "PIX Key Copied",
+    "openLink": "Open Channel",
+    "qrCaption": "QR CODE PLACEHOLDER // REPLACE WITH EMV PIX SVG",
+    "cards": {
+      "pix": {
+        "title": "PIX (Brazil)",
+        "description": "Zero-fee instant transfer in BRL for Brazilian supporters. Replace key and QR vector in site.config.json before launch."
+      },
+      "apoiase": {
+        "title": "Apoia.se",
+        "description": "Recurring monthly support in BRL to sustain dedicated South American signaling and TURN nodes."
+      },
+      "kofi": {
+        "title": "Ko-fi",
+        "description": "One-time or monthly international contributions without mandatory platform lock-in."
+      },
+      "githubSponsors": {
+        "title": "GitHub Sponsors",
+        "description": "Direct open-source sponsorship tied to repository releases, CI runners, and infrastructure milestones."
+      }
+    }
+  },
+  "footer": {
+    "left": "KAIROS // SOURCE-AVAILABLE FIGHTING ENGINE (POLYFORM NONCOMMERCIAL 1.0.0)",
+    "right": "STATIC BUILD // ZERO TRACKERS // EN · PT-BR · ES"
+  }
+}

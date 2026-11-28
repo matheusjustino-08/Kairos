@@ -1,0 +1,26 @@
+id = "jab"
+startup_frames = 7
+active_frames = 3
+recovery_frames = 12
+damage = 80
+chip_damage = 0
+hitstop_frames = 8
+hitstun_frames = 17
+blockstun_frames = 10
+pushback_on_hit = "0.45"
+pushback_on_block = "0.35"
+height = "High"
+homing = false
+high_crush = false
+low_crush = false
+hitbox_radius = "0.15"
+
+[hitbox_a]
+x = "0.25"
+y = "1.35"
+z = "0.10"
+
+[hitbox_b]
+x = "1.15"
+y = "1.40"
+z = "0.00"

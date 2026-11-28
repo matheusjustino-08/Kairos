@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{META_TITLE}}</title>
+  <meta name="description" content="{{META_DESCRIPTION}}">
+  <link rel="stylesheet" href="{{ASSET_PREFIX}}/styles.css">
+</head>
+<body data-locale="{{LANG}}" data-asset-prefix="{{ASSET_PREFIX}}">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>KAIROS // ENGINE</span>
+      </a>
+      <nav class="main-nav" aria-label="Primary">
+        <a href="#manifesto" data-i18n="nav.manifesto">{{NAV_MANIFESTO}}</a>
+        <a href="#specs" data-i18n="nav.specs">{{NAV_SPECS}}</a>
+        <a href="#devlog" data-i18n="nav.devlog">{{NAV_DEVLOG}}</a>
+        <a href="#funding" data-i18n="nav.funding">{{NAV_FUNDING}}</a>
+        <a id="nav-github" href="{{GITHUB_URL}}" target="_blank" rel="noopener noreferrer" data-i18n="nav.github">{{NAV_GITHUB}}</a>
+      </nav>
+      <div class="lang-switcher" role="group" aria-label="Language">
+        <button type="button" class="lang-btn" data-lang="en">EN</button>
+        <button type="button" class="lang-btn" data-lang="pt-BR">PT-BR</button>
+        <button type="button" class="lang-btn" data-lang="es">ES</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="section hero">
+      <div class="container">
+        <div class="hero-kicker" data-i18n="hero.kicker">{{HERO_KICKER}}</div>
+        <h1 class="hero-headline" data-i18n="hero.headline">{{HERO_HEADLINE}}</h1>
+        <p class="hero-lead" data-i18n="hero.lead">{{HERO_LEAD}}</p>
+        <div class="cta-row">
+          <a id="hero-github" class="btn btn-primary" href="{{GITHUB_URL}}" target="_blank" rel="noopener noreferrer" data-i18n="hero.ctaRepo">{{HERO_CTA_REPO}}</a>
+          <a class="btn" href="#funding" data-i18n="hero.ctaFunding">{{HERO_CTA_FUNDING}}</a>
+        </div>
+        <div class="telemetry-strip">
+          <div class="telemetry-cell" data-i18n="hero.statSim">{{HERO_STAT_SIM}}</div>
+          <div class="telemetry-cell" data-i18n="hero.statRollback">{{HERO_STAT_ROLLBACK}}</div>
+          <div class="telemetry-cell" data-i18n="hero.statLicense">{{HERO_STAT_LICENSE}}</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="manifesto" class="section">
+      <div class="container">
+        <p class="section-index" data-i18n="manifesto.sectionIndex">{{MANIFESTO_INDEX}}</p>
+        <h2 class="section-title" data-i18n="manifesto.title">{{MANIFESTO_TITLE}}</h2>
+        <div id="manifesto-grid" class="grid-2">{{MANIFESTO_PILLARS_HTML}}</div>
+      </div>
+    </section>
+
+    <section id="specs" class="section">
+      <div class="container">
+        <p class="section-index" data-i18n="specs.sectionIndex">{{SPECS_INDEX}}</p>
+        <h2 class="section-title" data-i18n="specs.title">{{SPECS_TITLE}}</h2>
+        <table class="specs-table">
+          <tbody id="specs-body">{{SPECS_ROWS_HTML}}</tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="devlog" class="section">
+      <div class="container">
+        <p class="section-index" data-i18n="devlog.sectionIndex">{{DEVLOG_INDEX}}</p>
+        <h2 class="section-title" data-i18n="devlog.title">{{DEVLOG_TITLE}}</h2>
+        <p class="section-subtitle" data-i18n="devlog.subtitle">{{DEVLOG_SUBTITLE}}</p>
+        <div id="devlog-list" class="devlog-list">{{DEVLOG_HTML}}</div>
+      </div>
+    </section>
+
+    <section id="funding" class="section">
+      <div class="container">
+        <p class="section-index" data-i18n="funding.sectionIndex">{{FUNDING_INDEX}}</p>
+        <h2 class="section-title" data-i18n="funding.title">{{FUNDING_TITLE}}</h2>
+        <p class="section-subtitle" data-i18n="funding.subtitle">{{FUNDING_SUBTITLE}}</p>
+
+        <div class="goal-panel">
+          <div class="goal-header">
+            <span data-i18n="funding.goalLabel">{{FUNDING_GOAL_LABEL}}</span>
+            <span id="goal-numbers">{{GOAL_NUMBERS}}</span>
+          </div>
+          <div class="goal-bar-track" aria-hidden="true">
+            <div id="goal-bar-fill" class="goal-bar-fill" style="width: {{GOAL_PERCENT}}%;"></div>
+          </div>
+          <p class="goal-breakdown" data-i18n="funding.goalBreakdown">{{FUNDING_GOAL_BREAKDOWN}}</p>
+        </div>
+
+        <div id="funding-grid" class="funding-grid">{{FUNDING_CARDS_HTML}}</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footer.left">{{FOOTER_LEFT}}</span>
+      <span data-i18n="footer.right">{{FOOTER_RIGHT}}</span>
+    </div>
+  </footer>
+
+  <script id="kairos-bundle" type="application/json">{{BUNDLE_JSON}}</script>
+  <script src="{{ASSET_PREFIX}}/app.js"></script>
+</body>
+</html>
