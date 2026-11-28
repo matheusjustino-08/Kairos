@@ -18,4 +18,5 @@ toml.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 egui-winit.workspace = true
+gilrs.workspace = true
 notify.workspace = true

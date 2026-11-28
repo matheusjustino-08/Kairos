@@ -60,6 +60,7 @@ impl EguiBridge {
         );
         self.state = Some(egui_state);
         self.renderer = Some(egui_renderer);
+        crate::ui_theme::configure_theme_and_fonts(&self.ctx);
     }
 
     pub fn on_window_event(&mut self, window: &Window, event: &WindowEvent) {

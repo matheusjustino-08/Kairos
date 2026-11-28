@@ -75,6 +75,7 @@ fn main() {
         locale,
         last_tick: Instant::now(),
         accumulator: Duration::ZERO,
+        should_exit: false,
     };
 
     if let Err(err) = event_loop.run_app(&mut app) {
@@ -218,6 +219,7 @@ struct KairosApp {
     locale: Locale,
     last_tick: Instant,
     accumulator: Duration,
+    should_exit: bool,
 }
 
 impl KairosApp {
@@ -286,6 +288,9 @@ impl KairosApp {
             let locale = self.locale;
             let i18n = &self.i18n;
             let session = &mut self.session;
+            let active_mode = session.active_mode();
+            let tech_open = session.technical_overlay_open();
+            let gamepad_count = self.input.connected_gamepad_count();
             let state_snapshot = session.render_state().clone();
             let logic_mods_snapshot = session.online.logic_mods.clone();
             let cfg_ref = &session.runner.cfg;
@@ -297,6 +302,21 @@ impl KairosApp {
                 .unwrap_or(false);
 
             let frame = self.egui.run_frame(window, surface_ready, |ctx| {
+                let p1_id = session.fighter_select.p1_id.clone();
+                let p2_id = session.fighter_select.p2_id.clone();
+                session.ui_flow.draw(
+                    ctx,
+                    locale,
+                    i18n,
+                    &session.pack,
+                    &state_snapshot,
+                    &p1_id,
+                    &p2_id,
+                    active_mode,
+                    gamepad_count,
+                    tech_open,
+                );
+
                 session.net_ui.ui(ctx, locale, i18n, &mut session.online);
                 if !online_locked {
                     let ed_out = session.editor.ui(
@@ -369,6 +389,18 @@ impl KairosApp {
         }
         self.session
             .apply_training_action(training_action, self.locale, &self.i18n);
+
+        let (ui_outcome, ui_title_dirty) =
+            self.session
+                .apply_ui_actions(self.renderer.as_mut(), self.locale, &self.i18n);
+        match ui_outcome {
+            ShortcutOutcome::CycleLocale => self.set_locale(self.locale.next()),
+            ShortcutOutcome::Exit => self.should_exit = true,
+            ShortcutOutcome::None => {}
+        }
+        if ui_title_dirty && let Some(window) = &self.window {
+            window.set_title(&self.window_title());
+        }
 
         if let Some(renderer) = &mut self.renderer {
             renderer.set_camera_mode(self.session.camera_mode());
@@ -480,11 +512,14 @@ impl ApplicationHandler for KairosApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                let menu_mode = self.session.ui_flow.is_menu_or_paused()
+                    && !self.session.technical_overlay_open();
                 if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(shortcut) = self.input.handle_key(
+                    && let Some(shortcut) = self.input.handle_key_with_mode(
                         code,
                         event.state,
                         self.egui.wants_keyboard_input(),
+                        menu_mode,
                     )
                 {
                     match self.session.handle_shortcut(shortcut, self.locale, &self.i18n) {
@@ -499,7 +534,11 @@ impl ApplicationHandler for KairosApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.should_exit {
+            event_loop.exit();
+            return;
+        }
         let now = Instant::now();
         self.session.poll_watcher(now);
 
@@ -521,8 +560,59 @@ impl ApplicationHandler for KairosApp {
 
         let dt = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
+        let dt_secs = dt.as_secs_f32().min(0.05);
 
-        if self.session.active_mode() == SessionMode::Online {
+        let menu_mode = self.session.ui_flow.is_menu_or_paused()
+            && !self.session.technical_overlay_open();
+        self.input.poll_gamepads(menu_mode);
+        let nav_actions = self.input.drain_nav_actions();
+        if !nav_actions.is_empty() {
+            let p1_id = self.session.fighter_select.p1_id.clone();
+            let p2_id = self.session.fighter_select.p2_id.clone();
+            self.session
+                .ui_flow
+                .apply_nav_actions(&nav_actions, &self.session.pack, &p1_id, &p2_id);
+        }
+
+        let p1_max_hp = self
+            .session
+            .pack
+            .fighter_pack(&self.session.fighter_select.p1_id)
+            .map(|fp| fp.stats.max_hp as f32)
+            .unwrap_or(1000.0);
+        let p2_max_hp = self
+            .session
+            .pack
+            .fighter_pack(&self.session.fighter_select.p2_id)
+            .map(|fp| fp.stats.max_hp as f32)
+            .unwrap_or(1000.0);
+        let state_ref = self.session.render_state().clone();
+        self.session
+            .ui_flow
+            .update_visuals(dt_secs, &state_ref, p1_max_hp, p2_max_hp);
+
+        let (ui_outcome, ui_title_dirty) =
+            self.session
+                .apply_ui_actions(self.renderer.as_mut(), self.locale, &self.i18n);
+        match ui_outcome {
+            ShortcutOutcome::CycleLocale => self.set_locale(self.locale.next()),
+            ShortcutOutcome::Exit => {
+                event_loop.exit();
+                return;
+            }
+            ShortcutOutcome::None => {}
+        }
+        if ui_title_dirty && let Some(window) = &self.window {
+            window.set_title(&self.window_title());
+        }
+
+        if !self
+            .session
+            .ui_flow
+            .should_step_simulation(self.session.active_mode())
+        {
+            self.accumulator = Duration::ZERO;
+        } else if self.session.active_mode() == SessionMode::Online {
             self.accumulator += dt.min(Duration::from_millis(100));
             let mut steps = 0;
             while self.accumulator >= FIXED_DT && steps < 4 {
