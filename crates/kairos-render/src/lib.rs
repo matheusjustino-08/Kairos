@@ -14,7 +14,7 @@ use kairos_sim::{GameState, SimConfig};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
-use crate::camera::OrbitalCamera;
+use crate::camera::{ArenaCamera, CameraMode};
 use crate::skinned::{SkinUniform, SkinnedModelAsset, SkinnedVertex};
 use crate::wireframe::{LineVertex, build_scene_lines};
 
@@ -24,6 +24,7 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    camera_eye: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -82,7 +83,9 @@ pub struct WireframeRenderer {
     skin_uniform_buffers: [wgpu::Buffer; 2],
     skin_bind_groups: [wgpu::BindGroup; 2],
     skinned_model: Option<SkinnedGpuResources>,
+    pub camera: ArenaCamera,
     pub show_debug_capsules: bool,
+    pub online_visual_lock: bool,
 }
 
 impl WireframeRenderer {
@@ -120,6 +123,7 @@ impl WireframeRenderer {
 
         let camera_uniform = CameraUniform {
             view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            camera_eye: [0.0, 2.0, 4.0, 1.0],
         };
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Camera Uniform Buffer"),
@@ -132,7 +136,7 @@ impl WireframeRenderer {
                 label: Some("Camera BindGroupLayout"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -321,8 +325,17 @@ impl WireframeRenderer {
             skin_uniform_buffers,
             skin_bind_groups,
             skinned_model: None,
+            camera: ArenaCamera::new(),
             show_debug_capsules: true,
+            online_visual_lock: false,
         })
+    }
+
+    pub fn set_camera_mode(&mut self, mode: CameraMode) {
+        if self.camera.mode != mode {
+            self.camera.mode = mode;
+            self.camera.snap();
+        }
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -408,9 +421,10 @@ impl WireframeRenderer {
         };
 
         let aspect = self.config.width as f32 / self.config.height as f32;
-        let view_proj = OrbitalCamera::view_proj(state, aspect);
+        let (view_proj, eye) = self.camera.update_and_view_proj(state, aspect);
         let camera_uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            camera_eye: [eye.x, eye.y, eye.z, 1.0],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
@@ -428,8 +442,15 @@ impl WireframeRenderer {
             }
         }
 
-        let draw_capsules = self.show_debug_capsules || self.skinned_model.is_none();
-        let vertices = build_scene_lines(state, cfg, draw_capsules, preview_hitbox);
+        // Visual Anti-Cheat lock forces debug capsules and preview hitboxes OFF online.
+        let draw_capsules = !self.online_visual_lock
+            && (self.show_debug_capsules || self.skinned_model.is_none());
+        let safe_preview = if self.online_visual_lock {
+            None
+        } else {
+            preview_hitbox
+        };
+        let vertices = build_scene_lines(state, cfg, draw_capsules, safe_preview);
         if vertices.len() > self.vertex_capacity {
             self.vertex_capacity = vertices.len().next_power_of_two();
             self.vertex_buffer = create_vertex_buffer(&self.device, self.vertex_capacity);

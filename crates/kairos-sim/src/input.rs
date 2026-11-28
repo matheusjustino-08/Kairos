@@ -2,10 +2,17 @@ use serde::{Deserialize, Serialize};
 
 /// Number of frames retained in the fixed-size input ring-buffer.
 pub const INPUT_BUFFER_CAPACITY: usize = 60;
-/// Input buffer tolerance window in frames for attack button buffering.
+/// Input buffer tolerance window in frames for discrete combat actions.
 pub const BUFFER_TOLERANCE_FRAMES: usize = 6;
 
-/// Raw bitflags representing player inputs for a single 60Hz tick.
+const ACTION_SLOTS: usize = 5;
+const SLOT_ATTACK_LIGHT: usize = 0;
+const SLOT_ATTACK_PROJECTILE: usize = 1;
+const SLOT_JUMP: usize = 2;
+const SLOT_DASH: usize = 3;
+const SLOT_DODGE: usize = 4;
+
+/// Raw bitflags representing player inputs for a single 60Hz tick in 3D Arena Fighter controls.
 ///
 /// Sent across the network / GGRS session and cleaned via SOCD before simulation use.
 #[repr(transparent)]
@@ -14,11 +21,23 @@ pub struct RawInput(pub u16);
 
 impl RawInput {
     pub const NONE: Self = Self(0);
-    pub const UP: u16 = 1 << 0;
-    pub const DOWN: u16 = 1 << 1;
-    pub const BACK: u16 = 1 << 2;
-    pub const FORWARD: u16 = 1 << 3;
-    pub const ATTACK_1: u16 = 1 << 4;
+    pub const MOVE_FORWARD: u16 = 1 << 0;
+    pub const MOVE_BACK: u16 = 1 << 1;
+    pub const MOVE_LEFT: u16 = 1 << 2;
+    pub const MOVE_RIGHT: u16 = 1 << 3;
+    pub const ATTACK_LIGHT: u16 = 1 << 4;
+    pub const ATTACK_PROJECTILE: u16 = 1 << 5;
+    pub const JUMP: u16 = 1 << 6;
+    pub const DASH: u16 = 1 << 7;
+    pub const GUARD: u16 = 1 << 8;
+    pub const DODGE: u16 = 1 << 9;
+
+    // Semantic aliases preserved for readability across tests/tools.
+    pub const UP: u16 = Self::MOVE_FORWARD;
+    pub const DOWN: u16 = Self::MOVE_BACK;
+    pub const FORWARD: u16 = Self::MOVE_FORWARD;
+    pub const BACK: u16 = Self::MOVE_BACK;
+    pub const ATTACK_1: u16 = Self::ATTACK_LIGHT;
 
     #[inline]
     pub const fn empty() -> Self {
@@ -44,16 +63,16 @@ impl RawInput {
         }
     }
 
-    /// Applies Simultaneous Opposing Cardinal Direction (SOCD) cleaning:
-    /// opposing directions cancel to neutral (`UP + DOWN -> 0`, `BACK + FORWARD -> 0`).
+    /// Applies Simultaneous Opposing Cardinal Direction (SOCD) cleaning on 360° axes:
+    /// `MOVE_FORWARD + MOVE_BACK -> 0`, `MOVE_LEFT + MOVE_RIGHT -> 0`.
     #[inline]
     pub const fn clean_socd(self) -> CleanInput {
         let mut bits = self.0;
-        if (bits & Self::UP) != 0 && (bits & Self::DOWN) != 0 {
-            bits &= !(Self::UP | Self::DOWN);
+        if (bits & Self::MOVE_FORWARD) != 0 && (bits & Self::MOVE_BACK) != 0 {
+            bits &= !(Self::MOVE_FORWARD | Self::MOVE_BACK);
         }
-        if (bits & Self::BACK) != 0 && (bits & Self::FORWARD) != 0 {
-            bits &= !(Self::BACK | Self::FORWARD);
+        if (bits & Self::MOVE_LEFT) != 0 && (bits & Self::MOVE_RIGHT) != 0 {
+            bits &= !(Self::MOVE_LEFT | Self::MOVE_RIGHT);
         }
         CleanInput(bits)
     }
@@ -71,28 +90,26 @@ impl CleanInput {
     }
 
     #[inline]
-    pub const fn up(self) -> bool {
-        self.has(RawInput::UP)
+    pub const fn forward_axis(self) -> i32 {
+        match (self.has(RawInput::MOVE_FORWARD), self.has(RawInput::MOVE_BACK)) {
+            (true, false) => 1,
+            (false, true) => -1,
+            _ => 0,
+        }
     }
 
     #[inline]
-    pub const fn down(self) -> bool {
-        self.has(RawInput::DOWN)
+    pub const fn right_axis(self) -> i32 {
+        match (self.has(RawInput::MOVE_RIGHT), self.has(RawInput::MOVE_LEFT)) {
+            (true, false) => 1,
+            (false, true) => -1,
+            _ => 0,
+        }
     }
 
     #[inline]
-    pub const fn back(self) -> bool {
-        self.has(RawInput::BACK)
-    }
-
-    #[inline]
-    pub const fn forward(self) -> bool {
-        self.has(RawInput::FORWARD)
-    }
-
-    #[inline]
-    pub const fn attack_1(self) -> bool {
-        self.has(RawInput::ATTACK_1)
+    pub const fn guard(self) -> bool {
+        self.has(RawInput::GUARD)
     }
 }
 
@@ -102,7 +119,7 @@ pub struct InputBuffer {
     frames: [CleanInput; INPUT_BUFFER_CAPACITY],
     write_pos: u8,
     len: u8,
-    last_consumed_attack_frame: i32,
+    last_consumed: [i32; ACTION_SLOTS],
 }
 
 impl Default for InputBuffer {
@@ -117,7 +134,7 @@ impl InputBuffer {
             frames: [CleanInput(0); INPUT_BUFFER_CAPACITY],
             write_pos: 0,
             len: 0,
-            last_consumed_attack_frame: -1,
+            last_consumed: [-1; ACTION_SLOTS],
         }
     }
 
@@ -140,7 +157,6 @@ impl InputBuffer {
         }
     }
 
-    /// Returns the input pushed `age` frames ago (`0` = latest), assuming `age < self.len`.
     #[inline]
     fn at_age(&self, age: usize) -> CleanInput {
         let latest_idx = (self.write_pos as usize + INPUT_BUFFER_CAPACITY - 1) % INPUT_BUFFER_CAPACITY;
@@ -148,20 +164,17 @@ impl InputBuffer {
         self.frames[idx]
     }
 
-    /// Checks the last `BUFFER_TOLERANCE_FRAMES` entries for an unconsumed `ATTACK_1`
-    /// rising edge (`0 -> 1`). Consumes and returns `true` on the earliest matching edge.
-    pub fn consume_buffered_attack(&mut self, current_frame: u32) -> bool {
+    fn consume_buffered_flag(&mut self, current_frame: u32, flag: u16, slot: usize) -> bool {
         let count = (self.len as usize).min(BUFFER_TOLERANCE_FRAMES);
         if count == 0 {
             return false;
         }
 
-        // Scan from oldest in tolerance window to newest so earliest press wins.
         let mut age = count;
         while age > 0 {
             age -= 1;
             let entry_frame = current_frame as i32 - age as i32;
-            if entry_frame <= self.last_consumed_attack_frame {
+            if entry_frame <= self.last_consumed[slot] {
                 continue;
             }
             let curr = self.at_age(age);
@@ -170,17 +183,43 @@ impl InputBuffer {
             } else {
                 CleanInput::default()
             };
-            if curr.attack_1() && !prev.attack_1() {
-                self.last_consumed_attack_frame = entry_frame;
+            if curr.has(flag) && !prev.has(flag) {
+                self.last_consumed[slot] = entry_frame;
                 return true;
             }
         }
         false
     }
 
+    pub fn consume_buffered_attack_light(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::ATTACK_LIGHT, SLOT_ATTACK_LIGHT)
+    }
+
+    pub fn consume_buffered_projectile(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(
+            current_frame,
+            RawInput::ATTACK_PROJECTILE,
+            SLOT_ATTACK_PROJECTILE,
+        )
+    }
+
+    pub fn consume_buffered_jump(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::JUMP, SLOT_JUMP)
+    }
+
+    pub fn consume_buffered_dash(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::DASH, SLOT_DASH)
+    }
+
+    pub fn consume_buffered_dodge(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::DODGE, SLOT_DODGE)
+    }
+
     pub fn hash_into(&self, hasher: &mut blake3::Hasher) {
         hasher.update(&[self.write_pos, self.len]);
-        hasher.update(&self.last_consumed_attack_frame.to_le_bytes());
+        for frame_consumed in &self.last_consumed {
+            hasher.update(&frame_consumed.to_le_bytes());
+        }
         for frame in &self.frames {
             hasher.update(&frame.0.to_le_bytes());
         }
@@ -193,40 +232,42 @@ mod tests {
 
     #[test]
     fn socd_cleaning_cancels_opposites_to_neutral() {
-        let raw = RawInput(RawInput::BACK | RawInput::FORWARD | RawInput::UP | RawInput::DOWN | RawInput::ATTACK_1);
+        let raw = RawInput(
+            RawInput::MOVE_FORWARD
+                | RawInput::MOVE_BACK
+                | RawInput::MOVE_LEFT
+                | RawInput::MOVE_RIGHT
+                | RawInput::ATTACK_LIGHT
+                | RawInput::DASH,
+        );
         let clean = raw.clean_socd();
-        assert!(!clean.back());
-        assert!(!clean.forward());
-        assert!(!clean.up());
-        assert!(!clean.down());
-        assert!(clean.attack_1());
+        assert_eq!(clean.forward_axis(), 0);
+        assert_eq!(clean.right_axis(), 0);
+        assert!(clean.has(RawInput::ATTACK_LIGHT));
+        assert!(clean.has(RawInput::DASH));
     }
 
     #[test]
-    fn attack_buffer_respects_6_frame_window_and_single_consume() {
+    fn buffered_actions_respect_window_and_single_consume() {
         let mut buf = InputBuffer::new();
-        // Frame 0: neutral
         buf.push(RawInput::NONE.clean_socd());
-        // Frame 1: press attack
-        buf.push(RawInput(RawInput::ATTACK_1).clean_socd());
-        // Frames 2..=5: release attack
+        buf.push(RawInput(RawInput::ATTACK_LIGHT | RawInput::DASH).clean_socd());
         for _ in 2..=5 {
             buf.push(RawInput::NONE.clean_socd());
         }
-        // On frame 5, age of frame 1 is 4 (< 6) -> buffered press succeeds once
-        assert!(buf.consume_buffered_attack(5));
-        // Re-checking on same or next frame without a new press returns false
-        assert!(!buf.consume_buffered_attack(5));
+        assert!(buf.consume_buffered_attack_light(5));
+        assert!(!buf.consume_buffered_attack_light(5));
+        assert!(buf.consume_buffered_dash(5));
+        assert!(!buf.consume_buffered_dash(5));
 
         buf.push(RawInput::NONE.clean_socd());
-        assert!(!buf.consume_buffered_attack(6));
+        assert!(!buf.consume_buffered_attack_light(6));
 
-        // If a press happened > 6 frames ago without being consumed, it expires
-        let mut expired_buf = InputBuffer::new();
-        expired_buf.push(RawInput(RawInput::ATTACK_1).clean_socd()); // frame 0
+        let mut expired = InputBuffer::new();
+        expired.push(RawInput(RawInput::ATTACK_LIGHT).clean_socd());
         for _ in 1..=6 {
-            expired_buf.push(RawInput::NONE.clean_socd());
+            expired.push(RawInput::NONE.clean_socd());
         }
-        assert!(!expired_buf.consume_buffered_attack(6));
+        assert!(!expired.consume_buffered_attack_light(6));
     }
 }

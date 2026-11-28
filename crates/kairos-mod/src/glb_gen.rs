@@ -237,33 +237,90 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
         }));
     }
 
-    // 2. walk
+    // 2. run
     {
-        let t_acc = b.push_time_acc(&[0.0, 0.25, 0.50]);
-        let leg_l = b.push_quat_acc(&[quat_z(0.32), quat_z(-0.32), quat_z(0.32)]);
-        let leg_r = b.push_quat_acc(&[quat_z(-0.32), quat_z(0.32), quat_z(-0.32)]);
-        let arm_r = b.push_quat_acc(&[q_guard_arm, q_guard_arm, q_guard_arm]);
+        let t_acc = b.push_time_acc(&[0.0, 0.20, 0.40]);
+        let leg_l = b.push_quat_acc(&[quat_z(0.50), quat_z(-0.50), quat_z(0.50)]);
+        let leg_r = b.push_quat_acc(&[quat_z(-0.50), quat_z(0.50), quat_z(-0.50)]);
+        let spine = b.push_quat_acc(&[quat_z(-0.22), quat_z(-0.25), quat_z(-0.22)]);
         animations.push(serde_json::json!({
-            "name": "walk",
+            "name": "run",
             "samplers": [
                 { "input": t_acc, "interpolation": "LINEAR", "output": leg_l },
                 { "input": t_acc, "interpolation": "LINEAR", "output": leg_r },
-                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": spine },
             ],
             "channels": [
                 { "sampler": 0, "target": { "node": 8, "path": "rotation" } },
                 { "sampler": 1, "target": { "node": 9, "path": "rotation" } },
-                { "sampler": 2, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 2, "target": { "node": 2, "path": "rotation" } },
             ],
         }));
     }
 
-    // 3. sidestep
+    // 3. jump
+    {
+        let t_acc = b.push_time_acc(&[0.0, 0.25]);
+        let leg_l = b.push_quat_acc(&[quat_z(0.35), quat_z(0.20)]);
+        let leg_r = b.push_quat_acc(&[quat_z(-0.15), quat_z(-0.30)]);
+        animations.push(serde_json::json!({
+            "name": "jump",
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": leg_l },
+                { "input": t_acc, "interpolation": "LINEAR", "output": leg_r },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 8, "path": "rotation" } },
+                { "sampler": 1, "target": { "node": 9, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 4. dash
+    {
+        let t_acc = b.push_time_acc(&[0.0, 0.20]);
+        let spine = b.push_quat_acc(&[quat_z(-0.48), quat_z(-0.48)]);
+        let arm_r = b.push_quat_acc(&[quat_z(-0.70), quat_z(-0.70)]);
+        let arm_l = b.push_quat_acc(&[quat_z(-0.70), quat_z(-0.70)]);
+        animations.push(serde_json::json!({
+            "name": "dash",
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": spine },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_l },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 2, "path": "rotation" } },
+                { "sampler": 1, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 2, "target": { "node": 4, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 5. guard
+    {
+        let t_acc = b.push_time_acc(&[0.0, 0.20]);
+        let arm_r = b.push_quat_acc(&[quat_z(1.25), quat_z(1.25)]);
+        let arm_l = b.push_quat_acc(&[quat_z(1.15), quat_z(1.15)]);
+        animations.push(serde_json::json!({
+            "name": "guard",
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_l },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 1, "target": { "node": 4, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 6. dodge
     {
         let t_acc = b.push_time_acc(&[0.0, 0.15, 0.30]);
-        let spine = b.push_quat_acc(&[q_id, quat_x(0.22), q_id]);
+        let spine = b.push_quat_acc(&[q_id, quat_x(0.32), q_id]);
         animations.push(serde_json::json!({
-            "name": "sidestep",
+            "name": "dodge",
             "samplers": [
                 { "input": t_acc, "interpolation": "LINEAR", "output": spine },
             ],
@@ -273,7 +330,7 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
         }));
     }
 
-    // 4. jab (22 frames at 60Hz -> 0.0 .. 21/60s, Root Motion lunge +0.18m during startup)
+    // 7. jab (22 frames at 60Hz -> 0.0 .. 21/60s, Root Motion lunge +0.18m during startup)
     {
         let t0 = 0.0_f32;
         let t_active = 7.0_f32 / 60.0;
@@ -306,7 +363,28 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
         }));
     }
 
-    // 5. hitstun
+    // 8. energy_blast (26 frames at 60Hz -> double-palm thrust)
+    {
+        let t_acc = b.push_time_acc(&[0.0, 10.0 / 60.0, 25.0 / 60.0]);
+        let root_trans = b.push_vec3_acc(&[[0.0, 0.0, 0.0], [-0.04, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+        let arm_r = b.push_quat_acc(&[q_guard_arm, q_punch_arm, q_guard_arm]);
+        let arm_l = b.push_quat_acc(&[q_guard_arm, q_punch_arm, q_guard_arm]);
+        animations.push(serde_json::json!({
+            "name": "energy_blast",
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": root_trans },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_l },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 0, "path": "translation" } },
+                { "sampler": 1, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 2, "target": { "node": 4, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 9. hitstun
     {
         let t_acc = b.push_time_acc(&[0.0, 0.20]);
         let spine = b.push_quat_acc(&[q_hit_spine, q_hit_spine]);
@@ -321,7 +399,7 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
         }));
     }
 
-    // 6. blockstun
+    // 10. blockstun
     {
         let t_acc = b.push_time_acc(&[0.0, 0.20]);
         let arm_r = b.push_quat_acc(&[quat_z(1.2), quat_z(1.2)]);
@@ -335,6 +413,27 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
             "channels": [
                 { "sampler": 0, "target": { "node": 6, "path": "rotation" } },
                 { "sampler": 1, "target": { "node": 4, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 11. guard_break
+    {
+        let t_acc = b.push_time_acc(&[0.0, 0.25]);
+        let spine = b.push_quat_acc(&[quat_z(-0.55), quat_z(-0.55)]);
+        let arm_r = b.push_quat_acc(&[quat_z(-0.45), quat_z(-0.45)]);
+        let arm_l = b.push_quat_acc(&[quat_z(-0.45), quat_z(-0.45)]);
+        animations.push(serde_json::json!({
+            "name": "guard_break",
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": spine },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_l },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 2, "path": "rotation" } },
+                { "sampler": 1, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 2, "target": { "node": 4, "path": "rotation" } },
             ],
         }));
     }

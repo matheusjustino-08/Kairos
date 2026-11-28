@@ -294,21 +294,28 @@ impl SkinnedModelAsset {
         );
 
         let base_color = match (player_idx, fighter.state) {
+            (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 1.0],
             (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 1.0],
-            (_, FighterState::Blockstun { .. }) => [0.95, 0.80, 0.22, 1.0],
+            (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => [0.95, 0.80, 0.22, 1.0],
+            (_, FighterState::Dodge { .. }) => [0.40, 0.92, 0.96, 1.0],
             (0, _) => [0.78, 0.86, 0.94, 1.0],
             (_, _) => [0.94, 0.48, 0.24, 1.0],
         };
 
         let (clip_name, time_sec, looping) = match fighter.state {
             FighterState::Idle => ("idle", sim_frame as f32 / 60.0, true),
-            FighterState::Walk { .. } => ("walk", sim_frame as f32 / 60.0, true),
-            FighterState::Sidestep { remaining, .. } => {
-                ("sidestep", (18u16.saturating_sub(remaining)) as f32 / 60.0, true)
+            FighterState::Run => ("run", sim_frame as f32 / 60.0, true),
+            FighterState::Jump => ("jump", sim_frame as f32 / 60.0, true),
+            FighterState::Dash { elapsed, .. } => ("dash", elapsed as f32 / 60.0, false),
+            FighterState::Guard => ("guard", sim_frame as f32 / 60.0, true),
+            FighterState::Dodge { elapsed, .. } => ("dodge", elapsed as f32 / 60.0, false),
+            FighterState::Attack { move_id: 1, elapsed, .. } => {
+                ("energy_blast", elapsed as f32 / 60.0, false)
             }
             FighterState::Attack { elapsed, .. } => ("jab", elapsed as f32 / 60.0, false),
             FighterState::Hitstun { remaining } => ("hitstun", remaining as f32 / 60.0, true),
             FighterState::Blockstun { remaining } => ("blockstun", remaining as f32 / 60.0, true),
+            FighterState::GuardBreak { remaining } => ("guard_break", remaining as f32 / 60.0, true),
         };
 
         let joints = self.sample_joint_matrices(clip_name, time_sec, looping);

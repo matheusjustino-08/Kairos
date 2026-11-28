@@ -54,7 +54,10 @@ pub fn build_scene_lines(
 
             let hurtbox_color = match fighter.state {
                 FighterState::Hitstun { .. } => [1.00, 0.45, 0.15, 1.0],
-                FighterState::Blockstun { .. } => [1.00, 0.82, 0.15, 1.0],
+                FighterState::GuardBreak { .. } => [1.00, 0.15, 0.35, 1.0],
+                FighterState::Blockstun { .. } | FighterState::Guard => [1.00, 0.82, 0.15, 1.0],
+                FighterState::Dodge { .. } => [0.35, 0.95, 0.95, 1.0],
+                FighterState::Dash { .. } => [0.55, 0.75, 1.00, 1.0],
                 FighterState::Attack { .. } => [0.85, 0.95, 0.25, 1.0],
                 _ => [0.20, 0.92, 0.42, 1.0],
             };
@@ -78,6 +81,21 @@ pub fn build_scene_lines(
             push_line(&mut verts, tip, tip - facing * 0.2 + side, arrow_color);
             push_line(&mut verts, tip, tip - facing * 0.2 - side, arrow_color);
         }
+    }
+
+    // Active 3D projectiles render visibly even when debug hurtboxes are disabled.
+    for proj in state.projectiles.iter().filter(|p| p.active) {
+        let color = if proj.owner == 0 {
+            [0.30, 0.92, 1.00, 1.0]
+        } else {
+            [1.00, 0.45, 0.20, 1.0]
+        };
+        push_capsule(
+            &mut verts,
+            Capsule3D::new(proj.pos, proj.pos, proj.radius),
+            color,
+            14,
+        );
     }
 
     if let Some(preview) = preview_hitbox {
@@ -223,7 +241,7 @@ fn push_hemisphere_arc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::OrbitalCamera;
+    use crate::camera::ArenaCamera;
     use kairos_mod::BaseModPack;
     use kairos_sim::RawInput;
 
@@ -238,7 +256,7 @@ mod tests {
         assert_eq!(neutral_verts.len() % 2, 0);
 
         // Trigger P1 jab and advance to active frame
-        state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_1), RawInput::NONE]);
+        state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
         for _ in 0..7 {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
         }
@@ -248,7 +266,7 @@ mod tests {
             active_verts.len() > neutral_verts.len(),
             "active hitbox capsule should add extra wireframe vertices"
         );
-        let vp = OrbitalCamera::view_proj(&state, 16.0 / 9.0);
+        let vp = ArenaCamera::view_proj(&state, 16.0 / 9.0);
         assert!(vp.is_finite());
     }
 }

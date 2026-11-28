@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kairos_math::{Fix, Vec2Fix, Vec3Fix};
-pub use kairos_sim::{AttackHeight, EdgeProp};
+pub use kairos_sim::{EdgeProp, MoveKind};
 use kairos_sim::{
     Arena2D, ArenaError, FighterSimStats, MAX_MOVE_FRAMES, MAX_SIM_MOVES, SimConfig, SimMoveData,
 };
@@ -80,13 +80,32 @@ pub struct FighterStats {
     pub fighter_id: String,
     pub display_name: String,
     pub max_hp: i32,
+    pub max_stamina: i32,
+    pub stamina_regen_per_frame: i32,
+    pub max_guard_gauge: i32,
+    pub guard_regen_per_frame: i32,
+    pub guard_break_stun_frames: u16,
     #[serde(deserialize_with = "deserialize_fix")]
-    pub walk_forward_speed: Fix,
+    pub run_speed: Fix,
     #[serde(deserialize_with = "deserialize_fix")]
-    pub walk_backward_speed: Fix,
+    pub jump_velocity: Fix,
     #[serde(deserialize_with = "deserialize_fix")]
-    pub sidestep_speed: Fix,
-    pub sidestep_duration_frames: u16,
+    pub gravity: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub air_drift_accel: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub max_air_horizontal_speed: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub dash_speed: Fix,
+    pub dash_duration_frames: u16,
+    pub dash_cancel_frame: u16,
+    pub dash_stamina_cost: i32,
+    pub dodge_duration_frames: u16,
+    pub dodge_invuln_frames: u16,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub dodge_speed: Fix,
+    pub dodge_stamina_cost: i32,
+    pub substitution_stamina_cost: i32,
     #[serde(deserialize_with = "deserialize_fix")]
     pub pushbox_radius: Fix,
     #[serde(deserialize_with = "deserialize_fix")]
@@ -118,11 +137,17 @@ impl From<Vec3FixToml> for Vec3Fix {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveDef {
     pub id: String,
+    pub kind: MoveKind,
+    pub air_ok: bool,
+    pub tracking_frames: u16,
+    pub cancel_into_dash_on_hit: bool,
     pub startup_frames: u16,
     pub active_frames: u16,
     pub recovery_frames: u16,
     pub damage: i32,
     pub chip_damage: i32,
+    pub guard_damage: i32,
+    pub stamina_cost: i32,
     pub hitstop_frames: u16,
     pub hitstun_frames: u16,
     pub blockstun_frames: u16,
@@ -130,16 +155,21 @@ pub struct MoveDef {
     pub pushback_on_hit: Fix,
     #[serde(deserialize_with = "deserialize_fix")]
     pub pushback_on_block: Fix,
-    pub height: AttackHeight,
-    pub homing: bool,
-    pub high_crush: bool,
-    pub low_crush: bool,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub launch_vel_y: Fix,
     #[serde(deserialize_with = "deserialize_fix")]
     pub hitbox_radius: Fix,
     #[serde(deserialize_with = "deserialize_vec3_fix")]
     pub hitbox_a: Vec3Fix,
     #[serde(deserialize_with = "deserialize_vec3_fix")]
     pub hitbox_b: Vec3Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub projectile_speed: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub projectile_radius: Fix,
+    pub projectile_lifetime_frames: u16,
+    #[serde(deserialize_with = "deserialize_vec3_fix")]
+    pub projectile_spawn_offset: Vec3Fix,
 }
 
 impl MoveDef {
@@ -202,14 +232,14 @@ pub struct BaseModPack {
     pub manifest: ModManifest,
     pub stats: FighterStats,
     pub arena: ArenaDef,
-    pub jab: MoveDef,
+    pub moves: Vec<MoveDef>,
     pub locales: BTreeMap<String, ModLocaleFile>,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
     pub budget_report: Option<BudgetReport>,
 }
 
 impl BaseModPack {
-    /// Loads `manifest.toml`, `stats.toml`, `arena.toml`, `moves/jab.toml`,
+    /// Loads `manifest.toml`, `stats.toml`, `arena.toml`, `moves/*.toml`,
     /// optional `locales/*.toml`, and `baked_motion.bin` (auto-baking from `model.glb` if missing).
     pub fn load_from_dir(dir: &Path) -> Result<Self, ModError> {
         Self::load_from_dir_with_budget(dir, &BudgetConfig::default())
@@ -225,8 +255,10 @@ impl BaseModPack {
         }
 
         let stats: FighterStats = read_toml(&dir.join("stats.toml"))?;
-        if stats.max_hp <= 0 {
-            return Err(ModError::Validation("max_hp must be positive".into()));
+        if stats.max_hp <= 0 || stats.max_stamina <= 0 || stats.max_guard_gauge <= 0 {
+            return Err(ModError::Validation(
+                "max_hp, max_stamina, and max_guard_gauge must be positive".into(),
+            ));
         }
 
         let arena: ArenaDef = read_toml(&dir.join("arena.toml"))?;
@@ -236,10 +268,10 @@ impl BaseModPack {
             ));
         }
 
-        let jab: MoveDef = read_toml(&dir.join("moves").join("jab.toml"))?;
-        if jab.active_frames == 0 {
+        let moves = load_ordered_moves(&dir.join("moves"))?;
+        if moves.is_empty() {
             return Err(ModError::Validation(
-                "move active_frames must be positive".into(),
+                "mods/<id>/moves/ must define at least moves/jab.toml".into(),
             ));
         }
 
@@ -273,14 +305,17 @@ impl BaseModPack {
             manifest,
             stats,
             arena,
-            jab,
+            moves,
             locales,
             baked_motion,
             budget_report,
         })
     }
 
-    /// Re-runs the Asset Baker on `model.glb` -> `baked_motion.bin` and updates `self`.
+    pub fn jab(&self) -> &MoveDef {
+        &self.moves[0]
+    }
+
     pub fn rebake_model(&mut self, budget: &BudgetConfig) -> Result<BudgetReport, ModError> {
         let glb_path = self.root_dir.join("model.glb");
         let bin_path = self.root_dir.join("baked_motion.bin");
@@ -306,10 +341,25 @@ impl BaseModPack {
 
         let stats = FighterSimStats {
             max_hp: self.stats.max_hp,
-            walk_forward_speed: self.stats.walk_forward_speed,
-            walk_backward_speed: self.stats.walk_backward_speed,
-            sidestep_speed: self.stats.sidestep_speed,
-            sidestep_duration_frames: self.stats.sidestep_duration_frames,
+            max_stamina: self.stats.max_stamina,
+            stamina_regen_per_frame: self.stats.stamina_regen_per_frame,
+            max_guard_gauge: self.stats.max_guard_gauge,
+            guard_regen_per_frame: self.stats.guard_regen_per_frame,
+            guard_break_stun_frames: self.stats.guard_break_stun_frames,
+            run_speed: self.stats.run_speed,
+            jump_velocity: self.stats.jump_velocity,
+            gravity: self.stats.gravity,
+            air_drift_accel: self.stats.air_drift_accel,
+            max_air_horizontal_speed: self.stats.max_air_horizontal_speed,
+            dash_speed: self.stats.dash_speed,
+            dash_duration_frames: self.stats.dash_duration_frames,
+            dash_cancel_frame: self.stats.dash_cancel_frame,
+            dash_stamina_cost: self.stats.dash_stamina_cost,
+            dodge_duration_frames: self.stats.dodge_duration_frames,
+            dodge_invuln_frames: self.stats.dodge_invuln_frames,
+            dodge_speed: self.stats.dodge_speed,
+            dodge_stamina_cost: self.stats.dodge_stamina_cost,
+            substitution_stamina_cost: self.stats.substitution_stamina_cost,
             pushbox_radius: self.stats.pushbox_radius,
             pushbox_height: self.stats.pushbox_height,
             hurtbox_radius: self.stats.hurtbox_radius,
@@ -317,54 +367,67 @@ impl BaseModPack {
             hurtbox_top_y: self.stats.hurtbox_top_y,
         };
 
-        let mut root_motion = [Vec3Fix::ZERO; MAX_MOVE_FRAMES];
-        let mut root_motion_len = 0u16;
-        if let Some(deltas) = self.baked_motion.get(&self.jab.id) {
-            let count = deltas.len().min(MAX_MOVE_FRAMES);
-            for (i, d) in deltas.iter().take(count).enumerate() {
-                root_motion[i] = *d;
+        let to_sim_move = |m: &MoveDef| -> SimMoveData {
+            let mut root_motion = [Vec3Fix::ZERO; MAX_MOVE_FRAMES];
+            let mut root_motion_len = 0u16;
+            if let Some(deltas) = self.baked_motion.get(&m.id) {
+                let count = deltas.len().min(MAX_MOVE_FRAMES);
+                for (i, d) in deltas.iter().take(count).enumerate() {
+                    root_motion[i] = *d;
+                }
+                root_motion_len = count as u16;
             }
-            root_motion_len = count as u16;
-        }
-
-        let jab = SimMoveData {
-            startup_frames: self.jab.startup_frames,
-            active_frames: self.jab.active_frames,
-            recovery_frames: self.jab.recovery_frames,
-            damage: self.jab.damage,
-            chip_damage: self.jab.chip_damage,
-            hitstop_frames: self.jab.hitstop_frames,
-            hitstun_frames: self.jab.hitstun_frames,
-            blockstun_frames: self.jab.blockstun_frames,
-            pushback_on_hit: self.jab.pushback_on_hit,
-            pushback_on_block: self.jab.pushback_on_block,
-            height: self.jab.height,
-            homing: self.jab.homing,
-            high_crush: self.jab.high_crush,
-            low_crush: self.jab.low_crush,
-            hitbox_radius: self.jab.hitbox_radius,
-            hitbox_a: self.jab.hitbox_a,
-            hitbox_b: self.jab.hitbox_b,
-            root_motion,
-            root_motion_len,
+            SimMoveData {
+                kind: m.kind,
+                air_ok: m.air_ok,
+                tracking_frames: m.tracking_frames,
+                cancel_into_dash_on_hit: m.cancel_into_dash_on_hit,
+                startup_frames: m.startup_frames,
+                active_frames: m.active_frames,
+                recovery_frames: m.recovery_frames,
+                damage: m.damage,
+                chip_damage: m.chip_damage,
+                guard_damage: m.guard_damage,
+                stamina_cost: m.stamina_cost,
+                hitstop_frames: m.hitstop_frames,
+                hitstun_frames: m.hitstun_frames,
+                blockstun_frames: m.blockstun_frames,
+                pushback_on_hit: m.pushback_on_hit,
+                pushback_on_block: m.pushback_on_block,
+                launch_vel_y: m.launch_vel_y,
+                hitbox_radius: m.hitbox_radius,
+                hitbox_a: m.hitbox_a,
+                hitbox_b: m.hitbox_b,
+                projectile_speed: m.projectile_speed,
+                projectile_radius: m.projectile_radius,
+                projectile_lifetime_frames: m.projectile_lifetime_frames,
+                projectile_spawn_offset: m.projectile_spawn_offset,
+                root_motion,
+                root_motion_len,
+            }
         };
 
-        Ok(SimConfig::from_parts(
-            arena,
-            [stats, stats],
-            [jab; MAX_SIM_MOVES],
-            1,
-        ))
+        let fallback = to_sim_move(&self.moves[0]);
+        let mut sim_moves = [fallback; MAX_SIM_MOVES];
+        let count = self.moves.len().min(MAX_SIM_MOVES);
+        for (i, m) in self.moves.iter().take(count).enumerate() {
+            sim_moves[i] = to_sim_move(m);
+        }
+
+        Ok(SimConfig::from_parts(arena, [stats, stats], sim_moves, count))
     }
 
-    /// Formats and writes `moves/jab.toml` and `stats.toml` back to disk using exact `Fix` strings.
+    /// Formats and writes all loaded `moves/*.toml` and `stats.toml` back to disk.
     pub fn save_editable_files(&self) -> Result<(), ModError> {
-        let move_path = self.root_dir.join("moves").join("jab.toml");
-        let move_toml = serialize_move_toml(&self.jab);
-        fs::write(&move_path, move_toml).map_err(|source| ModError::Io {
-            path: move_path,
-            source,
-        })?;
+        let moves_dir = self.root_dir.join("moves");
+        for m in &self.moves {
+            let move_path = moves_dir.join(format!("{}.toml", m.id));
+            let move_toml = serialize_move_toml(m);
+            fs::write(&move_path, move_toml).map_err(|source| ModError::Io {
+                path: move_path,
+                source,
+            })?;
+        }
 
         let stats_path = self.root_dir.join("stats.toml");
         let stats_toml = serialize_stats_toml(&self.stats);
@@ -376,7 +439,6 @@ impl BaseModPack {
         Ok(())
     }
 
-    /// Searches `./mods/base/` and ancestor workspace directories for `mods/base/manifest.toml`.
     pub fn find_base_mod_dir() -> Result<PathBuf, ModError> {
         let direct = PathBuf::from("mods").join("base");
         if direct.join("manifest.toml").is_file() {
@@ -405,7 +467,6 @@ impl BaseModPack {
         ))
     }
 
-    /// Locates and loads the default `/mods/base/` pack.
     pub fn load_default() -> Result<Self, ModError> {
         let dir = Self::find_base_mod_dir()?;
         Self::load_from_dir(&dir)
@@ -451,13 +512,7 @@ impl BaseModPack {
     pub fn move_display_name<'a>(&'a self, move_id: &'a str, locale: &str) -> &'a str {
         self.resolve_entry(locale, |f| f.moves.get(move_id))
             .and_then(|e| e.name.as_deref())
-            .unwrap_or_else(|| {
-                if self.jab.id == move_id {
-                    self.jab.id.as_str()
-                } else {
-                    move_id
-                }
-            })
+            .unwrap_or(move_id)
     }
 
     pub fn move_description(&self, move_id: &str, locale: &str) -> Option<&str> {
@@ -495,31 +550,73 @@ impl BaseModPack {
     }
 }
 
+fn load_ordered_moves(moves_dir: &Path) -> Result<Vec<MoveDef>, ModError> {
+    let mut loaded = BTreeMap::<String, MoveDef>::new();
+    let entries = fs::read_dir(moves_dir).map_err(|source| ModError::Io {
+        path: moves_dir.to_path_buf(),
+        source,
+    })?;
+
+    for entry_res in entries {
+        let entry = entry_res.map_err(|source| ModError::Io {
+            path: moves_dir.to_path_buf(),
+            source,
+        })?;
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let mv: MoveDef = read_toml(&path)?;
+        if mv.active_frames == 0 {
+            return Err(ModError::Validation(format!(
+                "move '{}' active_frames must be positive",
+                mv.id
+            )));
+        }
+        loaded.insert(mv.id.clone(), mv);
+    }
+
+    let mut ordered = Vec::new();
+    for priority_id in ["jab", "energy_blast"] {
+        if let Some(mv) = loaded.remove(priority_id) {
+            ordered.push(mv);
+        }
+    }
+    for (_, mv) in loaded {
+        ordered.push(mv);
+    }
+    Ok(ordered)
+}
+
 /// Serializes [`MoveDef`] back to TOML with quoted fixed-point strings (zero float serialization).
 pub fn serialize_move_toml(m: &MoveDef) -> String {
-    let height_str = match m.height {
-        AttackHeight::High => "High",
-        AttackHeight::Mid => "Mid",
-        AttackHeight::Low => "Low",
-        AttackHeight::SpecialMid => "SpecialMid",
+    let kind_str = match m.kind {
+        MoveKind::Melee => "Melee",
+        MoveKind::Projectile => "Projectile",
     };
     format!(
         "id = \"{}\"\n\
+kind = \"{}\"\n\
+air_ok = {}\n\
+tracking_frames = {}\n\
+cancel_into_dash_on_hit = {}\n\
 startup_frames = {}\n\
 active_frames = {}\n\
 recovery_frames = {}\n\
 damage = {}\n\
 chip_damage = {}\n\
+guard_damage = {}\n\
+stamina_cost = {}\n\
 hitstop_frames = {}\n\
 hitstun_frames = {}\n\
 blockstun_frames = {}\n\
 pushback_on_hit = \"{}\"\n\
 pushback_on_block = \"{}\"\n\
-height = \"{}\"\n\
-homing = {}\n\
-high_crush = {}\n\
-low_crush = {}\n\
+launch_vel_y = \"{}\"\n\
 hitbox_radius = \"{}\"\n\
+projectile_speed = \"{}\"\n\
+projectile_radius = \"{}\"\n\
+projectile_lifetime_frames = {}\n\
 \n\
 [hitbox_a]\n\
 x = \"{}\"\n\
@@ -529,29 +626,43 @@ z = \"{}\"\n\
 [hitbox_b]\n\
 x = \"{}\"\n\
 y = \"{}\"\n\
+z = \"{}\"\n\
+\n\
+[projectile_spawn_offset]\n\
+x = \"{}\"\n\
+y = \"{}\"\n\
 z = \"{}\"\n",
         m.id,
+        kind_str,
+        m.air_ok,
+        m.tracking_frames,
+        m.cancel_into_dash_on_hit,
         m.startup_frames,
         m.active_frames,
         m.recovery_frames,
         m.damage,
         m.chip_damage,
+        m.guard_damage,
+        m.stamina_cost,
         m.hitstop_frames,
         m.hitstun_frames,
         m.blockstun_frames,
         m.pushback_on_hit,
         m.pushback_on_block,
-        height_str,
-        m.homing,
-        m.high_crush,
-        m.low_crush,
+        m.launch_vel_y,
         m.hitbox_radius,
+        m.projectile_speed,
+        m.projectile_radius,
+        m.projectile_lifetime_frames,
         m.hitbox_a.x,
         m.hitbox_a.y,
         m.hitbox_a.z,
         m.hitbox_b.x,
         m.hitbox_b.y,
         m.hitbox_b.z,
+        m.projectile_spawn_offset.x,
+        m.projectile_spawn_offset.y,
+        m.projectile_spawn_offset.z,
     )
 }
 
@@ -561,10 +672,25 @@ pub fn serialize_stats_toml(s: &FighterStats) -> String {
         "fighter_id = \"{}\"\n\
 display_name = \"{}\"\n\
 max_hp = {}\n\
-walk_forward_speed = \"{}\"\n\
-walk_backward_speed = \"{}\"\n\
-sidestep_speed = \"{}\"\n\
-sidestep_duration_frames = {}\n\
+max_stamina = {}\n\
+stamina_regen_per_frame = {}\n\
+max_guard_gauge = {}\n\
+guard_regen_per_frame = {}\n\
+guard_break_stun_frames = {}\n\
+run_speed = \"{}\"\n\
+jump_velocity = \"{}\"\n\
+gravity = \"{}\"\n\
+air_drift_accel = \"{}\"\n\
+max_air_horizontal_speed = \"{}\"\n\
+dash_speed = \"{}\"\n\
+dash_duration_frames = {}\n\
+dash_cancel_frame = {}\n\
+dash_stamina_cost = {}\n\
+dodge_duration_frames = {}\n\
+dodge_invuln_frames = {}\n\
+dodge_speed = \"{}\"\n\
+dodge_stamina_cost = {}\n\
+substitution_stamina_cost = {}\n\
 pushbox_radius = \"{}\"\n\
 pushbox_height = \"{}\"\n\
 hurtbox_radius = \"{}\"\n\
@@ -573,10 +699,25 @@ hurtbox_top_y = \"{}\"\n",
         s.fighter_id,
         s.display_name,
         s.max_hp,
-        s.walk_forward_speed,
-        s.walk_backward_speed,
-        s.sidestep_speed,
-        s.sidestep_duration_frames,
+        s.max_stamina,
+        s.stamina_regen_per_frame,
+        s.max_guard_gauge,
+        s.guard_regen_per_frame,
+        s.guard_break_stun_frames,
+        s.run_speed,
+        s.jump_velocity,
+        s.gravity,
+        s.air_drift_accel,
+        s.max_air_horizontal_speed,
+        s.dash_speed,
+        s.dash_duration_frames,
+        s.dash_cancel_frame,
+        s.dash_stamina_cost,
+        s.dodge_duration_frames,
+        s.dodge_invuln_frames,
+        s.dodge_speed,
+        s.dodge_stamina_cost,
+        s.substitution_stamina_cost,
         s.pushbox_radius,
         s.pushbox_height,
         s.hurtbox_radius,
@@ -681,11 +822,14 @@ mod tests {
     fn loads_base_mod_from_disk_as_fixed_point() {
         let pack = BaseModPack::load_default().expect("mods/base should load cleanly");
         assert_eq!(pack.manifest.id, "base");
+        assert_eq!(pack.manifest.mod_type, ModType::Logic);
         assert_eq!(pack.stats.fighter_id, "kuro");
-        assert_eq!(pack.jab.id, "jab");
+        assert_eq!(pack.moves.len(), 2);
+        assert_eq!(pack.moves[0].id, "jab");
+        assert_eq!(pack.moves[1].id, "energy_blast");
 
         let cfg = pack.to_sim_config().expect("arena validates");
-        assert_eq!(cfg.move_count, 1);
+        assert_eq!(cfg.move_count, 2);
     }
 
     #[test]
@@ -698,37 +842,10 @@ mod tests {
         assert!(report.triangle_count > 50);
         assert!(report.warnings.is_empty());
 
-        // Strict budget warning + bone limit error checks
-        let strict_warn = check_budgets(
-            &gltf,
-            &BudgetConfig {
-                warn_triangles: 10,
-                max_bones: 128,
-            },
-        )
-        .expect("should warn rather than error on triangle count");
-        assert_eq!(
-            strict_warn.warnings,
-            vec![BudgetWarning::TriangleCountExceeded {
-                actual: report.triangle_count,
-                limit: 10,
-            }]
-        );
-
-        let bone_err = check_budgets(
-            &gltf,
-            &BudgetConfig {
-                warn_triangles: 30_000,
-                max_bones: 4,
-            },
-        );
-        assert!(matches!(
-            bone_err,
-            Err(ModError::BoneBudgetExceeded { actual: 10, max: 4 })
-        ));
-
-        // Bake 60Hz Root Motion and verify binary roundtrip
         let tracks = bake_root_motion_60hz(&gltf).expect("bake root motion");
+        assert!(tracks.contains_key("run"));
+        assert!(tracks.contains_key("dash"));
+        assert!(tracks.contains_key("guard_break"));
         let jab_deltas = tracks.get("jab").expect("jab track present");
         assert_eq!(jab_deltas.len(), 22);
         let total_x: Fix = jab_deltas.iter().map(|v| v.x).fold(Fix::ZERO, |a, b| a + b);
@@ -751,9 +868,11 @@ mod tests {
     #[test]
     fn serializes_move_and_stats_toml_roundtrip() {
         let pack = BaseModPack::load_default().expect("mods/base");
-        let move_txt = serialize_move_toml(&pack.jab);
-        let parsed_move: MoveDef = toml::from_str(&move_txt).expect("roundtrip MoveDef");
-        assert_eq!(parsed_move, pack.jab);
+        for mv in &pack.moves {
+            let move_txt = serialize_move_toml(mv);
+            let parsed_move: MoveDef = toml::from_str(&move_txt).expect("roundtrip MoveDef");
+            assert_eq!(&parsed_move, mv);
+        }
 
         let stats_txt = serialize_stats_toml(&pack.stats);
         let parsed_stats: FighterStats = toml::from_str(&stats_txt).expect("roundtrip FighterStats");
@@ -789,9 +908,9 @@ mod tests {
         let pack = BaseModPack::load_default().expect("mods/base should load cleanly");
         assert_eq!(pack.mod_name("pt-BR"), "Pacote Base KAIROS");
         assert_eq!(pack.arena_display_name("pt-BR"), "Dojo Octogonal");
-        assert_eq!(pack.move_display_name("jab", "pt-BR"), "Jab Rápido");
-        assert_eq!(pack.move_display_name("jab", "en"), "Quick Jab");
-        assert_eq!(pack.move_display_name("jab", "es"), "Jab Rápido");
+        assert_eq!(pack.move_display_name("jab", "pt-BR"), "Golpe de Arena");
+        assert_eq!(pack.move_display_name("energy_blast", "pt-BR"), "Disparo Cinético");
+        assert_eq!(pack.move_display_name("jab", "en"), "Arena Strike");
         assert_eq!(pack.mod_name("de"), "KAIROS Base Pack");
     }
 

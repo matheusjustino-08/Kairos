@@ -1,15 +1,19 @@
 [mod]
 name = "Pacote Base KAIROS"
-description = "Lutador de referência, arena octogonal e definição base de golpes."
+description = "Referência competitiva 3D Arena Fighter com movimentação 360°, dashes, barra de guarda e projéteis."
 
 [fighters.kuro]
 display_name = "Kuro"
-description = "Lutador equilibrado construído como referência determinística da Fase 1."
+description = "Lutador 3D Arena equilibrado construído como referência determinística de rollback."
 
 [arenas.octagon_dojo]
 name = "Dojo Octogonal"
 description = "Arena octogonal convexa com bordas de wall-splat."
 
 [moves.jab]
-name = "Jab Rápido"
-description = "Golpe alto linear de 7 frames usado para testar trava de tracking e esquiva lateral."
+name = "Golpe de Arena"
+description = "Ataque corpo a corpo de 7 frames cancelável em dash no acerto, com tracking limitado a 2f."
+
+[moves.energy_blast]
+name = "Disparo Cinético"
+description = "Projétil 3D com custo de stamina capaz de colidir no ar e pressionar a barra de guarda."

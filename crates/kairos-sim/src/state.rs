@@ -7,27 +7,42 @@ use crate::input::InputBuffer;
 /// Fixed-size custom mod state buffer per fighter (4 KiB), keeping `GameState` flat & stateless for WASM.
 pub const CUSTOM_DATA_BYTES: usize = 4096;
 /// Fixed ring-buffer capacity for deterministic simulation events.
-pub const SIM_EVENT_CAPACITY: usize = 32;
+pub const SIM_EVENT_CAPACITY: usize = 64;
 /// Maximum baked 60Hz root-motion frames stored flat inside each [`SimMoveData`].
 pub const MAX_MOVE_FRAMES: usize = 128;
+/// Maximum simultaneous 3D projectiles stored flat inside [`GameState`].
+pub const MAX_PROJECTILES: usize = 8;
 
-/// Hit height property used for guard/crush checks.
+/// Kind of attack move in the 3D Arena Fighter core.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum AttackHeight {
-    High,
-    Mid,
-    Low,
-    SpecialMid,
+pub enum MoveKind {
+    Melee,
+    Projectile,
 }
 
 /// Copy-only fighter configuration extracted from `FighterStats` at match startup.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FighterSimStats {
     pub max_hp: i32,
-    pub walk_forward_speed: Fix,
-    pub walk_backward_speed: Fix,
-    pub sidestep_speed: Fix,
-    pub sidestep_duration_frames: u16,
+    pub max_stamina: i32,
+    pub stamina_regen_per_frame: i32,
+    pub max_guard_gauge: i32,
+    pub guard_regen_per_frame: i32,
+    pub guard_break_stun_frames: u16,
+    pub run_speed: Fix,
+    pub jump_velocity: Fix,
+    pub gravity: Fix,
+    pub air_drift_accel: Fix,
+    pub max_air_horizontal_speed: Fix,
+    pub dash_speed: Fix,
+    pub dash_duration_frames: u16,
+    pub dash_cancel_frame: u16,
+    pub dash_stamina_cost: i32,
+    pub dodge_duration_frames: u16,
+    pub dodge_invuln_frames: u16,
+    pub dodge_speed: Fix,
+    pub dodge_stamina_cost: i32,
+    pub substitution_stamina_cost: i32,
     pub pushbox_radius: Fix,
     pub pushbox_height: Fix,
     pub hurtbox_radius: Fix,
@@ -38,23 +53,30 @@ pub struct FighterSimStats {
 /// Copy-only move definition extracted from `MoveDef` + `baked_motion.bin` at match startup.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct SimMoveData {
+    pub kind: MoveKind,
+    pub air_ok: bool,
+    pub tracking_frames: u16,
+    pub cancel_into_dash_on_hit: bool,
     pub startup_frames: u16,
     pub active_frames: u16,
     pub recovery_frames: u16,
     pub damage: i32,
     pub chip_damage: i32,
+    pub guard_damage: i32,
+    pub stamina_cost: i32,
     pub hitstop_frames: u16,
     pub hitstun_frames: u16,
     pub blockstun_frames: u16,
     pub pushback_on_hit: Fix,
     pub pushback_on_block: Fix,
-    pub height: AttackHeight,
-    pub homing: bool,
-    pub high_crush: bool,
-    pub low_crush: bool,
+    pub launch_vel_y: Fix,
     pub hitbox_radius: Fix,
     pub hitbox_a: Vec3Fix,
     pub hitbox_b: Vec3Fix,
+    pub projectile_speed: Fix,
+    pub projectile_radius: Fix,
+    pub projectile_lifetime_frames: u16,
+    pub projectile_spawn_offset: Vec3Fix,
     pub root_motion: [Vec3Fix; MAX_MOVE_FRAMES],
     pub root_motion_len: u16,
 }
@@ -77,16 +99,21 @@ impl SimMoveData {
     }
 }
 
-/// Core fighter state machine.
+/// Core 3D Arena Fighter state machine.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FighterState {
     Idle,
-    Walk {
-        dir: i8,
+    Run,
+    Jump,
+    Dash {
+        dir: Vec3Fix,
+        elapsed: u16,
+        homing: bool,
     },
-    Sidestep {
-        dir: i8,
-        remaining: u16,
+    Guard,
+    Dodge {
+        dir: Vec3Fix,
+        elapsed: u16,
     },
     Attack {
         move_id: u16,
@@ -99,15 +126,15 @@ pub enum FighterState {
     Blockstun {
         remaining: u16,
     },
+    GuardBreak {
+        remaining: u16,
+    },
 }
 
 impl FighterState {
     #[inline]
     pub const fn is_neutral(self) -> bool {
-        matches!(
-            self,
-            Self::Idle | Self::Walk { .. } | Self::Sidestep { .. }
-        )
+        matches!(self, Self::Idle | Self::Run | Self::Jump)
     }
 
     fn hash_into(self, hasher: &mut blake3::Hasher) {
@@ -115,29 +142,50 @@ impl FighterState {
             Self::Idle => {
                 hasher.update(&[0u8]);
             }
-            Self::Walk { dir } => {
-                hasher.update(&[1u8, dir as u8]);
+            Self::Run => {
+                hasher.update(&[1u8]);
             }
-            Self::Sidestep { dir, remaining } => {
-                hasher.update(&[2u8, dir as u8]);
-                hasher.update(&remaining.to_le_bytes());
+            Self::Jump => {
+                hasher.update(&[2u8]);
+            }
+            Self::Dash {
+                dir,
+                elapsed,
+                homing,
+            } => {
+                hasher.update(&[3u8]);
+                hash_vec3(dir, hasher);
+                hasher.update(&elapsed.to_le_bytes());
+                hasher.update(&[homing as u8]);
+            }
+            Self::Guard => {
+                hasher.update(&[4u8]);
+            }
+            Self::Dodge { dir, elapsed } => {
+                hasher.update(&[5u8]);
+                hash_vec3(dir, hasher);
+                hasher.update(&elapsed.to_le_bytes());
             }
             Self::Attack {
                 move_id,
                 elapsed,
                 has_connected,
             } => {
-                hasher.update(&[3u8]);
+                hasher.update(&[6u8]);
                 hasher.update(&move_id.to_le_bytes());
                 hasher.update(&elapsed.to_le_bytes());
                 hasher.update(&[has_connected as u8]);
             }
             Self::Hitstun { remaining } => {
-                hasher.update(&[4u8]);
+                hasher.update(&[7u8]);
                 hasher.update(&remaining.to_le_bytes());
             }
             Self::Blockstun { remaining } => {
-                hasher.update(&[5u8]);
+                hasher.update(&[8u8]);
+                hasher.update(&remaining.to_le_bytes());
+            }
+            Self::GuardBreak { remaining } => {
+                hasher.update(&[9u8]);
                 hasher.update(&remaining.to_le_bytes());
             }
         }
@@ -148,8 +196,13 @@ impl FighterState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fighter {
     pub pos: Vec3Fix,
+    pub vel: Vec3Fix,
     pub facing: Vec3Fix,
+    pub lock_dir: Vec3Fix,
     pub hp: i32,
+    pub stamina: i32,
+    pub guard_gauge: i32,
+    pub grounded: bool,
     pub state: FighterState,
     pub tracking_locked: bool,
     pub input_buffer: InputBuffer,
@@ -157,11 +210,16 @@ pub struct Fighter {
 }
 
 impl Fighter {
-    pub fn new(pos: Vec3Fix, facing: Vec3Fix, max_hp: i32) -> Self {
+    pub fn new(pos: Vec3Fix, facing: Vec3Fix, stats: &FighterSimStats) -> Self {
         Self {
             pos,
+            vel: Vec3Fix::ZERO,
             facing,
-            hp: max_hp,
+            lock_dir: facing,
+            hp: stats.max_hp,
+            stamina: stats.max_stamina,
+            guard_gauge: stats.max_guard_gauge,
+            grounded: true,
             state: FighterState::Idle,
             tracking_locked: false,
             input_buffer: InputBuffer::new(),
@@ -169,7 +227,15 @@ impl Fighter {
         }
     }
 
-    /// Vertical pushbox capsule for body-to-body spacing and wall collision.
+    #[inline]
+    pub fn is_invulnerable(&self, stats: &FighterSimStats) -> bool {
+        matches!(
+            self.state,
+            FighterState::Dodge { elapsed, .. } if elapsed < stats.dodge_invuln_frames
+        )
+    }
+
+    /// Vertical pushbox capsule in 3D space (respects jumping height `self.pos.y`).
     pub fn pushbox_capsule(&self, stats: &FighterSimStats) -> Capsule3D {
         let r = stats.pushbox_radius;
         let a = self.pos + Vec3Fix::new(Fix::ZERO, r, Fix::ZERO);
@@ -178,14 +244,14 @@ impl Fighter {
         Capsule3D::new(a, b, r)
     }
 
-    /// Vertical hurtbox capsule used for strike detection and wireframe visualization.
+    /// Vertical hurtbox capsule used for strike/projectile detection and debug wireframe visualization.
     pub fn hurtbox_capsule(&self, stats: &FighterSimStats) -> Capsule3D {
         let a = self.pos + Vec3Fix::new(Fix::ZERO, stats.hurtbox_bottom_y, Fix::ZERO);
         let b = self.pos + Vec3Fix::new(Fix::ZERO, stats.hurtbox_top_y, Fix::ZERO);
         Capsule3D::new(a, b, stats.hurtbox_radius)
     }
 
-    /// World-space active hitbox capsule when the fighter is within the attack's active window.
+    /// World-space active melee hitbox capsule when the fighter is within active frames.
     pub fn active_hitbox_capsule(&self, moves: &[SimMoveData]) -> Option<Capsule3D> {
         let FighterState::Attack {
             move_id, elapsed, ..
@@ -194,14 +260,16 @@ impl Fighter {
             return None;
         };
         let mv = moves.get(move_id as usize)?;
+        if mv.kind != MoveKind::Melee {
+            return None;
+        }
         if elapsed < mv.startup_frames || elapsed >= mv.startup_frames + mv.active_frames {
             return None;
         }
         Some(self.local_hitbox_capsule(mv))
     }
 
-    /// World-space hitbox capsule for `mv` regardless of whether the current frame is active
-    /// (used by the in-game hitbox editor for live gizmo preview).
+    /// World-space hitbox capsule for `mv` regardless of whether the current frame is active.
     pub fn local_hitbox_capsule(&self, mv: &SimMoveData) -> Capsule3D {
         let right = self.facing.perp_right_xz();
         let to_world = |local: Vec3Fix| -> Vec3Fix {
@@ -216,12 +284,58 @@ impl Fighter {
 
     fn hash_into(&self, hasher: &mut blake3::Hasher) {
         hash_vec3(self.pos, hasher);
+        hash_vec3(self.vel, hasher);
         hash_vec3(self.facing, hasher);
+        hash_vec3(self.lock_dir, hasher);
         hasher.update(&self.hp.to_le_bytes());
+        hasher.update(&self.stamina.to_le_bytes());
+        hasher.update(&self.guard_gauge.to_le_bytes());
+        hasher.update(&[self.grounded as u8]);
         self.state.hash_into(hasher);
         hasher.update(&[self.tracking_locked as u8]);
         self.input_buffer.hash_into(hasher);
         hasher.update(&self.custom_data);
+    }
+}
+
+/// Flat fixed-point 3D projectile stored inline inside [`GameState`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub struct Projectile {
+    pub active: bool,
+    pub id: u32,
+    pub owner: u8,
+    pub move_id: u16,
+    pub pos: Vec3Fix,
+    pub vel: Vec3Fix,
+    pub radius: Fix,
+    pub damage: i32,
+    pub chip_damage: i32,
+    pub guard_damage: i32,
+    pub hitstop_frames: u16,
+    pub hitstun_frames: u16,
+    pub blockstun_frames: u16,
+    pub pushback_on_hit: Fix,
+    pub pushback_on_block: Fix,
+    pub remaining_frames: u16,
+}
+
+impl Projectile {
+    fn hash_into(self, hasher: &mut blake3::Hasher) {
+        hasher.update(&[self.active as u8, self.owner]);
+        hasher.update(&self.id.to_le_bytes());
+        hasher.update(&self.move_id.to_le_bytes());
+        hash_vec3(self.pos, hasher);
+        hash_vec3(self.vel, hasher);
+        hasher.update(&self.radius.to_bits().to_le_bytes());
+        hasher.update(&self.damage.to_le_bytes());
+        hasher.update(&self.chip_damage.to_le_bytes());
+        hasher.update(&self.guard_damage.to_le_bytes());
+        hasher.update(&self.hitstop_frames.to_le_bytes());
+        hasher.update(&self.hitstun_frames.to_le_bytes());
+        hasher.update(&self.blockstun_frames.to_le_bytes());
+        hasher.update(&self.pushback_on_hit.to_bits().to_le_bytes());
+        hasher.update(&self.pushback_on_block.to_bits().to_le_bytes());
+        hasher.update(&self.remaining_frames.to_le_bytes());
     }
 }
 
@@ -250,6 +364,25 @@ pub enum SimEventKind {
     },
     RingOut {
         player: u8,
+    },
+    DashStarted {
+        player: u8,
+        homing: bool,
+    },
+    DodgeStarted {
+        player: u8,
+        substitution: bool,
+    },
+    GuardBroken {
+        player: u8,
+    },
+    ProjectileSpawned {
+        owner: u8,
+        proj_id: u32,
+    },
+    ProjectileClash {
+        proj_a: u32,
+        proj_b: u32,
     },
 }
 
@@ -291,6 +424,27 @@ impl SimEventKind {
             }
             Self::RingOut { player } => {
                 hasher.update(&[5u8, player]);
+            }
+            Self::DashStarted { player, homing } => {
+                hasher.update(&[6u8, player, homing as u8]);
+            }
+            Self::DodgeStarted {
+                player,
+                substitution,
+            } => {
+                hasher.update(&[7u8, player, substitution as u8]);
+            }
+            Self::GuardBroken { player } => {
+                hasher.update(&[8u8, player]);
+            }
+            Self::ProjectileSpawned { owner, proj_id } => {
+                hasher.update(&[9u8, owner]);
+                hasher.update(&proj_id.to_le_bytes());
+            }
+            Self::ProjectileClash { proj_a, proj_b } => {
+                hasher.update(&[10u8]);
+                hasher.update(&proj_a.to_le_bytes());
+                hasher.update(&proj_b.to_le_bytes());
             }
         }
     }
@@ -386,9 +540,12 @@ impl SimEventQueue {
 /// Flat, rollback-friendly 60Hz game state. Contains zero heap allocations or floating-point values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameState {
+    pub seed: u64,
     pub frame: u32,
     pub hitstop_remaining: u16,
     pub fighters: [Fighter; 2],
+    pub projectiles: [Projectile; MAX_PROJECTILES],
+    pub next_projectile_id: u32,
     pub events: SimEventQueue,
 }
 
@@ -396,10 +553,15 @@ impl GameState {
     /// Computes a canonical deterministic BLAKE3 hash across every field of [`GameState`].
     pub fn blake3_hash(&self) -> [u8; 32] {
         let mut hasher = blake3::Hasher::new();
+        hasher.update(&self.seed.to_le_bytes());
         hasher.update(&self.frame.to_le_bytes());
         hasher.update(&self.hitstop_remaining.to_le_bytes());
         self.fighters[0].hash_into(&mut hasher);
         self.fighters[1].hash_into(&mut hasher);
+        for p in &self.projectiles {
+            p.hash_into(&mut hasher);
+        }
+        hasher.update(&self.next_projectile_id.to_le_bytes());
         self.events.hash_into(&mut hasher);
         *hasher.finalize().as_bytes()
     }

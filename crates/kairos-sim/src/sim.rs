@@ -1,12 +1,36 @@
-use kairos_math::{Fix, Vec2Fix, Vec3Fix};
+use kairos_math::{Capsule3D, Fix, Vec2Fix, Vec3Fix};
 
 use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
-use crate::state::{AttackHeight, Fighter, FighterState, GameState, SimEventKind, SimMoveData};
+use crate::state::{
+    Fighter, FighterSimStats, FighterState, GameState, MAX_PROJECTILES, MoveKind, Projectile,
+    SimEventKind, SimMoveData,
+};
+
+struct StrikePayload {
+    atk_idx: usize,
+    def_idx: usize,
+    move_id: u16,
+    damage: i32,
+    chip_damage: i32,
+    guard_damage: i32,
+    hitstop_frames: u16,
+    hitstun_frames: u16,
+    blockstun_frames: u16,
+    pushback_on_hit: Fix,
+    pushback_on_block: Fix,
+    launch_vel_y: Fix,
+    contact_point: Vec3Fix,
+}
 
 impl GameState {
-    /// Initializes a new match from immutable mod-loaded [`SimConfig`].
+    /// Initializes a new match with a default seed from mod-loaded [`SimConfig`].
     pub fn new(cfg: &SimConfig) -> Self {
+        Self::new_with_seed(cfg, 0x4B41_4952_4F53_0001)
+    }
+
+    /// Initializes a new match with an explicit deterministic `seed`.
+    pub fn new_with_seed(cfg: &SimConfig, seed: u64) -> Self {
         let p1_pos = Vec3Fix::from_xz(cfg.arena.p1_spawn, Fix::ZERO);
         let p2_pos = Vec3Fix::from_xz(cfg.arena.p2_spawn, Fix::ZERO);
 
@@ -14,17 +38,20 @@ impl GameState {
         let p2_facing = (p1_pos - p2_pos).normalize_or(-Vec3Fix::RIGHT_X);
 
         Self {
+            seed,
             frame: 0,
             hitstop_remaining: 0,
             fighters: [
-                Fighter::new(p1_pos, p1_facing, cfg.fighters[0].max_hp),
-                Fighter::new(p2_pos, p2_facing, cfg.fighters[1].max_hp),
+                Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]),
+                Fighter::new(p2_pos, p2_facing, &cfg.fighters[1]),
             ],
+            projectiles: [Projectile::default(); MAX_PROJECTILES],
+            next_projectile_id: 1,
             events: Default::default(),
         }
     }
 
-    /// Advances the deterministic 60Hz simulation by exactly one frame.
+    /// Advances the deterministic 60Hz 3D Arena Fighter simulation by exactly one frame.
     pub fn advance_frame(&mut self, cfg: &SimConfig, raw_inputs: [RawInput; 2]) {
         let frame = self.frame;
 
@@ -40,168 +67,579 @@ impl GameState {
             return;
         }
 
-        // 3. Dynamic orbital axis & startup tracking lock.
-        self.update_orbital_tracking(cfg);
+        // 3. Dynamic lock-on basis (per-fighter forward & right XZ vectors toward opponent).
+        let bases = self.update_lock_bases(cfg);
 
-        // 4. Fighter state machine transitions and movement.
+        // 4. Snapshot opponent positions/facings for symmetric Substitution & Projectile aiming.
+        let opp_snapshots = [
+            (self.fighters[1].pos, self.fighters[1].facing),
+            (self.fighters[0].pos, self.fighters[0].facing),
+        ];
+
+        // 5. Fighter state machine transitions, resources, dashes, air physics, and projectile spawns.
         for p in 0..2 {
-            self.step_fighter_state_and_move(p, cfg, frame);
+            let (lock_dir, lock_right) = bases[p];
+            self.step_fighter_state_and_move(
+                p,
+                cfg,
+                lock_dir,
+                lock_right,
+                opp_snapshots[p],
+                frame,
+            );
         }
 
-        // 5. Pushbox resolution and convex 2D arena containment.
+        // 6. 3D pushbox resolution (jump-over aware) and convex 2D arena containment.
         self.resolve_pushboxes_and_arena(cfg, frame);
 
-        // 6. Symmetrical hitbox vs hurtbox resolution + wall pushback transfer.
-        self.resolve_combat(cfg, clean, frame);
+        // 7. Symmetrical melee + 3D projectile combat resolution.
+        self.resolve_melee_combat(cfg, frame);
+        self.step_and_resolve_projectiles(cfg, frame);
 
-        // 7. Advance simulation frame counter.
+        // 8. Advance simulation frame counter.
         self.frame += 1;
     }
 
-    fn update_orbital_tracking(&mut self, cfg: &SimConfig) {
-        let p0_pos = self.fighters[0].pos;
-        let p1_pos = self.fighters[1].pos;
+    fn update_lock_bases(&mut self, cfg: &SimConfig) -> [(Vec3Fix, Vec3Fix); 2] {
+        let p0_xz = Vec3Fix::new(
+            self.fighters[0].pos.x,
+            Fix::ZERO,
+            self.fighters[0].pos.z,
+        );
+        let p1_xz = Vec3Fix::new(
+            self.fighters[1].pos.x,
+            Fix::ZERO,
+            self.fighters[1].pos.z,
+        );
 
-        let dir_0_to_1 = Vec3Fix::new(p1_pos.x - p0_pos.x, Fix::ZERO, p1_pos.z - p0_pos.z)
-            .normalize_or(self.fighters[0].facing);
-        let dir_1_to_0 = Vec3Fix::new(p0_pos.x - p1_pos.x, Fix::ZERO, p0_pos.z - p1_pos.z)
-            .normalize_or(self.fighters[1].facing);
-        let orbital_dirs = [dir_0_to_1, dir_1_to_0];
+        let dir_0_to_1 = (p1_xz - p0_xz).normalize_or(self.fighters[0].lock_dir);
+        let dir_1_to_0 = (p0_xz - p1_xz).normalize_or(self.fighters[1].lock_dir);
+        let dirs = [dir_0_to_1, dir_1_to_0];
 
         for p in 0..2 {
             let f = &mut self.fighters[p];
+            f.lock_dir = dirs[p];
             match f.state {
-                FighterState::Idle
-                | FighterState::Walk { .. }
-                | FighterState::Sidestep { .. }
-                | FighterState::Hitstun { .. }
-                | FighterState::Blockstun { .. } => {
+                FighterState::Idle | FighterState::Guard => {
                     f.tracking_locked = false;
-                    f.facing = orbital_dirs[p];
+                    f.facing = dirs[p];
+                }
+                FighterState::Run
+                | FighterState::Jump
+                | FighterState::Dash { .. }
+                | FighterState::Dodge { .. }
+                | FighterState::Hitstun { .. }
+                | FighterState::Blockstun { .. }
+                | FighterState::GuardBreak { .. } => {
+                    f.tracking_locked = false;
                 }
                 FighterState::Attack {
                     move_id, elapsed, ..
                 } => {
                     let mv = &cfg.moves[move_id as usize];
-                    if mv.homing && elapsed < mv.startup_frames {
+                    if elapsed < mv.tracking_frames {
                         f.tracking_locked = false;
-                        f.facing = orbital_dirs[p];
+                        f.facing = dirs[p];
                     } else {
                         f.tracking_locked = true;
                     }
                 }
             }
         }
+
+        [
+            (dirs[0], dirs[0].perp_right_xz()),
+            (dirs[1], dirs[1].perp_right_xz()),
+        ]
     }
 
-    fn step_fighter_state_and_move(&mut self, p: usize, cfg: &SimConfig, frame: u32) {
-        let stats = &cfg.fighters[p];
-        let f = &mut self.fighters[p];
+    fn step_fighter_state_and_move(
+        &mut self,
+        p: usize,
+        cfg: &SimConfig,
+        lock_dir: Vec3Fix,
+        lock_right: Vec3Fix,
+        opp_snap: (Vec3Fix, Vec3Fix),
+        frame: u32,
+    ) {
+        let stats = cfg.fighters[p];
+        let moves = &cfg.moves[..cfg.move_count];
+        let mut spawn_req: Option<(u16, Vec3Fix, Vec3Fix)> = None;
 
-        // Advance active non-neutral timers first.
-        match f.state {
-            FighterState::Attack {
-                move_id,
-                elapsed,
-                has_connected,
-            } => {
-                let mv = &cfg.moves[move_id as usize];
-                let total = mv.total_frames();
-                if elapsed + 1 >= total {
-                    f.state = FighterState::Idle;
-                    f.tracking_locked = false;
-                } else {
-                    let next_elapsed = elapsed + 1;
-                    apply_baked_root_motion(f, mv, next_elapsed);
-                    f.state = FighterState::Attack {
-                        move_id,
-                        elapsed: next_elapsed,
-                        has_connected,
-                    };
-                    return;
-                }
-            }
-            FighterState::Hitstun { remaining } => {
-                if remaining == 0 {
-                    f.state = FighterState::Idle;
-                } else {
-                    f.state = FighterState::Hitstun {
-                        remaining: remaining - 1,
-                    };
-                    return;
-                }
-            }
-            FighterState::Blockstun { remaining } => {
-                if remaining == 0 {
-                    f.state = FighterState::Idle;
-                } else {
-                    f.state = FighterState::Blockstun {
-                        remaining: remaining - 1,
-                    };
-                    return;
-                }
-            }
-            FighterState::Sidestep { dir, remaining } => {
-                if remaining <= 1 {
-                    f.state = FighterState::Idle;
-                } else {
-                    f.state = FighterState::Sidestep {
-                        dir,
-                        remaining: remaining - 1,
-                    };
-                }
-            }
-            FighterState::Idle | FighterState::Walk { .. } => {}
-        }
+        {
+            let f = &mut self.fighters[p];
+            let inp = f.input_buffer.latest();
+            let wish = wish_direction(inp, lock_dir, lock_right);
 
-        // Neutral states (Idle, Walk, Sidestep) can initiate buffered attacks.
-        if f.state.is_neutral() && f.input_buffer.consume_buffered_attack(frame) {
-            let move_id = 0u16; // Jab loaded from /mods/base/moves/jab.toml
-            let mv = &cfg.moves[move_id as usize];
-            apply_baked_root_motion(f, mv, 0);
-            f.state = FighterState::Attack {
-                move_id,
-                elapsed: 0,
-                has_connected: false,
-            };
-            f.tracking_locked = !mv.homing;
-            self.events.push(
-                frame,
-                SimEventKind::AttackStarted {
-                    player: p as u8,
+            // Passive resource regeneration
+            if matches!(
+                f.state,
+                FighterState::Idle | FighterState::Run | FighterState::Jump | FighterState::Guard
+            ) {
+                f.stamina = (f.stamina + stats.stamina_regen_per_frame).min(stats.max_stamina);
+            }
+            if !matches!(
+                f.state,
+                FighterState::Guard | FighterState::Blockstun { .. } | FighterState::GuardBreak { .. }
+            ) {
+                f.guard_gauge =
+                    (f.guard_gauge + stats.guard_regen_per_frame).min(stats.max_guard_gauge);
+            }
+
+            let mut finish_action_early = false;
+
+            match f.state {
+                FighterState::Attack {
                     move_id,
-                },
-                f.pos,
-            );
-            return;
+                    elapsed,
+                    has_connected,
+                } => {
+                    let mv = &moves[move_id as usize];
+                    // Dash-cancel on connect (cancelable melee routes)
+                    if has_connected
+                        && mv.cancel_into_dash_on_hit
+                        && f.stamina >= stats.dash_stamina_cost
+                        && f.input_buffer.consume_buffered_dash(frame)
+                    {
+                        self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
+                        return;
+                    }
+
+                    let total = mv.total_frames();
+                    if elapsed + 1 >= total {
+                        f.state = if f.grounded {
+                            FighterState::Idle
+                        } else {
+                            FighterState::Jump
+                        };
+                        f.tracking_locked = false;
+                        finish_action_early = true;
+                    } else {
+                        let next_elapsed = elapsed + 1;
+                        apply_baked_root_motion(f, mv, next_elapsed);
+                        if mv.kind == MoveKind::Projectile && next_elapsed == mv.startup_frames {
+                            spawn_req = Some((move_id, f.pos, f.facing));
+                        }
+                        f.state = FighterState::Attack {
+                            move_id,
+                            elapsed: next_elapsed,
+                            has_connected,
+                        };
+                        step_air_gravity_only(f, &stats);
+                        if let Some((mid, pos, facing)) = spawn_req {
+                            self.spawn_projectile_from_move(p, cfg, mid, pos, facing, opp_snap.0, frame);
+                        }
+                        return;
+                    }
+                }
+                FighterState::Hitstun { remaining } => {
+                    // Substitution Escape: break pressure out of hitstun for high stamina cost
+                    if f.stamina >= stats.substitution_stamina_cost
+                        && f.input_buffer.consume_buffered_dodge(frame)
+                    {
+                        f.stamina -= stats.substitution_stamina_cost;
+                        let target = opp_snap.0
+                            - opp_snap.1 * Fix::lit("1.6")
+                            + lock_right * Fix::lit("0.6");
+                        let contact = cfg.arena.constrain_circle(target.xz(), stats.pushbox_radius);
+                        f.pos.x = contact.constrained_pos.x;
+                        f.pos.z = contact.constrained_pos.z;
+                        f.vel = Vec3Fix::ZERO;
+                        let new_face = Vec3Fix::new(
+                            opp_snap.0.x - f.pos.x,
+                            Fix::ZERO,
+                            opp_snap.0.z - f.pos.z,
+                        )
+                        .normalize_or(lock_dir);
+                        f.facing = new_face;
+                        f.state = FighterState::Dodge {
+                            dir: new_face,
+                            elapsed: 0,
+                        };
+                        self.events.push(
+                            frame,
+                            SimEventKind::DodgeStarted {
+                                player: p as u8,
+                                substitution: true,
+                            },
+                            f.pos,
+                        );
+                        step_air_gravity_only(f, &stats);
+                        return;
+                    }
+
+                    if remaining == 0 {
+                        f.state = if f.grounded {
+                            FighterState::Idle
+                        } else {
+                            FighterState::Jump
+                        };
+                        finish_action_early = true;
+                    } else {
+                        f.state = FighterState::Hitstun {
+                            remaining: remaining - 1,
+                        };
+                        step_air_gravity_only(f, &stats);
+                        return;
+                    }
+                }
+                FighterState::Blockstun { remaining } => {
+                    if remaining == 0 {
+                        f.state = FighterState::Idle;
+                        finish_action_early = true;
+                    } else {
+                        f.state = FighterState::Blockstun {
+                            remaining: remaining - 1,
+                        };
+                        return;
+                    }
+                }
+                FighterState::GuardBreak { remaining } => {
+                    if remaining == 0 {
+                        f.guard_gauge = (stats.max_guard_gauge / 2).max(1);
+                        f.state = FighterState::Idle;
+                        finish_action_early = true;
+                    } else {
+                        f.state = FighterState::GuardBreak {
+                            remaining: remaining - 1,
+                        };
+                        step_air_gravity_only(f, &stats);
+                        return;
+                    }
+                }
+                FighterState::Dodge { dir, elapsed } => {
+                    if elapsed + 1 >= stats.dodge_duration_frames {
+                        f.state = if f.grounded {
+                            FighterState::Idle
+                        } else {
+                            FighterState::Jump
+                        };
+                        finish_action_early = true;
+                    } else {
+                        f.pos.x += dir.x * stats.dodge_speed;
+                        f.pos.z += dir.z * stats.dodge_speed;
+                        f.state = FighterState::Dodge {
+                            dir,
+                            elapsed: elapsed + 1,
+                        };
+                        step_air_gravity_only(f, &stats);
+                        return;
+                    }
+                }
+                FighterState::Dash {
+                    mut dir,
+                    elapsed,
+                    homing,
+                } => {
+                    // Homing dash only tracks in initial 2 frames so timely evasion beats it cleanly.
+                    if homing && elapsed < 2 {
+                        dir = lock_dir;
+                        f.facing = dir;
+                    }
+
+                    // Cancelable Dash window once `dash_cancel_frame` is reached
+                    if elapsed >= stats.dash_cancel_frame {
+                        if let Some(move_id) = choose_triggered_attack(f, moves, frame)
+                            && f.stamina >= moves[move_id as usize].stamina_cost
+                        {
+                            self.start_attack_on_fighter(
+                                p, cfg, move_id, lock_dir, opp_snap.0, frame,
+                            );
+                            return;
+                        }
+                        if inp.guard() && f.grounded {
+                            f.state = FighterState::Guard;
+                            f.facing = lock_dir;
+                            return;
+                        }
+                        if f.grounded && f.input_buffer.consume_buffered_jump(frame) {
+                            f.vel.y = stats.jump_velocity;
+                            f.vel.x = dir.x * stats.max_air_horizontal_speed;
+                            f.vel.z = dir.z * stats.max_air_horizontal_speed;
+                            f.grounded = false;
+                            f.state = FighterState::Jump;
+                            step_air_physics(f, &stats, wish);
+                            return;
+                        }
+                        if f.stamina >= stats.dodge_stamina_cost
+                            && f.input_buffer.consume_buffered_dodge(frame)
+                        {
+                            let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
+                            f.stamina -= stats.dodge_stamina_cost;
+                            f.state = FighterState::Dodge {
+                                dir: dodge_dir,
+                                elapsed: 0,
+                            };
+                            self.events.push(
+                                frame,
+                                SimEventKind::DodgeStarted {
+                                    player: p as u8,
+                                    substitution: false,
+                                },
+                                f.pos,
+                            );
+                            return;
+                        }
+                    }
+
+                    if elapsed + 1 >= stats.dash_duration_frames {
+                        f.state = if f.grounded {
+                            FighterState::Idle
+                        } else {
+                            FighterState::Jump
+                        };
+                        finish_action_early = true;
+                    } else {
+                        f.pos.x += dir.x * stats.dash_speed;
+                        f.pos.z += dir.z * stats.dash_speed;
+                        f.state = FighterState::Dash {
+                            dir,
+                            elapsed: elapsed + 1,
+                            homing,
+                        };
+                        return;
+                    }
+                }
+                FighterState::Idle | FighterState::Run | FighterState::Jump | FighterState::Guard => {}
+            }
+
+            let _ = finish_action_early;
         }
 
-        // Continue existing sidestep movement if still active.
-        if let FighterState::Sidestep { dir, .. } = f.state {
-            let right = f.facing.perp_right_xz();
-            f.pos += right * (Fix::from_num(dir) * stats.sidestep_speed);
-            return;
-        }
+        // Neutral / Guard state action triggers
+        let (is_neutral_or_guard, grounded, stamina) = {
+            let f = &self.fighters[p];
+            (
+                f.state.is_neutral() || matches!(f.state, FighterState::Guard),
+                f.grounded,
+                f.stamina,
+            )
+        };
 
-        // Otherwise evaluate movement from latest SOCD-cleaned input.
-        let inp = f.input_buffer.latest();
-        if inp.up() || inp.down() {
-            let dir: i8 = if inp.up() { 1 } else { -1 };
-            let right = f.facing.perp_right_xz();
-            f.pos += right * (Fix::from_num(dir) * stats.sidestep_speed);
-            f.state = FighterState::Sidestep {
-                dir,
-                remaining: stats.sidestep_duration_frames,
-            };
-        } else if inp.forward() {
-            f.pos += f.facing * stats.walk_forward_speed;
-            f.state = FighterState::Walk { dir: 1 };
-        } else if inp.back() {
-            f.pos -= f.facing * stats.walk_backward_speed;
-            f.state = FighterState::Walk { dir: -1 };
+        if is_neutral_or_guard {
+            let f = &mut self.fighters[p];
+            let inp = f.input_buffer.latest();
+            let wish = wish_direction(inp, lock_dir, lock_right);
+
+            // Guard (grounded 360° block)
+            if grounded && inp.guard() {
+                if !matches!(f.state, FighterState::Guard) {
+                    f.state = FighterState::Guard;
+                }
+                f.facing = lock_dir;
+                // Allow dodge out of guard on explicit dodge press
+                if stamina >= stats.dodge_stamina_cost
+                    && f.input_buffer.consume_buffered_dodge(frame)
+                {
+                    let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
+                    f.stamina -= stats.dodge_stamina_cost;
+                    f.state = FighterState::Dodge {
+                        dir: dodge_dir,
+                        elapsed: 0,
+                    };
+                    self.events.push(
+                        frame,
+                        SimEventKind::DodgeStarted {
+                            player: p as u8,
+                            substitution: false,
+                        },
+                        f.pos,
+                    );
+                }
+                return;
+            } else if matches!(f.state, FighterState::Guard) {
+                f.state = FighterState::Idle;
+            }
+
+            // Buffered Attacks (ground or air if move supports `air_ok`)
+            if let Some(move_id) = choose_triggered_attack(f, moves, frame)
+                && f.stamina >= moves[move_id as usize].stamina_cost
+            {
+                self.start_attack_on_fighter(p, cfg, move_id, lock_dir, opp_snap.0, frame);
+                return;
+            }
+
+            // Buffered Dodge
+            if stamina >= stats.dodge_stamina_cost && f.input_buffer.consume_buffered_dodge(frame) {
+                let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
+                f.stamina -= stats.dodge_stamina_cost;
+                f.state = FighterState::Dodge {
+                    dir: dodge_dir,
+                    elapsed: 0,
+                };
+                self.events.push(
+                    frame,
+                    SimEventKind::DodgeStarted {
+                        player: p as u8,
+                        substitution: false,
+                    },
+                    f.pos,
+                );
+                step_air_gravity_only(f, &stats);
+                return;
+            }
+
+            // Buffered Directional / Homing Dash
+            if stamina >= stats.dash_stamina_cost && f.input_buffer.consume_buffered_dash(frame) {
+                self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
+                return;
+            }
+
+            // Jump trigger
+            if grounded && f.input_buffer.consume_buffered_jump(frame) {
+                f.vel = Vec3Fix::new(
+                    wish.x * (stats.run_speed * Fix::lit("0.8")),
+                    stats.jump_velocity,
+                    wish.z * (stats.run_speed * Fix::lit("0.8")),
+                );
+                f.grounded = false;
+                f.state = FighterState::Jump;
+                step_air_physics(f, &stats, wish);
+                return;
+            }
+
+            // Free 360° Run / Air Drift
+            if !grounded {
+                f.state = FighterState::Jump;
+                if wish != Vec3Fix::ZERO {
+                    f.facing = wish;
+                }
+                step_air_physics(f, &stats, wish);
+            } else if wish != Vec3Fix::ZERO {
+                f.pos.x += wish.x * stats.run_speed;
+                f.pos.z += wish.z * stats.run_speed;
+                f.facing = wish;
+                f.state = FighterState::Run;
+            } else {
+                f.facing = lock_dir;
+                f.state = FighterState::Idle;
+            }
         } else {
-            f.state = FighterState::Idle;
+            let f = &mut self.fighters[p];
+            step_air_gravity_only(f, &stats);
         }
+    }
+
+    fn start_dash_on_fighter(
+        &mut self,
+        p: usize,
+        stats: &FighterSimStats,
+        lock_dir: Vec3Fix,
+        wish: Vec3Fix,
+        frame: u32,
+    ) {
+        let f = &mut self.fighters[p];
+        let (dir, homing) = if wish != Vec3Fix::ZERO {
+            (wish, false)
+        } else {
+            (lock_dir, true)
+        };
+        f.stamina -= stats.dash_stamina_cost;
+        f.facing = dir;
+        f.pos.x += dir.x * stats.dash_speed;
+        f.pos.z += dir.z * stats.dash_speed;
+        f.state = FighterState::Dash {
+            dir,
+            elapsed: 0,
+            homing,
+        };
+        self.events.push(
+            frame,
+            SimEventKind::DashStarted {
+                player: p as u8,
+                homing,
+            },
+            f.pos,
+        );
+    }
+
+    fn start_attack_on_fighter(
+        &mut self,
+        p: usize,
+        cfg: &SimConfig,
+        move_id: u16,
+        lock_dir: Vec3Fix,
+        opp_pos: Vec3Fix,
+        frame: u32,
+    ) {
+        let mv = &cfg.moves[move_id as usize];
+        let f = &mut self.fighters[p];
+        f.stamina = (f.stamina - mv.stamina_cost).max(0);
+        f.facing = lock_dir;
+        f.tracking_locked = mv.tracking_frames == 0;
+        apply_baked_root_motion(f, mv, 0);
+        f.state = FighterState::Attack {
+            move_id,
+            elapsed: 0,
+            has_connected: false,
+        };
+        let pos = f.pos;
+        let facing = f.facing;
+        self.events.push(
+            frame,
+            SimEventKind::AttackStarted {
+                player: p as u8,
+                move_id,
+            },
+            pos,
+        );
+        if mv.kind == MoveKind::Projectile && mv.startup_frames == 0 {
+            self.spawn_projectile_from_move(p, cfg, move_id, pos, facing, opp_pos, frame);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_projectile_from_move(
+        &mut self,
+        owner_idx: usize,
+        cfg: &SimConfig,
+        move_id: u16,
+        pos: Vec3Fix,
+        facing: Vec3Fix,
+        opp_pos: Vec3Fix,
+        frame: u32,
+    ) {
+        let mv = &cfg.moves[move_id as usize];
+        let Some(slot) = self.projectiles.iter().position(|pr| !pr.active) else {
+            return;
+        };
+        let right = facing.perp_right_xz();
+        let spawn_pos = pos
+            + facing * mv.projectile_spawn_offset.x
+            + Vec3Fix::UP * mv.projectile_spawn_offset.y
+            + right * mv.projectile_spawn_offset.z;
+        let aim_target = opp_pos + Vec3Fix::UP * Fix::lit("1.10");
+        let dir = (aim_target - spawn_pos).normalize_or(facing);
+        let id = self.next_projectile_id;
+        self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
+
+        self.projectiles[slot] = Projectile {
+            active: true,
+            id,
+            owner: owner_idx as u8,
+            move_id,
+            pos: spawn_pos,
+            vel: dir * mv.projectile_speed,
+            radius: mv.projectile_radius,
+            damage: mv.damage,
+            chip_damage: mv.chip_damage,
+            guard_damage: mv.guard_damage,
+            hitstop_frames: mv.hitstop_frames,
+            hitstun_frames: mv.hitstun_frames,
+            blockstun_frames: mv.blockstun_frames,
+            pushback_on_hit: mv.pushback_on_hit,
+            pushback_on_block: mv.pushback_on_block,
+            remaining_frames: mv.projectile_lifetime_frames,
+        };
+
+        self.events.push(
+            frame,
+            SimEventKind::ProjectileSpawned {
+                owner: owner_idx as u8,
+                proj_id: id,
+            },
+            spawn_pos,
+        );
     }
 
     fn resolve_pushboxes_and_arena(&mut self, cfg: &SimConfig, frame: u32) {
@@ -221,7 +659,7 @@ impl GameState {
             }
         }
 
-        // Second pushbox pass + clamp in case wall containment pushed fighters into overlap.
+        // Second pass in case arena containment pushed fighters into overlap.
         self.separate_pushboxes(cfg);
         for p in 0..2 {
             let radius = cfg.fighters[p].pushbox_radius;
@@ -232,7 +670,16 @@ impl GameState {
     }
 
     fn separate_pushboxes(&mut self, cfg: &SimConfig) {
-        let min_dist = cfg.fighters[0].pushbox_radius + cfg.fighters[1].pushbox_radius;
+        let cap0 = self.fighters[0].pushbox_capsule(&cfg.fighters[0]);
+        let cap1 = self.fighters[1].pushbox_capsule(&cfg.fighters[1]);
+        let r0 = cfg.fighters[0].pushbox_radius;
+        let r1 = cfg.fighters[1].pushbox_radius;
+        // Skip horizontal separation when one fighter cleanly jumps above the other.
+        if (cap0.a.y - r0) > (cap1.b.y + r1) || (cap1.a.y - r1) > (cap0.b.y + r0) {
+            return;
+        }
+
+        let min_dist = r0 + r1;
         let delta = self.fighters[1].pos.xz() - self.fighters[0].pos.xz();
         let dist = delta.length();
         if dist >= min_dist {
@@ -255,24 +702,19 @@ impl GameState {
         self.fighters[1].pos.z += push_vec.z;
     }
 
-    fn resolve_combat(&mut self, cfg: &SimConfig, clean: [CleanInput; 2], frame: u32) {
-        #[derive(Copy, Clone)]
-        struct PendingHit {
-            move_id: u16,
-            blocked: bool,
-            contact_point: Vec3Fix,
-        }
-
+    fn resolve_melee_combat(&mut self, cfg: &SimConfig, frame: u32) {
         let moves = &cfg.moves[..cfg.move_count];
         let hurtboxes = [
             self.fighters[0].hurtbox_capsule(&cfg.fighters[0]),
             self.fighters[1].hurtbox_capsule(&cfg.fighters[1]),
         ];
 
-        // Evaluate both directions symmetrically before mutating either fighter.
-        let mut pending: [Option<PendingHit>; 2] = [None, None];
+        let mut pending: [Option<StrikePayload>; 2] = [None, None];
         for atk_idx in 0..2 {
             let def_idx = 1 - atk_idx;
+            if self.fighters[def_idx].is_invulnerable(&cfg.fighters[def_idx]) {
+                continue;
+            }
             let FighterState::Attack {
                 move_id,
                 has_connected,
@@ -288,29 +730,30 @@ impl GameState {
                 continue;
             };
 
-            let mv = &moves[move_id as usize];
-            if is_crushed(mv.height, &self.fighters[def_idx].state, moves) {
-                continue;
-            }
-
             if let Some(collision) = hitbox.collide(&hurtboxes[def_idx]) {
-                let is_blocking = can_block(&self.fighters[def_idx].state, clean[def_idx]);
-                pending[atk_idx] = Some(PendingHit {
+                let mv = &moves[move_id as usize];
+                pending[atk_idx] = Some(StrikePayload {
+                    atk_idx,
+                    def_idx,
                     move_id,
-                    blocked: is_blocking,
+                    damage: mv.damage,
+                    chip_damage: mv.chip_damage,
+                    guard_damage: mv.guard_damage,
+                    hitstop_frames: mv.hitstop_frames,
+                    hitstun_frames: mv.hitstun_frames,
+                    blockstun_frames: mv.blockstun_frames,
+                    pushback_on_hit: mv.pushback_on_hit,
+                    pushback_on_block: mv.pushback_on_block,
+                    launch_vel_y: mv.launch_vel_y,
                     contact_point: collision.contact_point,
                 });
             }
         }
 
-        let mut max_hitstop = 0u16;
         for atk_idx in 0..2 {
-            let Some(hit) = pending[atk_idx] else {
+            let Some(strike) = pending[atk_idx].take() else {
                 continue;
             };
-            let def_idx = 1 - atk_idx;
-            let mv = &moves[hit.move_id as usize];
-
             if let FighterState::Attack {
                 ref mut has_connected,
                 ..
@@ -318,49 +761,174 @@ impl GameState {
             {
                 *has_connected = true;
             }
+            self.apply_strike_to_defender(cfg, strike, frame);
+        }
+    }
 
-            max_hitstop = max_hitstop.max(mv.hitstop_frames);
+    fn step_and_resolve_projectiles(&mut self, cfg: &SimConfig, frame: u32) {
+        let mut swept_caps: [Option<(usize, Capsule3D)>; MAX_PROJECTILES] = [None; MAX_PROJECTILES];
+        for i in 0..MAX_PROJECTILES {
+            let pr = &mut self.projectiles[i];
+            if !pr.active {
+                continue;
+            }
+            let prev = pr.pos;
+            let next = prev + pr.vel;
+            pr.pos = next;
+            swept_caps[i] = Some((i, Capsule3D::new(prev, next, pr.radius)));
 
-            let pushback_mag = if hit.blocked {
-                let chip = mv.chip_damage;
-                self.fighters[def_idx].hp = (self.fighters[def_idx].hp - chip).max(0);
-                self.fighters[def_idx].state = FighterState::Blockstun {
-                    remaining: mv.blockstun_frames,
+            if pr.remaining_frames == 0 {
+                pr.active = false;
+            } else {
+                pr.remaining_frames -= 1;
+            }
+
+            let wall_check = cfg.arena.constrain_circle(pr.pos.xz(), pr.radius);
+            if wall_check.wall_correction != Vec2Fix::ZERO || pr.pos.y < Fix::ZERO {
+                pr.active = false;
+            }
+        }
+
+        // Projectile vs Projectile clashes (different owners)
+        for i in 0..MAX_PROJECTILES {
+            let Some((_, cap_a)) = swept_caps[i] else {
+                continue;
+            };
+            if !self.projectiles[i].active {
+                continue;
+            }
+            for j in (i + 1)..MAX_PROJECTILES {
+                let Some((_, cap_b)) = swept_caps[j] else {
+                    continue;
+                };
+                if !self.projectiles[j].active {
+                    continue;
+                }
+                if self.projectiles[i].owner == self.projectiles[j].owner {
+                    continue;
+                }
+                if let Some(clash) = cap_a.collide(&cap_b) {
+                    let id_a = self.projectiles[i].id;
+                    let id_b = self.projectiles[j].id;
+                    self.projectiles[i].active = false;
+                    self.projectiles[j].active = false;
+                    self.events.push(
+                        frame,
+                        SimEventKind::ProjectileClash {
+                            proj_a: id_a,
+                            proj_b: id_b,
+                        },
+                        clash.contact_point,
+                    );
+                    break;
+                }
+            }
+        }
+
+        // Projectile vs Opponent Hurtbox
+        let hurtboxes = [
+            self.fighters[0].hurtbox_capsule(&cfg.fighters[0]),
+            self.fighters[1].hurtbox_capsule(&cfg.fighters[1]),
+        ];
+        for i in 0..MAX_PROJECTILES {
+            let Some((_, cap)) = swept_caps[i] else {
+                continue;
+            };
+            if !self.projectiles[i].active {
+                continue;
+            }
+            let pr = self.projectiles[i];
+            let atk_idx = pr.owner as usize;
+            let def_idx = 1 - atk_idx;
+            if self.fighters[def_idx].is_invulnerable(&cfg.fighters[def_idx]) {
+                continue;
+            }
+            if let Some(collision) = cap.collide(&hurtboxes[def_idx]) {
+                self.projectiles[i].active = false;
+                self.apply_strike_to_defender(
+                    cfg,
+                    StrikePayload {
+                        atk_idx,
+                        def_idx,
+                        move_id: pr.move_id,
+                        damage: pr.damage,
+                        chip_damage: pr.chip_damage,
+                        guard_damage: pr.guard_damage,
+                        hitstop_frames: pr.hitstop_frames,
+                        hitstun_frames: pr.hitstun_frames,
+                        blockstun_frames: pr.blockstun_frames,
+                        pushback_on_hit: pr.pushback_on_hit,
+                        pushback_on_block: pr.pushback_on_block,
+                        launch_vel_y: Fix::ZERO,
+                        contact_point: collision.contact_point,
+                    },
+                    frame,
+                );
+            }
+        }
+    }
+
+    fn apply_strike_to_defender(&mut self, cfg: &SimConfig, strike: StrikePayload, frame: u32) {
+        let atk_idx = strike.atk_idx;
+        let def_idx = strike.def_idx;
+        let is_blocking = can_block(&self.fighters[def_idx]);
+        self.hitstop_remaining = self.hitstop_remaining.max(strike.hitstop_frames);
+
+        let pushback_mag = if is_blocking {
+            let def = &mut self.fighters[def_idx];
+            def.hp = (def.hp - strike.chip_damage).max(0);
+            def.guard_gauge -= strike.guard_damage;
+            if def.guard_gauge <= 0 {
+                def.guard_gauge = 0;
+                def.state = FighterState::GuardBreak {
+                    remaining: cfg.fighters[def_idx].guard_break_stun_frames,
+                };
+                self.events.push(
+                    frame,
+                    SimEventKind::GuardBroken {
+                        player: def_idx as u8,
+                    },
+                    strike.contact_point,
+                );
+            } else {
+                def.state = FighterState::Blockstun {
+                    remaining: strike.blockstun_frames,
                 };
                 self.events.push(
                     frame,
                     SimEventKind::AttackBlocked {
                         attacker: atk_idx as u8,
                         defender: def_idx as u8,
-                        move_id: hit.move_id,
+                        move_id: strike.move_id,
                     },
-                    hit.contact_point,
+                    strike.contact_point,
                 );
-                mv.pushback_on_block
-            } else {
-                self.fighters[def_idx].hp = (self.fighters[def_idx].hp - mv.damage).max(0);
-                self.fighters[def_idx].state = FighterState::Hitstun {
-                    remaining: mv.hitstun_frames,
-                };
-                self.events.push(
-                    frame,
-                    SimEventKind::AttackHit {
-                        attacker: atk_idx as u8,
-                        defender: def_idx as u8,
-                        move_id: hit.move_id,
-                        damage: mv.damage,
-                    },
-                    hit.contact_point,
-                );
-                mv.pushback_on_hit
+            }
+            strike.pushback_on_block
+        } else {
+            let def = &mut self.fighters[def_idx];
+            def.hp = (def.hp - strike.damage).max(0);
+            if strike.launch_vel_y > Fix::ZERO {
+                def.vel.y = strike.launch_vel_y;
+                def.grounded = false;
+            }
+            def.state = FighterState::Hitstun {
+                remaining: strike.hitstun_frames,
             };
+            self.events.push(
+                frame,
+                SimEventKind::AttackHit {
+                    attacker: atk_idx as u8,
+                    defender: def_idx as u8,
+                    move_id: strike.move_id,
+                    damage: strike.damage,
+                },
+                strike.contact_point,
+            );
+            strike.pushback_on_hit
+        };
 
-            self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
-        }
-
-        if max_hitstop > 0 {
-            self.hitstop_remaining = self.hitstop_remaining.max(max_hitstop);
-        }
+        self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
     }
 
     /// Applies horizontal pushback to the defender along `(def.pos - atk.pos)` and transfers
@@ -386,7 +954,6 @@ impl GameState {
         self.fighters[def_idx].pos.x = def_contact.constrained_pos.x;
         self.fighters[def_idx].pos.z = def_contact.constrained_pos.z;
 
-        // If the defender hit a wall, transfer the absorbed pushback onto the attacker.
         if def_contact.wall_correction != Vec2Fix::ZERO {
             if let Some((_, prop)) = def_contact.touched_edge {
                 self.events.push(
@@ -408,6 +975,63 @@ impl GameState {
 }
 
 #[inline]
+fn wish_direction(input: CleanInput, lock_dir: Vec3Fix, lock_right: Vec3Fix) -> Vec3Fix {
+    let fwd = input.forward_axis();
+    let right = input.right_axis();
+    if fwd == 0 && right == 0 {
+        return Vec3Fix::ZERO;
+    }
+    (lock_dir * Fix::from_num(fwd) + lock_right * Fix::from_num(right)).normalize_or(Vec3Fix::ZERO)
+}
+
+fn choose_triggered_attack(f: &mut Fighter, moves: &[SimMoveData], frame: u32) -> Option<u16> {
+    if !moves.is_empty() && f.input_buffer.consume_buffered_attack_light(frame) {
+        let mv = &moves[0];
+        if f.grounded || mv.air_ok {
+            return Some(0);
+        }
+    }
+    if moves.len() > 1 && f.input_buffer.consume_buffered_projectile(frame) {
+        let mv = &moves[1];
+        if f.grounded || mv.air_ok {
+            return Some(1);
+        }
+    }
+    None
+}
+
+fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix) {
+    if wish != Vec3Fix::ZERO {
+        f.vel.x += wish.x * stats.air_drift_accel;
+        f.vel.z += wish.z * stats.air_drift_accel;
+        let horiz = Vec2Fix::new(f.vel.x, f.vel.z);
+        if horiz.length() > stats.max_air_horizontal_speed {
+            let clamped =
+                horiz.normalize_or(Vec2Fix::ZERO) * stats.max_air_horizontal_speed;
+            f.vel.x = clamped.x;
+            f.vel.z = clamped.z;
+        }
+    }
+    step_air_gravity_only(f, stats);
+}
+
+fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
+    if f.grounded && f.vel.y <= Fix::ZERO {
+        return;
+    }
+    f.vel.y -= stats.gravity;
+    f.pos += f.vel;
+    if f.pos.y <= Fix::ZERO {
+        f.pos.y = Fix::ZERO;
+        f.vel = Vec3Fix::ZERO;
+        f.grounded = true;
+        if matches!(f.state, FighterState::Jump) {
+            f.state = FighterState::Idle;
+        }
+    }
+}
+
+#[inline]
 fn apply_baked_root_motion(f: &mut Fighter, mv: &SimMoveData, frame_idx: u16) {
     let delta = mv.root_motion_delta(frame_idx);
     if delta == Vec3Fix::ZERO {
@@ -420,27 +1044,10 @@ fn apply_baked_root_motion(f: &mut Fighter, mv: &SimMoveData, frame_idx: u16) {
 }
 
 #[inline]
-fn can_block(state: &FighterState, input: CleanInput) -> bool {
-    if !input.back() {
-        return false;
-    }
-    matches!(
-        state,
-        FighterState::Idle | FighterState::Walk { dir: -1 } | FighterState::Blockstun { .. }
-    )
-}
-
-#[inline]
-fn is_crushed(height: AttackHeight, def_state: &FighterState, moves: &[SimMoveData]) -> bool {
-    let FighterState::Attack { move_id, .. } = def_state else {
-        return false;
-    };
-    let Some(def_move) = moves.get(*move_id as usize) else {
-        return false;
-    };
-    match height {
-        AttackHeight::High => def_move.high_crush,
-        AttackHeight::Low => def_move.low_crush,
-        AttackHeight::Mid | AttackHeight::SpecialMid => false,
-    }
+fn can_block(def: &Fighter) -> bool {
+    def.grounded
+        && matches!(
+            def.state,
+            FighterState::Guard | FighterState::Blockstun { .. }
+        )
 }
