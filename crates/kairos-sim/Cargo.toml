@@ -6,6 +6,5 @@ license.workspace = true
 
 [dependencies]
 kairos-math = { path = "../kairos-math" }
-kairos-mod = { path = "../kairos-mod" }
 blake3.workspace = true
 serde.workspace = true

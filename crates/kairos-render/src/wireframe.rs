@@ -27,50 +27,61 @@ impl LineVertex {
 }
 
 /// Generates all 3D wireframe line segments for the ground grid, arena bounds,
-/// and P1/P2 capsules (pushbox, hurtbox, active hitbox).
-pub fn build_scene_lines(state: &GameState, cfg: &SimConfig) -> Vec<LineVertex> {
+/// and optionally P1/P2 capsules (pushbox, hurtbox, active/preview hitbox).
+pub fn build_scene_lines(
+    state: &GameState,
+    cfg: &SimConfig,
+    show_capsules: bool,
+    preview_hitbox: Option<Capsule3D>,
+) -> Vec<LineVertex> {
     let mut verts = Vec::with_capacity(2048);
 
     push_ground_grid(&mut verts, 8, 1.0);
     push_arena_bounds(&mut verts, cfg);
 
-    let active_moves = &cfg.moves[..cfg.move_count];
-    for p in 0..2 {
-        let fighter = &state.fighters[p];
-        let stats = &cfg.fighters[p];
+    if show_capsules {
+        let active_moves = &cfg.moves[..cfg.move_count];
+        for p in 0..2 {
+            let fighter = &state.fighters[p];
+            let stats = &cfg.fighters[p];
 
-        let pushbox_color = if p == 0 {
-            [0.15, 0.85, 0.95, 1.0]
-        } else {
-            [0.45, 0.55, 1.00, 1.0]
-        };
-        push_capsule(&mut verts, fighter.pushbox_capsule(stats), pushbox_color, 16);
+            let pushbox_color = if p == 0 {
+                [0.15, 0.85, 0.95, 1.0]
+            } else {
+                [0.45, 0.55, 1.00, 1.0]
+            };
+            push_capsule(&mut verts, fighter.pushbox_capsule(stats), pushbox_color, 16);
 
-        let hurtbox_color = match fighter.state {
-            FighterState::Hitstun { .. } => [1.00, 0.45, 0.15, 1.0],
-            FighterState::Blockstun { .. } => [1.00, 0.82, 0.15, 1.0],
-            FighterState::Attack { .. } => [0.85, 0.95, 0.25, 1.0],
-            _ => [0.20, 0.92, 0.42, 1.0],
-        };
-        push_capsule(&mut verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);
+            let hurtbox_color = match fighter.state {
+                FighterState::Hitstun { .. } => [1.00, 0.45, 0.15, 1.0],
+                FighterState::Blockstun { .. } => [1.00, 0.82, 0.15, 1.0],
+                FighterState::Attack { .. } => [0.85, 0.95, 0.25, 1.0],
+                _ => [0.20, 0.92, 0.42, 1.0],
+            };
+            push_capsule(&mut verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);
 
-        if let Some(hitbox) = fighter.active_hitbox_capsule(active_moves) {
-            push_capsule(&mut verts, hitbox, [1.0, 0.12, 0.12, 1.0], 16);
+            if let Some(hitbox) = fighter.active_hitbox_capsule(active_moves) {
+                push_capsule(&mut verts, hitbox, [1.0, 0.12, 0.12, 1.0], 16);
+            }
+
+            // Facing direction marker on the ground plane
+            let pos = vec3_fix_to_glam(fighter.pos) + Vec3::new(0.0, 0.03, 0.0);
+            let facing = vec3_fix_to_glam(fighter.facing);
+            let tip = pos + facing * 0.75;
+            let side = Vec3::new(-facing.z, 0.0, facing.x) * 0.15;
+            let arrow_color = if fighter.tracking_locked {
+                [1.0, 0.35, 0.25, 1.0]
+            } else {
+                [0.95, 0.95, 0.95, 1.0]
+            };
+            push_line(&mut verts, pos, tip, arrow_color);
+            push_line(&mut verts, tip, tip - facing * 0.2 + side, arrow_color);
+            push_line(&mut verts, tip, tip - facing * 0.2 - side, arrow_color);
         }
+    }
 
-        // Facing direction marker on the ground plane
-        let pos = vec3_fix_to_glam(fighter.pos) + Vec3::new(0.0, 0.03, 0.0);
-        let facing = vec3_fix_to_glam(fighter.facing);
-        let tip = pos + facing * 0.75;
-        let side = Vec3::new(-facing.z, 0.0, facing.x) * 0.15;
-        let arrow_color = if fighter.tracking_locked {
-            [1.0, 0.35, 0.25, 1.0]
-        } else {
-            [0.95, 0.95, 0.95, 1.0]
-        };
-        push_line(&mut verts, pos, tip, arrow_color);
-        push_line(&mut verts, tip, tip - facing * 0.2 + side, arrow_color);
-        push_line(&mut verts, tip, tip - facing * 0.2 - side, arrow_color);
+    if let Some(preview) = preview_hitbox {
+        push_capsule(&mut verts, preview, [1.0, 0.25, 0.75, 1.0], 16);
     }
 
     verts
@@ -219,10 +230,10 @@ mod tests {
     #[test]
     fn builds_wireframe_lines_for_grid_arena_and_active_hitbox() {
         let pack = BaseModPack::load_default().expect("mods/base must load");
-        let cfg = SimConfig::from_base_pack(&pack).expect("valid arena");
+        let cfg = pack.to_sim_config().expect("valid arena");
         let mut state = GameState::new(&cfg);
 
-        let neutral_verts = build_scene_lines(&state, &cfg);
+        let neutral_verts = build_scene_lines(&state, &cfg, true, None);
         assert!(!neutral_verts.is_empty());
         assert_eq!(neutral_verts.len() % 2, 0);
 
@@ -232,7 +243,7 @@ mod tests {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
         }
 
-        let active_verts = build_scene_lines(&state, &cfg);
+        let active_verts = build_scene_lines(&state, &cfg, true, None);
         assert!(
             active_verts.len() > neutral_verts.len(),
             "active hitbox capsule should add extra wireframe vertices"

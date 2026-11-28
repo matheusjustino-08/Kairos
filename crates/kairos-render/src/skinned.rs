@@ -1,0 +1,478 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Quat, Vec3, Vec4};
+use gltf::Gltf;
+use gltf::animation::util::ReadOutputs;
+use kairos_sim::{Fighter, FighterState};
+
+use crate::RenderError;
+use crate::camera::{fix_to_f32, vec3_fix_to_glam};
+
+pub const MAX_JOINTS: usize = 64;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct SkinnedVertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub joints: [u32; 4],
+    pub weights: [f32; 4],
+}
+
+impl SkinnedVertex {
+    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Self>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Float32x3,
+            2 => Uint32x4,
+            3 => Float32x4,
+        ],
+    };
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub struct SkinUniform {
+    pub model: [[f32; 4]; 4],
+    pub base_color: [f32; 4],
+    pub joints: [[[f32; 4]; 4]; MAX_JOINTS],
+}
+
+impl Default for SkinUniform {
+    fn default() -> Self {
+        Self {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            joints: [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct NodeBind {
+    parent: Option<usize>,
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+#[derive(Clone, Debug)]
+enum AnimTrackValues {
+    Translation(Vec<Vec3>),
+    Rotation(Vec<Quat>),
+    Scale(Vec<Vec3>),
+}
+
+#[derive(Clone, Debug)]
+struct AnimChannelData {
+    node_idx: usize,
+    times: Vec<f32>,
+    interpolation: gltf::animation::Interpolation,
+    values: AnimTrackValues,
+}
+
+#[derive(Clone, Debug)]
+struct AnimClip {
+    duration: f32,
+    channels: Vec<AnimChannelData>,
+}
+
+/// CPU-side parsed glTF mesh, skeleton, and animation clips ready for GPU upload & pose evaluation.
+#[derive(Clone, Debug)]
+pub struct SkinnedModelAsset {
+    pub vertices: Vec<SkinnedVertex>,
+    pub indices: Vec<u32>,
+    nodes: Vec<NodeBind>,
+    root_motion_node: Option<usize>,
+    joint_nodes: Vec<usize>,
+    inverse_bind_matrices: Vec<Mat4>,
+    animations: BTreeMap<String, AnimClip>,
+}
+
+impl SkinnedModelAsset {
+    pub fn load_from_glb(path: &Path) -> Result<Self, RenderError> {
+        let bytes = fs::read(path).map_err(|e| RenderError::ModelLoad(format!("{}: {e}", path.display())))?;
+        Self::from_glb_bytes(&bytes)
+    }
+
+    pub fn from_glb_bytes(bytes: &[u8]) -> Result<Self, RenderError> {
+        let gltf = Gltf::from_slice(bytes)
+            .map_err(|e| RenderError::ModelLoad(format!("invalid glTF/GLB: {e}")))?;
+        let blob = gltf
+            .blob
+            .as_deref()
+            .ok_or_else(|| RenderError::ModelLoad("GLB missing binary chunk".into()))?;
+
+        // 1. Parse node hierarchy and local bind transforms.
+        let mut nodes: Vec<NodeBind> = gltf
+            .nodes()
+            .map(|n| {
+                let (t, r, s) = n.transform().decomposed();
+                NodeBind {
+                    parent: None,
+                    translation: Vec3::from_array(t),
+                    rotation: Quat::from_xyzw(r[0], r[1], r[2], r[3]).normalize(),
+                    scale: Vec3::from_array(s),
+                }
+            })
+            .collect();
+        for node in gltf.nodes() {
+            let p_idx = node.index();
+            for child in node.children() {
+                if let Some(c) = nodes.get_mut(child.index()) {
+                    c.parent = Some(p_idx);
+                }
+            }
+        }
+
+        // 2. Parse skin joints + inverse bind matrices.
+        let mut joint_nodes = Vec::new();
+        let mut inverse_bind_matrices = Vec::new();
+        let mut root_motion_node = None;
+
+        if let Some(skin) = gltf.skins().next() {
+            root_motion_node = skin
+                .skeleton()
+                .map(|n| n.index())
+                .or_else(|| skin.joints().next().map(|n| n.index()));
+            for j in skin.joints() {
+                joint_nodes.push(j.index());
+            }
+            let reader = skin.reader(|b| if b.index() == 0 { Some(blob) } else { None });
+            if let Some(ibms) = reader.read_inverse_bind_matrices() {
+                for m in ibms {
+                    inverse_bind_matrices.push(Mat4::from_cols_array_2d(&m));
+                }
+            }
+        }
+        while inverse_bind_matrices.len() < joint_nodes.len() {
+            inverse_bind_matrices.push(Mat4::IDENTITY);
+        }
+
+        // 3. Parse mesh primitives into a combined indexed triangle buffer.
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for mesh in gltf.meshes() {
+            for prim in mesh.primitives() {
+                let reader = prim.reader(|b| if b.index() == 0 { Some(blob) } else { None });
+                let Some(pos_iter) = reader.read_positions() else {
+                    continue;
+                };
+                let positions: Vec<[f32; 3]> = pos_iter.collect();
+                let normals: Vec<[f32; 3]> = reader
+                    .read_normals()
+                    .map(|it| it.collect())
+                    .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; positions.len()]);
+                let joints: Vec<[u16; 4]> = reader
+                    .read_joints(0)
+                    .map(|j| j.into_u16().collect())
+                    .unwrap_or_else(|| vec![[0, 0, 0, 0]; positions.len()]);
+                let weights: Vec<[f32; 4]> = reader
+                    .read_weights(0)
+                    .map(|w| w.into_f32().collect())
+                    .unwrap_or_else(|| vec![[1.0, 0.0, 0.0, 0.0]; positions.len()]);
+
+                let base_vertex = vertices.len() as u32;
+                for i in 0..positions.len() {
+                    let j = joints.get(i).copied().unwrap_or([0; 4]);
+                    vertices.push(SkinnedVertex {
+                        pos: positions[i],
+                        normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+                        joints: [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32],
+                        weights: weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                    });
+                }
+
+                if let Some(ind_iter) = reader.read_indices() {
+                    for idx in ind_iter.into_u32() {
+                        indices.push(base_vertex + idx);
+                    }
+                } else {
+                    for i in 0..positions.len() as u32 {
+                        indices.push(base_vertex + i);
+                    }
+                }
+            }
+        }
+
+        if vertices.is_empty() || indices.is_empty() {
+            return Err(RenderError::ModelLoad(
+                "GLB contains no renderable mesh primitives".into(),
+            ));
+        }
+
+        // 4. Parse animations.
+        let mut animations = BTreeMap::new();
+        for anim in gltf.animations() {
+            let name = anim
+                .name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("anim_{}", anim.index()));
+            let mut channels = Vec::new();
+            let mut duration = 0.0_f32;
+
+            for ch in anim.channels() {
+                let reader = ch.reader(|b| if b.index() == 0 { Some(blob) } else { None });
+                let Some(times_iter) = reader.read_inputs() else {
+                    continue;
+                };
+                let times: Vec<f32> = times_iter.collect();
+                if times.is_empty() {
+                    continue;
+                }
+                if let Some(&last_t) = times.last() {
+                    duration = duration.max(last_t);
+                }
+
+                let values = match reader.read_outputs() {
+                    Some(ReadOutputs::Translations(it)) => {
+                        AnimTrackValues::Translation(it.map(Vec3::from_array).collect())
+                    }
+                    Some(ReadOutputs::Rotations(it)) => AnimTrackValues::Rotation(
+                        it.into_f32()
+                            .map(|q| Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize())
+                            .collect(),
+                    ),
+                    Some(ReadOutputs::Scales(it)) => {
+                        AnimTrackValues::Scale(it.map(Vec3::from_array).collect())
+                    }
+                    _ => continue,
+                };
+
+                channels.push(AnimChannelData {
+                    node_idx: ch.target().node().index(),
+                    times,
+                    interpolation: ch.sampler().interpolation(),
+                    values,
+                });
+            }
+
+            animations.insert(name, AnimClip { duration, channels });
+        }
+
+        Ok(Self {
+            vertices,
+            indices,
+            nodes,
+            root_motion_node,
+            joint_nodes,
+            inverse_bind_matrices,
+            animations,
+        })
+    }
+
+    pub fn animation_names(&self) -> impl Iterator<Item = &str> {
+        self.animations.keys().map(String::as_str)
+    }
+
+    /// Evaluates GPU skinning uniform data for a fighter at `sim_frame`.
+    pub fn build_skin_uniform(
+        &self,
+        fighter: &Fighter,
+        sim_frame: u32,
+        player_idx: usize,
+    ) -> SkinUniform {
+        let pos = vec3_fix_to_glam(fighter.pos);
+        let fwd = Vec3::new(
+            fix_to_f32(fighter.facing.x),
+            0.0,
+            fix_to_f32(fighter.facing.z),
+        )
+        .normalize_or(Vec3::X);
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let model = Mat4::from_cols(
+            Vec4::from((fwd, 0.0)),
+            Vec4::new(0.0, 1.0, 0.0, 0.0),
+            Vec4::from((right, 0.0)),
+            Vec4::from((pos, 1.0)),
+        );
+
+        let base_color = match (player_idx, fighter.state) {
+            (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 1.0],
+            (_, FighterState::Blockstun { .. }) => [0.95, 0.80, 0.22, 1.0],
+            (0, _) => [0.78, 0.86, 0.94, 1.0],
+            (_, _) => [0.94, 0.48, 0.24, 1.0],
+        };
+
+        let (clip_name, time_sec, looping) = match fighter.state {
+            FighterState::Idle => ("idle", sim_frame as f32 / 60.0, true),
+            FighterState::Walk { .. } => ("walk", sim_frame as f32 / 60.0, true),
+            FighterState::Sidestep { remaining, .. } => {
+                ("sidestep", (18u16.saturating_sub(remaining)) as f32 / 60.0, true)
+            }
+            FighterState::Attack { elapsed, .. } => ("jab", elapsed as f32 / 60.0, false),
+            FighterState::Hitstun { remaining } => ("hitstun", remaining as f32 / 60.0, true),
+            FighterState::Blockstun { remaining } => ("blockstun", remaining as f32 / 60.0, true),
+        };
+
+        let joints = self.sample_joint_matrices(clip_name, time_sec, looping);
+        SkinUniform {
+            model: model.to_cols_array_2d(),
+            base_color,
+            joints,
+        }
+    }
+
+    pub fn sample_joint_matrices(
+        &self,
+        clip_name: &str,
+        time_sec: f32,
+        looping: bool,
+    ) -> [[[f32; 4]; 4]; MAX_JOINTS] {
+        let mut out = [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS];
+        let mut local_t: Vec<Vec3> = self.nodes.iter().map(|n| n.translation).collect();
+        let mut local_r: Vec<Quat> = self.nodes.iter().map(|n| n.rotation).collect();
+        let mut local_s: Vec<Vec3> = self.nodes.iter().map(|n| n.scale).collect();
+
+        if let Some(clip) = self.animations.get(clip_name).or_else(|| self.animations.get("idle")) {
+            let t = if looping && clip.duration > 1e-5 {
+                time_sec.rem_euclid(clip.duration)
+            } else {
+                time_sec.clamp(0.0, clip.duration)
+            };
+
+            for ch in &clip.channels {
+                if ch.node_idx >= self.nodes.len() {
+                    continue;
+                }
+                match &ch.values {
+                    AnimTrackValues::Translation(vals) => {
+                        local_t[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
+                    }
+                    AnimTrackValues::Rotation(vals) => {
+                        local_r[ch.node_idx] = sample_quat(&ch.times, vals, t, ch.interpolation);
+                    }
+                    AnimTrackValues::Scale(vals) => {
+                        local_s[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
+                    }
+                }
+            }
+        }
+
+        // Root Motion horizontal translation is already driven deterministically in `fighter.pos`
+        // from `baked_motion.bin`, so zero XZ offset on the root bone to prevent double movement.
+        if let Some(root_idx) = self.root_motion_node
+            && root_idx < local_t.len()
+        {
+            local_t[root_idx].x = 0.0;
+            local_t[root_idx].z = 0.0;
+        }
+
+        let locals: Vec<Mat4> = (0..self.nodes.len())
+            .map(|i| Mat4::from_scale_rotation_translation(local_s[i], local_r[i], local_t[i]))
+            .collect();
+        let mut globals: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
+
+        fn compute_global(
+            idx: usize,
+            nodes: &[NodeBind],
+            locals: &[Mat4],
+            globals: &mut [Option<Mat4>],
+        ) -> Mat4 {
+            if let Some(cached) = globals[idx] {
+                return cached;
+            }
+            let mat = match nodes[idx].parent {
+                Some(p) if p < nodes.len() => compute_global(p, nodes, locals, globals) * locals[idx],
+                _ => locals[idx],
+            };
+            globals[idx] = Some(mat);
+            mat
+        }
+
+        for (slot, &joint_node) in self.joint_nodes.iter().take(MAX_JOINTS).enumerate() {
+            if joint_node < self.nodes.len() {
+                let global = compute_global(joint_node, &self.nodes, &locals, &mut globals);
+                let ibm = self
+                    .inverse_bind_matrices
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(Mat4::IDENTITY);
+                out[slot] = (global * ibm).to_cols_array_2d();
+            }
+        }
+
+        out
+    }
+}
+
+fn find_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
+    if times.len() <= 1 || t <= times[0] {
+        return (0, 0, 0.0);
+    }
+    let last = times.len() - 1;
+    if t >= times[last] {
+        return (last, last, 0.0);
+    }
+    let mut idx = 0;
+    while idx + 1 < times.len() && times[idx + 1] <= t {
+        idx += 1;
+    }
+    let t0 = times[idx];
+    let t1 = times[idx + 1];
+    let alpha = if (t1 - t0).abs() > 1e-6 {
+        ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (idx, idx + 1, alpha)
+}
+
+fn sample_vec3(
+    times: &[f32],
+    vals: &[Vec3],
+    t: f32,
+    interp: gltf::animation::Interpolation,
+) -> Vec3 {
+    let (i0, i1, alpha) = find_keyframe(times, t);
+    if interp == gltf::animation::Interpolation::Step || i0 == i1 {
+        vals[i0]
+    } else {
+        vals[i0].lerp(vals[i1], alpha)
+    }
+}
+
+fn sample_quat(
+    times: &[f32],
+    vals: &[Quat],
+    t: f32,
+    interp: gltf::animation::Interpolation,
+) -> Quat {
+    let (i0, i1, alpha) = find_keyframe(times, t);
+    if interp == gltf::animation::Interpolation::Step || i0 == i1 {
+        vals[i0]
+    } else {
+        vals[i0].slerp(vals[i1], alpha)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairos_mod::generate_base_humanoid_glb;
+
+    #[test]
+    fn loads_skinned_mesh_and_evaluates_jab_pose() {
+        let bytes = generate_base_humanoid_glb();
+        let asset = SkinnedModelAsset::from_glb_bytes(&bytes).expect("valid skinned GLB");
+        assert!(!asset.vertices.is_empty());
+        assert!(!asset.indices.is_empty());
+        assert_eq!(asset.joint_nodes.len(), 10);
+        assert!(asset.animations.contains_key("jab"));
+        assert!(asset.animations.contains_key("idle"));
+
+        let pose_0 = asset.sample_joint_matrices("jab", 0.0, false);
+        let pose_active = asset.sample_joint_matrices("jab", 7.0 / 60.0, false);
+        // Right arm joint (6) must rotate visibly between frame 0 and active frame 7
+        assert_ne!(pose_0[6], pose_active[6]);
+        // Root joint (0) XZ translation must remain zeroed to stay synced with baked sim pos
+        assert_eq!(pose_active[0][3][0], 0.0);
+        assert_eq!(pose_active[0][3][2], 0.0);
+    }
+}

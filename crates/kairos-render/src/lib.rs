@@ -1,17 +1,21 @@
-//! Wireframe 3D debug renderer (`wgpu` + `winit`) for KAIROS Phase 1.
+//! 3D renderer (`wgpu` + `winit` + `.glb` GPU skinning + wireframe debug capsules + `egui` overlay).
 
 pub mod camera;
+pub mod skinned;
 pub mod wireframe;
 
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use kairos_math::Capsule3D;
 use kairos_sim::{GameState, SimConfig};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::camera::OrbitalCamera;
+use crate::skinned::{SkinUniform, SkinnedModelAsset, SkinnedVertex};
 use crate::wireframe::{LineVertex, build_scene_lines};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -29,6 +33,7 @@ pub enum RenderError {
     UnsupportedSurface,
     RequestDevice(wgpu::RequestDeviceError),
     SurfaceValidation,
+    ModelLoad(String),
 }
 
 impl fmt::Display for RenderError {
@@ -39,11 +44,28 @@ impl fmt::Display for RenderError {
             Self::UnsupportedSurface => write!(f, "surface is unsupported by adapter"),
             Self::RequestDevice(e) => write!(f, "failed to request GPU device: {e}"),
             Self::SurfaceValidation => write!(f, "surface validation error during frame acquire"),
+            Self::ModelLoad(e) => write!(f, "failed to load .glb model: {e}"),
         }
     }
 }
 
 impl std::error::Error for RenderError {}
+
+pub struct EguiPaintPayload<'a> {
+    pub renderer: &'a mut egui_wgpu::Renderer,
+    pub primitives: &'a [egui::ClippedPrimitive],
+    pub textures_delta: &'a egui::TexturesDelta,
+    pub screen_descriptor: egui_wgpu::ScreenDescriptor,
+}
+
+struct SkinnedGpuResources {
+    asset: SkinnedModelAsset,
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
+}
+
+pub type SceneRenderer = WireframeRenderer;
 
 pub struct WireframeRenderer {
     surface: wgpu::Surface<'static>,
@@ -51,11 +73,16 @@ pub struct WireframeRenderer {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth_view: wgpu::TextureView,
-    pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    skin_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
+    skin_uniform_buffers: [wgpu::Buffer; 2],
+    skin_bind_groups: [wgpu::BindGroup; 2],
+    skinned_model: Option<SkinnedGpuResources>,
+    pub show_debug_capsules: bool,
 }
 
 impl WireframeRenderer {
@@ -124,22 +151,22 @@ impl WireframeRenderer {
             }],
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Wireframe Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let line_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Wireframe Pipeline Layout"),
             bind_group_layouts: &[Some(&camera_bind_group_layout)],
             immediate_size: 0,
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Wireframe LineList Pipeline"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&line_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &line_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(LineVertex::LAYOUT)],
@@ -162,12 +189,113 @@ impl WireframeRenderer {
             }),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &line_shader,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // Skinning pipeline for .glb character meshes
+        let skin_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Skin BindGroupLayout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let skin_uniform_default = SkinUniform::default();
+        let make_skin_buf = |label: &str| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::bytes_of(&skin_uniform_default),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
+        };
+        let skin_uniform_buffers = [
+            make_skin_buf("Skin Uniform P1"),
+            make_skin_buf("Skin Uniform P2"),
+        ];
+        let skin_bind_groups = [
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Skin BindGroup P1"),
+                layout: &skin_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: skin_uniform_buffers[0].as_entire_binding(),
+                }],
+            }),
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Skin BindGroup P2"),
+                layout: &skin_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: skin_uniform_buffers[1].as_entire_binding(),
+                }],
+            }),
+        ];
+
+        let skin_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Skinned Mesh Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("skin_shader.wgsl").into()),
+        });
+
+        let skin_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Skinned Pipeline Layout"),
+            bind_group_layouts: &[
+                Some(&camera_bind_group_layout),
+                Some(&skin_bind_group_layout),
+            ],
+            immediate_size: 0,
+        });
+
+        let skin_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Skinned Mesh Pipeline"),
+            layout: Some(&skin_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &skin_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(SkinnedVertex::LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &skin_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -184,12 +312,57 @@ impl WireframeRenderer {
             queue,
             config,
             depth_view,
-            pipeline,
+            line_pipeline,
+            skin_pipeline,
             camera_buffer,
             camera_bind_group,
             vertex_buffer,
             vertex_capacity,
+            skin_uniform_buffers,
+            skin_bind_groups,
+            skinned_model: None,
+            show_debug_capsules: true,
         })
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
+    pub fn surface_size(&self) -> [u32; 2] {
+        [self.config.width, self.config.height]
+    }
+
+    /// Loads or hot-reloads the `.glb` skinned fighter model onto the GPU.
+    pub fn reload_model(&mut self, glb_path: &Path) -> Result<(), RenderError> {
+        let asset = SkinnedModelAsset::load_from_glb(glb_path)?;
+        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Skinned Fighter Vertex Buffer"),
+            contents: bytemuck::cast_slice(&asset.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Skinned Fighter Index Buffer"),
+            contents: bytemuck::cast_slice(&asset.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let index_count = asset.indices.len() as u32;
+        self.skinned_model = Some(SkinnedGpuResources {
+            asset,
+            vertex_buffer,
+            index_buffer,
+            index_count,
+        });
+        self.show_debug_capsules = false;
+        Ok(())
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -203,6 +376,16 @@ impl WireframeRenderer {
     }
 
     pub fn render(&mut self, state: &GameState, cfg: &SimConfig) -> Result<(), RenderError> {
+        self.render_frame(state, cfg, None, None)
+    }
+
+    pub fn render_frame(
+        &mut self,
+        state: &GameState,
+        cfg: &SimConfig,
+        preview_hitbox: Option<Capsule3D>,
+        mut egui_overlay: Option<EguiPaintPayload<'_>>,
+    ) -> Result<(), RenderError> {
         if self.config.width == 0 || self.config.height == 0 {
             return Ok(());
         }
@@ -232,7 +415,21 @@ impl WireframeRenderer {
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
 
-        let vertices = build_scene_lines(state, cfg);
+        if let Some(skinned) = &self.skinned_model {
+            for p in 0..2 {
+                let skin_uni = skinned
+                    .asset
+                    .build_skin_uniform(&state.fighters[p], state.frame, p);
+                self.queue.write_buffer(
+                    &self.skin_uniform_buffers[p],
+                    0,
+                    bytemuck::bytes_of(&skin_uni),
+                );
+            }
+        }
+
+        let draw_capsules = self.show_debug_capsules || self.skinned_model.is_none();
+        let vertices = build_scene_lines(state, cfg, draw_capsules, preview_hitbox);
         if vertices.len() > self.vertex_capacity {
             self.vertex_capacity = vertices.len().next_power_of_two();
             self.vertex_buffer = create_vertex_buffer(&self.device, self.vertex_capacity);
@@ -249,12 +446,13 @@ impl WireframeRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Wireframe Render Encoder"),
+                label: Some("KAIROS Render Encoder"),
             });
 
+        // 1. 3D Scene Render Pass (grid, arena, skinned .glb fighters, optional wireframe capsules)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Wireframe Render Pass"),
+                label: Some("Scene 3D Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &color_view,
                     depth_slice: None,
@@ -282,16 +480,77 @@ impl WireframeRenderer {
                 multiview_mask: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            if let Some(skinned) = &self.skinned_model {
+                pass.set_pipeline(&self.skin_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_vertex_buffer(0, skinned.vertex_buffer.slice(..));
+                pass.set_index_buffer(skinned.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                for p in 0..2 {
+                    pass.set_bind_group(1, &self.skin_bind_groups[p], &[]);
+                    pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+                }
+            }
+
             if !vertices.is_empty() {
+                pass.set_pipeline(&self.line_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
                 pass.draw(0..vertices.len() as u32, 0..1);
             }
         }
 
-        self.queue.submit(Some(encoder.finish()));
+        // 2. egui UI Overlay Pass (if provided)
+        let mut user_cmd_bufs = Vec::new();
+        if let Some(ref mut ui) = egui_overlay {
+            for (id, deltas) in &ui.textures_delta.set {
+                for delta in deltas {
+                    ui.renderer
+                        .update_texture(&self.device, &self.queue, *id, delta);
+                }
+            }
+            user_cmd_bufs = ui.renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                ui.primitives,
+                &ui.screen_descriptor,
+            );
+
+            {
+                let mut ui_pass = encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("egui Overlay Render Pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    })
+                    .forget_lifetime();
+
+                ui.renderer
+                    .render(&mut ui_pass, ui.primitives, &ui.screen_descriptor);
+            }
+        }
+
+        user_cmd_bufs.push(encoder.finish());
+        self.queue.submit(user_cmd_bufs);
         self.queue.present(surface_texture);
+
+        if let Some(ui) = egui_overlay {
+            for id in &ui.textures_delta.free {
+                ui.renderer.free_texture(id);
+            }
+        }
+
         Ok(())
     }
 }

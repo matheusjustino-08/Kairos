@@ -1,11 +1,14 @@
 use kairos_app::session::{SyncTestRunner, scripted_combat_inputs};
 use kairos_mod::BaseModPack;
-use kairos_sim::SimConfig;
 
 #[test]
 fn ggrs_synctest_1200_frames_zero_desyncs_with_4_frame_rollback() {
     let pack = BaseModPack::load_default().expect("mods/base must load");
-    let cfg = SimConfig::from_base_pack(&pack).expect("arena must validate");
+    let cfg = pack.to_sim_config().expect("arena must validate");
+    assert!(
+        cfg.moves[0].root_motion_len > 0,
+        "baked 60Hz Root Motion must be loaded into SimMoveData"
+    );
 
     let mut runner_a =
         SyncTestRunner::new(cfg.clone(), 4).expect("SyncTestSession creation must succeed");

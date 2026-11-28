@@ -1,12 +1,21 @@
 use std::fmt;
 
 use kairos_math::{Fix, Vec2Fix};
-use kairos_mod::{ArenaDef, EdgeProp};
+use serde::{Deserialize, Serialize};
 
 /// Maximum vertices supported in a static convex 2D fighting arena.
 pub const MAX_ARENA_VERTS: usize = 16;
 
-/// Errors returned when validating an [`ArenaDef`] into [`Arena2D`].
+/// Arena edge interaction property parsed from mod definitions.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeProp {
+    WallSplat,
+    RingOut,
+    WallBreak,
+}
+
+/// Errors returned when validating arena vertices into [`Arena2D`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArenaError {
     InvalidVertexCount(usize),
@@ -52,9 +61,13 @@ pub struct Arena2D {
 }
 
 impl Arena2D {
-    /// Builds and validates a strictly convex counter-clockwise [`Arena2D`] from mod data.
-    pub fn from_def(def: &ArenaDef) -> Result<Self, ArenaError> {
-        let n = def.vertices.len();
+    /// Builds and validates a strictly convex counter-clockwise [`Arena2D`].
+    pub fn from_vertices(
+        verts: &[(Vec2Fix, EdgeProp)],
+        p1_spawn: Vec2Fix,
+        p2_spawn: Vec2Fix,
+    ) -> Result<Self, ArenaError> {
+        let n = verts.len();
         if !(3..=MAX_ARENA_VERTS).contains(&n) {
             return Err(ArenaError::InvalidVertexCount(n));
         }
@@ -63,9 +76,9 @@ impl Arena2D {
         let mut inward_normals = [Vec2Fix::ZERO; MAX_ARENA_VERTS];
         let mut edge_props = [EdgeProp::WallSplat; MAX_ARENA_VERTS];
 
-        for (i, v) in def.vertices.iter().enumerate() {
-            vertices[i] = Vec2Fix::new(v.x, v.z);
-            edge_props[i] = v.edge_prop;
+        for (i, &(pos, prop)) in verts.iter().enumerate() {
+            vertices[i] = pos;
+            edge_props[i] = prop;
         }
 
         for i in 0..n {
@@ -91,8 +104,8 @@ impl Arena2D {
             inward_normals,
             edge_props,
             vertex_count: n,
-            p1_spawn: Vec2Fix::new(def.p1_spawn_x, def.p1_spawn_z),
-            p2_spawn: Vec2Fix::new(def.p2_spawn_x, def.p2_spawn_z),
+            p1_spawn,
+            p2_spawn,
         })
     }
 
@@ -139,20 +152,31 @@ impl Arena2D {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kairos_mod::BaseModPack;
 
     #[test]
-    fn octagon_mod_arena_validates_and_constrains_circle() {
-        let pack = BaseModPack::load_default().expect("base mod pack");
-        let arena = Arena2D::from_def(&pack.arena).expect("valid octagon arena");
+    fn octagon_arena_validates_and_constrains_circle() {
+        let verts = [
+            (Vec2Fix::new(Fix::lit("6.0"), Fix::lit("2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("2.5"), Fix::lit("6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-2.5"), Fix::lit("6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-6.0"), Fix::lit("2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-6.0"), Fix::lit("-2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-2.5"), Fix::lit("-6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("2.5"), Fix::lit("-6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("6.0"), Fix::lit("-2.5")), EdgeProp::WallSplat),
+        ];
+        let arena = Arena2D::from_vertices(
+            &verts,
+            Vec2Fix::new(Fix::lit("-1.25"), Fix::ZERO),
+            Vec2Fix::new(Fix::lit("1.25"), Fix::ZERO),
+        )
+        .expect("valid octagon arena");
         assert_eq!(arena.vertex_count, 8);
 
-        // Inside arena: unchanged
         let center = arena.constrain_circle(Vec2Fix::ZERO, Fix::lit("0.35"));
         assert_eq!(center.constrained_pos, Vec2Fix::ZERO);
         assert!(center.touched_edge.is_none());
 
-        // Past +X wall (x = 6.0): pushed back inside to 6.0 - 0.35 = 5.65
         let wall = arena.constrain_circle(Vec2Fix::new(Fix::lit("6.5"), Fix::ZERO), Fix::lit("0.35"));
         assert!((wall.constrained_pos.x - Fix::lit("5.65")).abs() <= Fix::from_bits(2));
         assert!(wall.touched_edge.is_some());

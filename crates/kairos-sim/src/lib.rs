@@ -2,23 +2,21 @@
 //! Deterministic 60Hz fighting game simulation for KAIROS.
 //!
 //! Strictly forbids `f32`/`f64`, `std::time`, `HashMap`, non-deterministic RNG,
-//! and any rendering/window/audio dependencies.
+//! and any rendering/window/audio/mod-loading dependencies.
 
 pub mod arena;
 pub mod input;
 pub mod sim;
 pub mod state;
 
-pub use arena::{Arena2D, ArenaContact, ArenaError, MAX_ARENA_VERTS};
+pub use arena::{Arena2D, ArenaContact, ArenaError, EdgeProp, MAX_ARENA_VERTS};
 pub use input::{BUFFER_TOLERANCE_FRAMES, CleanInput, INPUT_BUFFER_CAPACITY, InputBuffer, RawInput};
 pub use state::{
-    CUSTOM_DATA_BYTES, Fighter, FighterSimStats, FighterState, GameState, SIM_EVENT_CAPACITY,
-    SimEvent, SimEventKind, SimEventQueue, SimMoveData,
+    AttackHeight, CUSTOM_DATA_BYTES, Fighter, FighterSimStats, FighterState, GameState,
+    MAX_MOVE_FRAMES, SIM_EVENT_CAPACITY, SimEvent, SimEventKind, SimEventQueue, SimMoveData,
 };
 
-use kairos_mod::{BaseModPack, FighterStats, MoveDef};
-
-/// Maximum moves registered in [`SimConfig`] during Phase 1.
+/// Maximum moves registered in [`SimConfig`] during Phase 1–2.
 pub const MAX_SIM_MOVES: usize = 8;
 
 /// Immutable match configuration constructed from mod data before running simulation frames.
@@ -31,58 +29,18 @@ pub struct SimConfig {
 }
 
 impl SimConfig {
-    /// Builds a [`SimConfig`] strictly from the loaded [`BaseModPack`], with zero hardcoded values.
-    pub fn from_base_pack(pack: &BaseModPack) -> Result<Self, ArenaError> {
-        let arena = Arena2D::from_def(&pack.arena)?;
-        let stats = fighter_stats_to_sim(&pack.stats);
-        let jab = move_def_to_sim(&pack.jab);
-
-        let mut moves = [jab; MAX_SIM_MOVES];
-        moves[0] = jab;
-
-        Ok(Self {
+    pub fn from_parts(
+        arena: Arena2D,
+        fighters: [FighterSimStats; 2],
+        moves: [SimMoveData; MAX_SIM_MOVES],
+        move_count: usize,
+    ) -> Self {
+        Self {
             arena,
-            fighters: [stats, stats],
+            fighters,
             moves,
-            move_count: 1,
-        })
-    }
-}
-
-fn fighter_stats_to_sim(s: &FighterStats) -> FighterSimStats {
-    FighterSimStats {
-        max_hp: s.max_hp,
-        walk_forward_speed: s.walk_forward_speed,
-        walk_backward_speed: s.walk_backward_speed,
-        sidestep_speed: s.sidestep_speed,
-        sidestep_duration_frames: s.sidestep_duration_frames,
-        pushbox_radius: s.pushbox_radius,
-        pushbox_height: s.pushbox_height,
-        hurtbox_radius: s.hurtbox_radius,
-        hurtbox_bottom_y: s.hurtbox_bottom_y,
-        hurtbox_top_y: s.hurtbox_top_y,
-    }
-}
-
-fn move_def_to_sim(m: &MoveDef) -> SimMoveData {
-    SimMoveData {
-        startup_frames: m.startup_frames,
-        active_frames: m.active_frames,
-        recovery_frames: m.recovery_frames,
-        damage: m.damage,
-        chip_damage: m.chip_damage,
-        hitstop_frames: m.hitstop_frames,
-        hitstun_frames: m.hitstun_frames,
-        blockstun_frames: m.blockstun_frames,
-        pushback_on_hit: m.pushback_on_hit,
-        pushback_on_block: m.pushback_on_block,
-        height: m.height,
-        homing: m.homing,
-        high_crush: m.high_crush,
-        low_crush: m.low_crush,
-        hitbox_radius: m.hitbox_radius,
-        hitbox_a: m.hitbox_a,
-        hitbox_b: m.hitbox_b,
+            move_count,
+        }
     }
 }
 
@@ -91,24 +49,79 @@ mod tests {
     use super::*;
     use kairos_math::{Fix, Vec2Fix, Vec3Fix};
 
-    fn load_base_config() -> SimConfig {
-        let pack = BaseModPack::load_default().expect("mods/base must load");
-        SimConfig::from_base_pack(&pack).expect("base arena must validate")
+    fn fixture_config() -> SimConfig {
+        let verts = [
+            (Vec2Fix::new(Fix::lit("6.0"), Fix::lit("2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("2.5"), Fix::lit("6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-2.5"), Fix::lit("6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-6.0"), Fix::lit("2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-6.0"), Fix::lit("-2.5")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("-2.5"), Fix::lit("-6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("2.5"), Fix::lit("-6.0")), EdgeProp::WallSplat),
+            (Vec2Fix::new(Fix::lit("6.0"), Fix::lit("-2.5")), EdgeProp::WallSplat),
+        ];
+        let arena = Arena2D::from_vertices(
+            &verts,
+            Vec2Fix::new(Fix::lit("-1.25"), Fix::ZERO),
+            Vec2Fix::new(Fix::lit("1.25"), Fix::ZERO),
+        )
+        .expect("valid octagon arena");
+
+        let stats = FighterSimStats {
+            max_hp: 1000,
+            walk_forward_speed: Fix::lit("0.065"),
+            walk_backward_speed: Fix::lit("0.050"),
+            sidestep_speed: Fix::lit("0.075"),
+            sidestep_duration_frames: 18,
+            pushbox_radius: Fix::lit("0.35"),
+            pushbox_height: Fix::lit("1.80"),
+            hurtbox_radius: Fix::lit("0.28"),
+            hurtbox_bottom_y: Fix::lit("0.10"),
+            hurtbox_top_y: Fix::lit("1.75"),
+        };
+
+        let mut root_motion = [Vec3Fix::ZERO; MAX_MOVE_FRAMES];
+        // Baked root motion lunge across startup frames 0..6
+        for item in root_motion.iter_mut().take(6) {
+            item.x = Fix::lit("0.03");
+        }
+
+        let jab = SimMoveData {
+            startup_frames: 7,
+            active_frames: 3,
+            recovery_frames: 12,
+            damage: 80,
+            chip_damage: 0,
+            hitstop_frames: 8,
+            hitstun_frames: 17,
+            blockstun_frames: 10,
+            pushback_on_hit: Fix::lit("0.45"),
+            pushback_on_block: Fix::lit("0.35"),
+            height: AttackHeight::High,
+            homing: false,
+            high_crush: false,
+            low_crush: false,
+            hitbox_radius: Fix::lit("0.15"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.25"), Fix::lit("1.35"), Fix::lit("0.10")),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.15"), Fix::lit("1.40"), Fix::lit("0.00")),
+            root_motion,
+            root_motion_len: 22,
+        };
+
+        SimConfig::from_parts(arena, [stats, stats], [jab; MAX_SIM_MOVES], 1)
     }
 
     #[test]
     fn jab_hits_and_applies_hitstop_hitstun_and_damage() {
-        let cfg = load_base_config();
+        let cfg = fixture_config();
         let mut state = GameState::new(&cfg);
 
-        // Walk P1 forward until inside jab range
         for _ in 0..20 {
             state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput::NONE]);
         }
-        assert!(state.fighters[0].pos.x > Fix::lit("-1.25"));
+        let pos_before_jab = state.fighters[0].pos.x;
 
         let initial_hp = state.fighters[1].hp;
-        // Press ATTACK_1 on P1
         state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_1), RawInput::NONE]);
         assert!(matches!(
             state.fighters[0].state,
@@ -118,8 +131,9 @@ mod tests {
                 ..
             }
         ));
+        // Root motion delta applied on frame 0
+        assert_eq!(state.fighters[0].pos.x, pos_before_jab + Fix::lit("0.03"));
 
-        // Advance through startup (7 frames) until first active frame
         for _ in 0..7 {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
         }
@@ -134,16 +148,14 @@ mod tests {
 
     #[test]
     fn jab_blocked_applies_blockstun_and_zero_damage() {
-        let cfg = load_base_config();
+        let cfg = fixture_config();
         let mut state = GameState::new(&cfg);
 
-        // Walk P1 forward well inside jab range so walking back during startup stays in reach
         for _ in 0..25 {
             state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput::NONE]);
         }
         let initial_hp = state.fighters[1].hp;
 
-        // P1 attacks while P2 holds BACK to guard
         state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_1), RawInput(RawInput::BACK)]);
         for _ in 0..7 {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::BACK)]);
@@ -159,35 +171,30 @@ mod tests {
 
     #[test]
     fn sidestep_evades_linear_jab_because_tracking_locks_on_startup() {
-        let cfg = load_base_config();
+        let cfg = fixture_config();
         let mut state = GameState::new(&cfg);
 
-        // Walk P1 into jab range (~1.2m apart)
         for _ in 0..20 {
             state.advance_frame(&cfg, [RawInput(RawInput::FORWARD), RawInput::NONE]);
         }
         let initial_hp = state.fighters[1].hp;
 
-        // P1 starts jab (homing = false -> tracking locks on frame 0); P2 immediately sidesteps UP.
         state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_1), RawInput(RawInput::UP)]);
         assert!(state.fighters[0].tracking_locked);
 
-        // Advance through full jab duration while P2 keeps sidestepping
         for _ in 0..22 {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::UP)]);
         }
 
-        // P2 moved laterally out of the locked jab hitbox and took zero damage
         assert_eq!(state.fighters[1].hp, initial_hp);
         assert!(state.fighters[1].pos.z.abs() > Fix::lit("0.5"));
     }
 
     #[test]
     fn wall_pushback_transfers_to_attacker_when_defender_cornered() {
-        let cfg = load_base_config();
+        let cfg = fixture_config();
         let mut state = GameState::new(&cfg);
 
-        // Position P2 against the +X wall and P1 just in front of P2
         let p2_wall = cfg
             .arena
             .constrain_circle(Vec2Fix::new(Fix::lit("6.0"), Fix::ZERO), cfg.fighters[1].pushbox_radius);
@@ -206,7 +213,6 @@ mod tests {
             state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
         }
 
-        // P2 stays pinned at wall; P1 gets pushed backward by transferred pushback
         assert_eq!(state.fighters[1].pos.x, p2_x_before_hit);
         assert!(state.fighters[0].pos.x < p1_x_before_hit);
         assert!(
@@ -219,7 +225,7 @@ mod tests {
 
     #[test]
     fn determinism_1000_frames_blake3_matches_identically() {
-        let cfg = load_base_config();
+        let cfg = fixture_config();
 
         fn run_1000_frames(cfg: &SimConfig) -> ([u8; 32], GameState) {
             let mut state = GameState::new(cfg);
@@ -251,14 +257,10 @@ mod tests {
         assert_eq!(hash_a, hash_b, "BLAKE3 hashes must be bit-for-bit identical");
         assert_eq!(state_a.frame, 1000);
         assert_eq!(state_a, state_b);
-        assert!(
-            state_a.events.total_emitted() > 0,
-            "simulation should have emitted real combat events"
-        );
+        assert!(state_a.events.total_emitted() > 0);
         assert!(
             state_a.fighters[0].hp < cfg.fighters[0].max_hp
-                || state_a.fighters[1].hp < cfg.fighters[1].max_hp,
-            "at least one hit should have landed during 1000 frames"
+                || state_a.fighters[1].hp < cfg.fighters[1].max_hp
         );
     }
 }

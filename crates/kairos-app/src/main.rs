@@ -2,11 +2,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kairos_app::editor::EditorState;
 use kairos_app::i18n::{I18n, Locale};
 use kairos_app::session::{SyncTestRunner, scripted_combat_inputs};
-use kairos_math::Fix;
-use kairos_mod::BaseModPack;
-use kairos_render::WireframeRenderer;
+use kairos_app::training::{TrainingState, TrainingUiAction};
+use kairos_math::{Capsule3D, Fix};
+use kairos_mod::{BaseModPack, BudgetConfig, ModWatcher};
+use kairos_render::{EguiPaintPayload, WireframeRenderer};
 use kairos_sim::{RawInput, SimConfig};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -16,6 +18,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 const FIXED_DT: Duration = Duration::from_nanos(16_666_667);
 const ROLLBACK_CHECK_DISTANCE: usize = 4;
+const HOT_RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -58,6 +61,14 @@ fn main() {
         pressed_keys: BTreeSet::new(),
         last_tick: Instant::now(),
         accumulator: Duration::ZERO,
+        egui_ctx: egui::Context::default(),
+        egui_state: None,
+        egui_renderer: None,
+        editor: EditorState::new(),
+        training: TrainingState::new(),
+        watcher: None,
+        pending_reload: None,
+        preview_hitbox: None,
     };
 
     if let Err(err) = event_loop.run_app(&mut app) {
@@ -79,7 +90,7 @@ fn load_mod_and_config(locale: Locale, i18n: &I18n) -> (BaseModPack, SimConfig) 
             i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
         )
     });
-    let cfg = SimConfig::from_base_pack(&pack).unwrap_or_else(|err| {
+    let cfg = pack.to_sim_config().unwrap_or_else(|err| {
         panic!(
             "{}",
             i18n.format(locale, "errors.arena_invalid", &[("err", &err.to_string())])
@@ -133,6 +144,14 @@ struct KairosApp {
     pressed_keys: BTreeSet<KeyCode>,
     last_tick: Instant,
     accumulator: Duration,
+    egui_ctx: egui::Context,
+    egui_state: Option<egui_winit::State>,
+    egui_renderer: Option<egui_wgpu::Renderer>,
+    editor: EditorState,
+    training: TrainingState,
+    watcher: Option<ModWatcher>,
+    pending_reload: Option<(bool, bool, Instant)>,
+    preview_hitbox: Option<Capsule3D>,
 }
 
 impl KairosApp {
@@ -221,6 +240,95 @@ impl KairosApp {
 
         [p1, p2]
     }
+
+    fn process_hot_reload(&mut self, toml_changed: bool, glb_changed: bool) {
+        if toml_changed {
+            match BaseModPack::load_from_dir(&self.pack.root_dir) {
+                Ok(new_pack) => match new_pack.to_sim_config() {
+                    Ok(cfg) => {
+                        self.pack = new_pack;
+                        self.runner.cfg = cfg;
+                        if let Some(window) = &self.window {
+                            window.set_title(&self.window_title());
+                        }
+                        let msg = self.i18n.get(self.locale, "app.hot_reloaded_toml").to_owned();
+                        self.editor.status_msg = Some(msg.clone());
+                        println!("{msg}");
+                    }
+                    Err(err) => {
+                        let msg = self.i18n.format(
+                            self.locale,
+                            "errors.arena_invalid",
+                            &[("err", &err.to_string())],
+                        );
+                        self.editor.status_msg = Some(msg.clone());
+                        eprintln!("{msg}");
+                    }
+                },
+                Err(err) => {
+                    let msg = self.i18n.format(
+                        self.locale,
+                        "errors.mod_load",
+                        &[("err", &err.to_string())],
+                    );
+                    self.editor.status_msg = Some(msg.clone());
+                    eprintln!("{msg}");
+                }
+            }
+        }
+
+        if glb_changed {
+            match self.pack.rebake_model(&BudgetConfig::default()) {
+                Ok(_) => {
+                    if let Ok(cfg) = self.pack.to_sim_config() {
+                        self.runner.cfg = cfg;
+                    }
+                    let glb_path = self.pack.model_glb_path();
+                    if let Some(renderer) = &mut self.renderer {
+                        if let Err(err) = renderer.reload_model(&glb_path) {
+                            let msg = self.i18n.format(
+                                self.locale,
+                                "errors.model_reload_err",
+                                &[("err", &err.to_string())],
+                            );
+                            self.editor.status_msg = Some(msg.clone());
+                            eprintln!("{msg}");
+                            return;
+                        }
+                    }
+                    let msg = self.i18n.get(self.locale, "app.hot_reloaded_glb").to_owned();
+                    self.editor.status_msg = Some(msg.clone());
+                    println!("{msg}");
+                }
+                Err(err) => {
+                    let msg = self.i18n.format(
+                        self.locale,
+                        "errors.bake_err",
+                        &[("err", &err.to_string())],
+                    );
+                    self.editor.status_msg = Some(msg.clone());
+                    eprintln!("{msg}");
+                }
+            }
+        }
+    }
+
+    fn step_simulation_one_frame(&mut self) {
+        let mut inputs = self.sample_inputs();
+        inputs[1] = self.training.resolve_p2_input(inputs[1]);
+        self.runner.step(inputs).unwrap_or_else(|err| {
+            panic!(
+                "{}",
+                self.i18n.format(
+                    self.locale,
+                    "errors.desync_detected",
+                    &[("err", &err.to_string())]
+                )
+            )
+        });
+        self.training
+            .observe_frame(&self.runner.state, &self.runner.cfg);
+    }
 }
 
 impl ApplicationHandler for KairosApp {
@@ -236,16 +344,61 @@ impl ApplicationHandler for KairosApp {
                     .format(self.locale, "errors.window_create", &[("err", &err.to_string())])
             )
         }));
-        let renderer = WireframeRenderer::new(window.clone()).unwrap_or_else(|err| {
+        let mut renderer = WireframeRenderer::new(window.clone()).unwrap_or_else(|err| {
             panic!(
                 "{}",
                 self.i18n
                     .format(self.locale, "errors.renderer_init", &[("err", &err.to_string())])
             )
         });
-        println!("{}", self.i18n.get(self.locale, "app.controls_hint"));
+
+        let glb_path = self.pack.model_glb_path();
+        if glb_path.is_file()
+            && let Err(err) = renderer.reload_model(&glb_path)
+        {
+            eprintln!(
+                "{}",
+                self.i18n.format(
+                    self.locale,
+                    "errors.model_reload_err",
+                    &[("err", &err.to_string())]
+                )
+            );
+        }
+
+        let egui_state = egui_winit::State::new(
+            self.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &*window,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            None,
+        );
+        let egui_renderer = egui_wgpu::Renderer::new(
+            renderer.device(),
+            renderer.surface_format(),
+            egui_wgpu::RendererOptions::default(),
+        );
+
+        let watch_root = self
+            .pack
+            .root_dir
+            .parent()
+            .unwrap_or(&self.pack.root_dir);
+        self.watcher = ModWatcher::new(watch_root).ok();
+
+        println!(
+            "{}",
+            self.i18n.format(
+                self.locale,
+                "app.controls_hint",
+                &[("lang", self.locale.as_code())]
+            )
+        );
         self.window = Some(window);
         self.renderer = Some(renderer);
+        self.egui_state = Some(egui_state);
+        self.egui_renderer = Some(egui_renderer);
         self.last_tick = Instant::now();
     }
 
@@ -255,6 +408,10 @@ impl ApplicationHandler for KairosApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let (Some(window), Some(egui_state)) = (&self.window, &mut self.egui_state) {
+            let _ = egui_state.on_window_event(window, &event);
+        }
+
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -266,18 +423,52 @@ impl ApplicationHandler for KairosApp {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
-                            if code == KeyCode::Escape {
-                                event_loop.exit();
-                                return;
-                            }
                             match code {
-                                KeyCode::F1 => self.set_locale(Locale::En),
-                                KeyCode::F2 => self.set_locale(Locale::PtBr),
-                                KeyCode::F3 => self.set_locale(Locale::Es),
-                                KeyCode::Tab => self.set_locale(self.locale.next()),
-                                _ => {
-                                    self.pressed_keys.insert(code);
+                                KeyCode::Escape => {
+                                    event_loop.exit();
+                                    return;
                                 }
+                                KeyCode::F1 => {
+                                    self.editor.open = !self.editor.open;
+                                    return;
+                                }
+                                KeyCode::F2 => {
+                                    self.training.open = !self.training.open;
+                                    return;
+                                }
+                                KeyCode::F5 => {
+                                    self.training.save_state(
+                                        &self.runner.state,
+                                        self.locale,
+                                        &self.i18n,
+                                    );
+                                    return;
+                                }
+                                KeyCode::F6 => {
+                                    if let Some(restored) =
+                                        self.training.load_state(self.locale, &self.i18n)
+                                    {
+                                        let _ = self.runner.reset_state(restored);
+                                    }
+                                    return;
+                                }
+                                KeyCode::F7 => {
+                                    self.training.toggle_record();
+                                    return;
+                                }
+                                KeyCode::F8 => {
+                                    self.training.toggle_playback();
+                                    return;
+                                }
+                                KeyCode::F9 | KeyCode::Tab => {
+                                    self.set_locale(self.locale.next());
+                                    return;
+                                }
+                                _ => {}
+                            }
+
+                            if !self.egui_ctx.egui_wants_keyboard_input() {
+                                self.pressed_keys.insert(code);
                             }
                         }
                         ElementState::Released => {
@@ -287,14 +478,101 @@ impl ApplicationHandler for KairosApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Some(renderer) = &mut self.renderer
-                    && let Err(err) = renderer.render(&self.runner.state, &self.runner.cfg)
+                let mut requested_locale = None;
+                let mut sync_sim_config = false;
+                let mut training_action = TrainingUiAction::None;
+
+                let paint_data = if let (Some(window), Some(egui_state)) =
+                    (&self.window, &mut self.egui_state)
                 {
-                    eprintln!(
-                        "{}",
-                        self.i18n
-                            .format(self.locale, "errors.render_frame", &[("err", &err.to_string())])
-                    );
+                    let raw_input = egui_state.take_egui_input(window);
+                    let locale = self.locale;
+                    let i18n = &self.i18n;
+                    let editor = &mut self.editor;
+                    let training = &mut self.training;
+                    let pack = &mut self.pack;
+                    let state_ref = &self.runner.state;
+                    let cfg_ref = &self.runner.cfg;
+                    let mut show_capsules = self
+                        .renderer
+                        .as_ref()
+                        .map(|r| r.show_debug_capsules)
+                        .unwrap_or(false);
+
+                    let full_output = self.egui_ctx.run_pass(raw_input, |ctx| {
+                        let ed_out = editor.ui(
+                            ctx,
+                            locale,
+                            i18n,
+                            state_ref.frame,
+                            pack,
+                            &mut show_capsules,
+                        );
+                        requested_locale = ed_out.requested_locale;
+                        sync_sim_config = ed_out.sync_sim_config;
+
+                        training_action = training.ui(ctx, locale, i18n, state_ref, cfg_ref);
+                    });
+
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.show_debug_capsules = show_capsules;
+                    }
+                    egui_state.handle_platform_output(window, full_output.platform_output);
+                    let primitives = self
+                        .egui_ctx
+                        .tessellate(full_output.shapes, full_output.pixels_per_point);
+                    Some((primitives, full_output.textures_delta, full_output.pixels_per_point))
+                } else {
+                    None
+                };
+
+                if let Some(new_loc) = requested_locale {
+                    self.set_locale(new_loc);
+                }
+                if sync_sim_config && let Ok(new_cfg) = self.pack.to_sim_config() {
+                    self.runner.cfg = new_cfg;
+                }
+                match training_action {
+                    TrainingUiAction::SaveState => {
+                        self.training
+                            .save_state(&self.runner.state, self.locale, &self.i18n);
+                    }
+                    TrainingUiAction::LoadState => {
+                        if let Some(restored) = self.training.load_state(self.locale, &self.i18n) {
+                            let _ = self.runner.reset_state(restored);
+                        }
+                    }
+                    TrainingUiAction::None => {}
+                }
+
+                if let (Some(renderer), Some(egui_renderer), Some((primitives, textures_delta, ppp))) =
+                    (&mut self.renderer, &mut self.egui_renderer, paint_data)
+                {
+                    let screen_descriptor = egui_wgpu::ScreenDescriptor {
+                        size_in_pixels: renderer.surface_size(),
+                        pixels_per_point: ppp,
+                    };
+                    let overlay = EguiPaintPayload {
+                        renderer: egui_renderer,
+                        primitives: &primitives,
+                        textures_delta: &textures_delta,
+                        screen_descriptor,
+                    };
+                    if let Err(err) = renderer.render_frame(
+                        &self.runner.state,
+                        &self.runner.cfg,
+                        self.preview_hitbox,
+                        Some(overlay),
+                    ) {
+                        eprintln!(
+                            "{}",
+                            self.i18n.format(
+                                self.locale,
+                                "errors.render_frame",
+                                &[("err", &err.to_string())]
+                            )
+                        );
+                    }
                 }
             }
             _ => {}
@@ -303,25 +581,57 @@ impl ApplicationHandler for KairosApp {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+
+        if let Some(watcher) = &self.watcher {
+            let (toml_chg, glb_chg) = watcher.poll_changes();
+            if toml_chg || glb_chg {
+                let (prev_toml, prev_glb, _) = self.pending_reload.unwrap_or((false, false, now));
+                self.pending_reload = Some((prev_toml || toml_chg, prev_glb || glb_chg, now));
+            }
+        }
+
+        if let Some((toml_chg, glb_chg, since)) = self.pending_reload
+            && now.saturating_duration_since(since) >= HOT_RELOAD_DEBOUNCE
+        {
+            self.pending_reload = None;
+            self.process_hot_reload(toml_chg, glb_chg);
+        }
+
         let dt = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
-        self.accumulator += dt.min(Duration::from_millis(100));
 
-        let mut steps = 0;
-        while self.accumulator >= FIXED_DT && steps < 4 {
-            let inputs = self.sample_inputs();
-            self.runner.step(inputs).unwrap_or_else(|err| {
-                panic!(
-                    "{}",
-                    self.i18n.format(
-                        self.locale,
-                        "errors.desync_detected",
-                        &[("err", &err.to_string())]
-                    )
-                )
-            });
-            self.accumulator -= FIXED_DT;
-            steps += 1;
+        if self.editor.step_back_requested {
+            self.editor.step_back_requested = false;
+            self.editor.preview_mode = false;
+            let _ = self.runner.step_back_one_frame();
+        }
+
+        if self.editor.preview_mode {
+            self.accumulator = Duration::ZERO;
+            self.preview_hitbox = self
+                .editor
+                .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
+        } else {
+            // Ensure saved fighter pose is restored when exiting preview mode.
+            self.preview_hitbox = self
+                .editor
+                .apply_preview_pose(&mut self.runner.state, &self.runner.cfg);
+
+            if self.editor.step_forward_requested {
+                self.editor.step_forward_requested = false;
+                self.accumulator = Duration::ZERO;
+                self.step_simulation_one_frame();
+            } else if self.editor.paused {
+                self.accumulator = Duration::ZERO;
+            } else {
+                self.accumulator += dt.min(Duration::from_millis(100));
+                let mut steps = 0;
+                while self.accumulator >= FIXED_DT && steps < 4 {
+                    self.step_simulation_one_frame();
+                    self.accumulator -= FIXED_DT;
+                    steps += 1;
+                }
+            }
         }
 
         if let Some(window) = &self.window {

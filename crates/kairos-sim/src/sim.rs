@@ -1,9 +1,8 @@
 use kairos_math::{Fix, Vec2Fix, Vec3Fix};
-use kairos_mod::AttackHeight;
 
 use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
-use crate::state::{Fighter, FighterState, GameState, SimEventKind, SimMoveData};
+use crate::state::{AttackHeight, Fighter, FighterState, GameState, SimEventKind, SimMoveData};
 
 impl GameState {
     /// Initializes a new match from immutable mod-loaded [`SimConfig`].
@@ -106,14 +105,17 @@ impl GameState {
                 elapsed,
                 has_connected,
             } => {
-                let total = cfg.moves[move_id as usize].total_frames();
+                let mv = &cfg.moves[move_id as usize];
+                let total = mv.total_frames();
                 if elapsed + 1 >= total {
                     f.state = FighterState::Idle;
                     f.tracking_locked = false;
                 } else {
+                    let next_elapsed = elapsed + 1;
+                    apply_baked_root_motion(f, mv, next_elapsed);
                     f.state = FighterState::Attack {
                         move_id,
-                        elapsed: elapsed + 1,
+                        elapsed: next_elapsed,
                         has_connected,
                     };
                     return;
@@ -156,6 +158,7 @@ impl GameState {
         if f.state.is_neutral() && f.input_buffer.consume_buffered_attack(frame) {
             let move_id = 0u16; // Jab loaded from /mods/base/moves/jab.toml
             let mv = &cfg.moves[move_id as usize];
+            apply_baked_root_motion(f, mv, 0);
             f.state = FighterState::Attack {
                 move_id,
                 elapsed: 0,
@@ -402,6 +405,18 @@ impl GameState {
             self.fighters[atk_idx].pos.z = atk_contact.constrained_pos.z;
         }
     }
+}
+
+#[inline]
+fn apply_baked_root_motion(f: &mut Fighter, mv: &SimMoveData, frame_idx: u16) {
+    let delta = mv.root_motion_delta(frame_idx);
+    if delta == Vec3Fix::ZERO {
+        return;
+    }
+    let right = f.facing.perp_right_xz();
+    let world_delta = f.facing * delta.x + Vec3Fix::UP * delta.y + right * delta.z;
+    f.pos.x += world_delta.x;
+    f.pos.z += world_delta.z;
 }
 
 #[inline]

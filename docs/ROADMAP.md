@@ -11,9 +11,9 @@
 - [ ] **Critério de Saída:** `GGRS` em `SyncTestSession` rodando 1.000+ frames com 0 dessincronizações + teste de determinismo com hash BLAKE3 + Site v1 no ar.
 
 ## Fase 2: Modelos 3D, Editor In-Game e Online P2P
-- [ ] Importação `.glb` (`gltf`) + skinning na GPU + **Asset Baker** de *Root Motion* em ponto fixo.
-- [ ] Editor In-Game com `egui` (timeline 60Hz, gizmos 3D de hitbox/hurtbox, hot-reload via `notify`).
-- [ ] Modo Treino: Save/Load State (1 botão), overlay de Frame Data e Dummy gravável.
+- [x] Importação `.glb` (`gltf`) + skinning na GPU + **Asset Baker** de *Root Motion* em ponto fixo.
+- [x] Editor In-Game com `egui` (timeline 60Hz, gizmos 3D de hitbox/hurtbox, hot-reload via `notify`).
+- [x] Modo Treino: Save/Load State (1 botão), overlay de Frame Data e Dummy gravável.
 - [ ] `kairos-net`: `matchbox_socket` (WebRTC P2P) + servidor de sinalização `axum` + *handshake* BLAKE3.
 - [ ] Replays determinísticos + Replay Takeover + *Desync Report*.
 

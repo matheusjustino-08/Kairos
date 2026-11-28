@@ -1,12 +1,24 @@
 use kairos_math::{Capsule3D, Fix, Vec3Fix};
-use kairos_mod::{AttackHeight, EdgeProp};
+use serde::{Deserialize, Serialize};
 
+use crate::arena::EdgeProp;
 use crate::input::InputBuffer;
 
 /// Fixed-size custom mod state buffer per fighter (4 KiB), keeping `GameState` flat & stateless for WASM.
 pub const CUSTOM_DATA_BYTES: usize = 4096;
 /// Fixed ring-buffer capacity for deterministic simulation events.
 pub const SIM_EVENT_CAPACITY: usize = 32;
+/// Maximum baked 60Hz root-motion frames stored flat inside each [`SimMoveData`].
+pub const MAX_MOVE_FRAMES: usize = 128;
+
+/// Hit height property used for guard/crush checks.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AttackHeight {
+    High,
+    Mid,
+    Low,
+    SpecialMid,
+}
 
 /// Copy-only fighter configuration extracted from `FighterStats` at match startup.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -23,7 +35,7 @@ pub struct FighterSimStats {
     pub hurtbox_top_y: Fix,
 }
 
-/// Copy-only move definition extracted from `MoveDef` at match startup.
+/// Copy-only move definition extracted from `MoveDef` + `baked_motion.bin` at match startup.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct SimMoveData {
     pub startup_frames: u16,
@@ -43,6 +55,8 @@ pub struct SimMoveData {
     pub hitbox_radius: Fix,
     pub hitbox_a: Vec3Fix,
     pub hitbox_b: Vec3Fix,
+    pub root_motion: [Vec3Fix; MAX_MOVE_FRAMES],
+    pub root_motion_len: u16,
 }
 
 impl SimMoveData {
@@ -50,9 +64,20 @@ impl SimMoveData {
     pub const fn total_frames(&self) -> u16 {
         self.startup_frames + self.active_frames + self.recovery_frames
     }
+
+    /// Returns the deterministic local-space Root Motion delta (`x=forward, y=up, z=right`)
+    /// baked at 60Hz for animation frame `frame_idx`, or zero if outside the baked slice.
+    #[inline]
+    pub fn root_motion_delta(&self, frame_idx: u16) -> Vec3Fix {
+        if frame_idx < self.root_motion_len && (frame_idx as usize) < MAX_MOVE_FRAMES {
+            self.root_motion[frame_idx as usize]
+        } else {
+            Vec3Fix::ZERO
+        }
+    }
 }
 
-/// Core fighter state machine for Phase 1.
+/// Core fighter state machine.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FighterState {
     Idle,
@@ -172,15 +197,21 @@ impl Fighter {
         if elapsed < mv.startup_frames || elapsed >= mv.startup_frames + mv.active_frames {
             return None;
         }
+        Some(self.local_hitbox_capsule(mv))
+    }
+
+    /// World-space hitbox capsule for `mv` regardless of whether the current frame is active
+    /// (used by the in-game hitbox editor for live gizmo preview).
+    pub fn local_hitbox_capsule(&self, mv: &SimMoveData) -> Capsule3D {
         let right = self.facing.perp_right_xz();
         let to_world = |local: Vec3Fix| -> Vec3Fix {
             self.pos + self.facing * local.x + Vec3Fix::UP * local.y + right * local.z
         };
-        Some(Capsule3D::new(
+        Capsule3D::new(
             to_world(mv.hitbox_a),
             to_world(mv.hitbox_b),
             mv.hitbox_radius,
-        ))
+        )
     }
 
     fn hash_into(&self, hasher: &mut blake3::Hasher) {
