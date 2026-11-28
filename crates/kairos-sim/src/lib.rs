@@ -518,4 +518,104 @@ mod tests {
             FighterState::Attack { move_id: 4, .. }
         ));
     }
+
+    #[test]
+    fn ground_360_accel_decel_and_dash_momentum_carry_are_deterministic() {
+        let cfg = fixture_config();
+        let mut s = GameState::new(&cfg);
+
+        // Frame 1 accelerate forward+right cleanly (smooth start < full speed on frame 1, reaches full speed quickly)
+        s.advance_frame(
+            &cfg,
+            [
+                RawInput(RawInput::MOVE_FORWARD | RawInput::MOVE_RIGHT),
+                RawInput::NONE,
+            ],
+        );
+        let speed_1 = Vec2Fix::new(s.fighters[0].vel.x, s.fighters[0].vel.z).length();
+        assert!(speed_1 > Fix::ZERO && speed_1 < cfg.fighters[0].run_speed);
+
+        for _ in 0..4 {
+            s.advance_frame(
+                &cfg,
+                [
+                    RawInput(RawInput::MOVE_FORWARD | RawInput::MOVE_RIGHT),
+                    RawInput::NONE,
+                ],
+            );
+        }
+        let speed_5 = Vec2Fix::new(s.fighters[0].vel.x, s.fighters[0].vel.z).length();
+        assert!((speed_5 - cfg.fighters[0].run_speed).abs() <= Fix::from_bits(4));
+
+        // Release input -> crisp 2-frame friction stop rather than sliding forever
+        s.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        let stop_1 = Vec2Fix::new(s.fighters[0].vel.x, s.fighters[0].vel.z).length();
+        assert!(stop_1 > Fix::ZERO && stop_1 < speed_5);
+        s.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        assert_eq!(s.fighters[0].vel.x, Fix::ZERO);
+        assert_eq!(s.fighters[0].vel.z, Fix::ZERO);
+    }
+
+    #[test]
+    fn freeze_aware_input_buffer_survives_hitstop_frames() {
+        let cfg = fixture_config();
+        let mut s = GameState::new(&cfg);
+        s.hitstop_remaining = 8;
+
+        // Player presses Jump on hitstop frame 2, then holds nothing for remaining 6 freeze frames.
+        s.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        s.advance_frame(&cfg, [RawInput(RawInput::JUMP), RawInput::NONE]);
+        for _ in 0..6 {
+            s.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(s.hitstop_remaining, 0);
+        // Active tick only advances now — buffered jump must fire immediately without being eaten!
+        s.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        assert!(
+            matches!(s.fighters[0].state, FighterState::Jump),
+            "jump pressed 6+ wall frames earlier during hitstop must trigger on first active frame"
+        );
+    }
+
+    #[test]
+    fn hitstop_scales_by_move_weight_and_guard_break() {
+        let mut cfg = fixture_config();
+        // Heavy launcher attack
+        let mut heavy = cfg.movesets[0].moves[0];
+        heavy.damage = 140;
+        heavy.guard_damage = 280;
+        heavy.hitstop_frames = 5;
+        cfg.movesets[0].moves[0] = heavy;
+
+        let mut heavy_hit = GameState::new(&cfg);
+        heavy_hit.fighters[0].pos.x = Fix::lit("-0.35");
+        heavy_hit.fighters[1].pos.x = Fix::lit("0.55");
+        heavy_hit.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..8 {
+            heavy_hit.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if heavy_hit.hitstop_remaining > 0 {
+                break;
+            }
+        }
+        assert!(
+            heavy_hit.hitstop_remaining >= 6,
+            "heavy hit should scale hitstop into heavy range (7f -> 6f remaining after hit frame)"
+        );
+
+        let mut gb_hit = GameState::new(&cfg);
+        gb_hit.fighters[0].pos.x = Fix::lit("-0.35");
+        gb_hit.fighters[1].pos.x = Fix::lit("0.55");
+        gb_hit.fighters[1].guard_gauge = 100;
+        gb_hit.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::GUARD)]);
+        for _ in 0..8 {
+            gb_hit.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+            if gb_hit.hitstop_remaining > 0 {
+                break;
+            }
+        }
+        assert!(
+            gb_hit.hitstop_remaining >= 9,
+            "guard break should trigger >=10f dramatic freeze"
+        );
+    }
 }

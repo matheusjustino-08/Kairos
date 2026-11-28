@@ -61,6 +61,8 @@ impl RawInput {
     pub const GUARD: u16 = 1 << 8;
     pub const DODGE: u16 = 1 << 9;
     pub const ATTACK_GUARD_BREAK: u16 = 1 << 10;
+    pub const YAW_STEP_SHIFT: u32 = 11;
+    pub const YAW_STEP_MASK: u16 = 0b1111_1000_0000_0000;
 
     // Semantic aliases preserved for readability across tests/tools.
     pub const UP: u16 = Self::MOVE_FORWARD;
@@ -78,6 +80,18 @@ impl RawInput {
     #[inline]
     pub const fn from_bits(bits: u16) -> Self {
         Self(bits)
+    }
+
+    /// Encodes a quantized camera-relative yaw step (`0..32`, `step * 11.25 deg`, `0` = lock-on).
+    #[inline]
+    pub const fn with_yaw_step(self, step: u8) -> Self {
+        let cleared = self.0 & !Self::YAW_STEP_MASK;
+        Self(cleared | (((step as u16) & 0x1F) << Self::YAW_STEP_SHIFT))
+    }
+
+    #[inline]
+    pub const fn yaw_step(self) -> u8 {
+        ((self.0 & Self::YAW_STEP_MASK) >> Self::YAW_STEP_SHIFT) as u8
     }
 
     #[inline]
@@ -121,6 +135,11 @@ impl CleanInput {
     }
 
     #[inline]
+    pub const fn yaw_step(self) -> u8 {
+        ((self.0 & RawInput::YAW_STEP_MASK) >> RawInput::YAW_STEP_SHIFT) as u8
+    }
+
+    #[inline]
     pub const fn forward_axis(self) -> i32 {
         match (self.has(RawInput::MOVE_FORWARD), self.has(RawInput::MOVE_BACK)) {
             (true, false) => 1,
@@ -148,9 +167,12 @@ impl CleanInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputBuffer {
     frames: [CleanInput; INPUT_BUFFER_CAPACITY],
+    ticks: [u32; INPUT_BUFFER_CAPACITY],
+    seqs: [u32; INPUT_BUFFER_CAPACITY],
     write_pos: u8,
     len: u8,
-    last_consumed: [i32; ACTION_SLOTS],
+    next_seq: u32,
+    last_consumed: [u32; ACTION_SLOTS],
 }
 
 impl Default for InputBuffer {
@@ -163,16 +185,34 @@ impl InputBuffer {
     pub const fn new() -> Self {
         Self {
             frames: [CleanInput(0); INPUT_BUFFER_CAPACITY],
+            ticks: [0; INPUT_BUFFER_CAPACITY],
+            seqs: [0; INPUT_BUFFER_CAPACITY],
             write_pos: 0,
             len: 0,
-            last_consumed: [-1; ACTION_SLOTS],
+            next_seq: 1,
+            last_consumed: [0; ACTION_SLOTS],
         }
     }
 
-    /// Appends the latest cleaned input into the 60-frame ring-buffer.
+    /// Appends the latest cleaned input assuming monotonic 1-per-frame ticks.
     pub fn push(&mut self, input: CleanInput) {
+        let next_tick = if self.len == 0 {
+            0
+        } else {
+            let latest_idx =
+                (self.write_pos as usize + INPUT_BUFFER_CAPACITY - 1) % INPUT_BUFFER_CAPACITY;
+            self.ticks[latest_idx].wrapping_add(1)
+        };
+        self.push_at_tick(input, next_tick);
+    }
+
+    /// Appends the latest cleaned input tagged with `active_tick` (which pauses during hitstop).
+    pub fn push_at_tick(&mut self, input: CleanInput, active_tick: u32) {
         let idx = self.write_pos as usize;
         self.frames[idx] = input;
+        self.ticks[idx] = active_tick;
+        self.seqs[idx] = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
         self.write_pos = ((idx + 1) % INPUT_BUFFER_CAPACITY) as u8;
         if (self.len as usize) < INPUT_BUFFER_CAPACITY {
             self.len += 1;
@@ -189,41 +229,59 @@ impl InputBuffer {
     }
 
     #[inline]
-    fn at_age(&self, age: usize) -> CleanInput {
+    fn idx_at_age(&self, age: usize) -> usize {
         let latest_idx = (self.write_pos as usize + INPUT_BUFFER_CAPACITY - 1) % INPUT_BUFFER_CAPACITY;
-        let idx = (latest_idx + INPUT_BUFFER_CAPACITY - age) % INPUT_BUFFER_CAPACITY;
-        self.frames[idx]
+        (latest_idx + INPUT_BUFFER_CAPACITY - age) % INPUT_BUFFER_CAPACITY
     }
 
-    fn find_buffered_edge_frame(&self, current_frame: u32, flag: u16, slot: usize) -> Option<i32> {
-        let count = (self.len as usize).min(BUFFER_TOLERANCE_FRAMES);
+    #[inline]
+    fn at_age(&self, age: usize) -> CleanInput {
+        self.frames[self.idx_at_age(age)]
+    }
+
+    fn find_buffered_edge_seq(&self, current_active_tick: u32, flag: u16, slot: usize) -> Option<u32> {
+        let count = self.len as usize;
         if count == 0 {
             return None;
         }
 
-        let mut age = count;
+        // Scan backwards across ring entries within BUFFER_TOLERANCE_FRAMES active ticks
+        // so inputs pressed during hitstop freeze frames never expire before hitstop ends.
+        let mut oldest_valid = 0usize;
+        for age in 0..count {
+            let idx = self.idx_at_age(age);
+            if current_active_tick.saturating_sub(self.ticks[idx]) < BUFFER_TOLERANCE_FRAMES as u32
+            {
+                oldest_valid = age + 1;
+            } else {
+                break;
+            }
+        }
+
+        let mut age = oldest_valid;
         while age > 0 {
             age -= 1;
-            let entry_frame = current_frame as i32 - age as i32;
-            if entry_frame <= self.last_consumed[slot] {
+            let idx = self.idx_at_age(age);
+            let seq = self.seqs[idx];
+            if seq <= self.last_consumed[slot] {
                 continue;
             }
-            let curr = self.at_age(age);
-            let prev = if age + 1 < self.len as usize {
+            let curr = self.frames[idx];
+            let prev = if age + 1 < count {
                 self.at_age(age + 1)
             } else {
                 CleanInput::default()
             };
             if curr.has(flag) && !prev.has(flag) {
-                return Some(entry_frame);
+                return Some(seq);
             }
         }
         None
     }
 
-    fn consume_buffered_flag(&mut self, current_frame: u32, flag: u16, slot: usize) -> bool {
-        if let Some(entry_frame) = self.find_buffered_edge_frame(current_frame, flag, slot) {
-            self.last_consumed[slot] = entry_frame;
+    fn consume_buffered_flag(&mut self, current_active_tick: u32, flag: u16, slot: usize) -> bool {
+        if let Some(seq) = self.find_buffered_edge_seq(current_active_tick, flag, slot) {
+            self.last_consumed[slot] = seq;
             true
         } else {
             false
@@ -231,14 +289,22 @@ impl InputBuffer {
     }
 
     #[inline]
-    pub fn has_buffered_button(&self, current_frame: u32, button: TriggerButton) -> bool {
-        self.find_buffered_edge_frame(current_frame, button.raw_flag(), button.buffer_slot())
-            .is_some()
+    pub fn has_buffered_button(&self, current_active_tick: u32, button: TriggerButton) -> bool {
+        self.find_buffered_edge_seq(
+            current_active_tick,
+            button.raw_flag(),
+            button.buffer_slot(),
+        )
+        .is_some()
     }
 
     #[inline]
-    pub fn consume_buffered_button(&mut self, current_frame: u32, button: TriggerButton) -> bool {
-        self.consume_buffered_flag(current_frame, button.raw_flag(), button.buffer_slot())
+    pub fn consume_buffered_button(&mut self, current_active_tick: u32, button: TriggerButton) -> bool {
+        self.consume_buffered_flag(
+            current_active_tick,
+            button.raw_flag(),
+            button.buffer_slot(),
+        )
     }
 
     pub fn consume_buffered_attack_light(&mut self, current_frame: u32) -> bool {
@@ -275,11 +341,14 @@ impl InputBuffer {
 
     pub fn hash_into(&self, hasher: &mut blake3::Hasher) {
         hasher.update(&[self.write_pos, self.len]);
+        hasher.update(&self.next_seq.to_le_bytes());
         for frame_consumed in &self.last_consumed {
             hasher.update(&frame_consumed.to_le_bytes());
         }
-        for frame in &self.frames {
-            hasher.update(&frame.0.to_le_bytes());
+        for i in 0..INPUT_BUFFER_CAPACITY {
+            hasher.update(&self.frames[i].0.to_le_bytes());
+            hasher.update(&self.ticks[i].to_le_bytes());
+            hasher.update(&self.seqs[i].to_le_bytes());
         }
     }
 }

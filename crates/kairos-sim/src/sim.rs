@@ -1,4 +1,4 @@
-use kairos_math::{Capsule3D, Fix, Vec2Fix, Vec3Fix};
+use kairos_math::{Capsule3D, Fix, Vec2Fix, Vec3Fix, cos_deg, sin_deg};
 
 use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
@@ -41,6 +41,7 @@ impl GameState {
         Self {
             seed,
             frame: 0,
+            active_tick: 0,
             hitstop_remaining: 0,
             fighters: [
                 Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]),
@@ -67,13 +68,14 @@ impl GameState {
         host: &mut dyn SimScriptHost,
     ) {
         let frame = self.frame;
+        let active_tick = self.active_tick;
 
-        // 1. SOCD clean and push inputs into each fighter's 60-frame ring-buffer.
+        // 1. SOCD clean and push inputs into each fighter's freeze-aware 60-frame ring-buffer.
         let clean = [raw_inputs[0].clean_socd(), raw_inputs[1].clean_socd()];
-        self.fighters[0].input_buffer.push(clean[0]);
-        self.fighters[1].input_buffer.push(clean[1]);
+        self.fighters[0].input_buffer.push_at_tick(clean[0], active_tick);
+        self.fighters[1].input_buffer.push_at_tick(clean[1], active_tick);
 
-        // 2. Hitstop freezes physics/timers while still capturing input buffers and advancing frame count.
+        // 2. Hitstop freezes physics/timers while keeping input buffers non-expiring (`active_tick` paused).
         if self.hitstop_remaining > 0 {
             self.hitstop_remaining -= 1;
             self.frame += 1;
@@ -100,6 +102,7 @@ impl GameState {
                 lock_right,
                 opp_snapshots[p],
                 frame,
+                active_tick,
             );
         }
 
@@ -161,7 +164,8 @@ impl GameState {
             host.on_hook(p, SimHook::OnTick, self, cfg);
         }
 
-        // 9. Advance simulation frame counter.
+        // 9. Advance simulation active tick and frame counter.
+        self.active_tick += 1;
         self.frame += 1;
     }
 
@@ -301,6 +305,7 @@ impl GameState {
         ]
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_fighter_state_and_move(
         &mut self,
         p: usize,
@@ -309,6 +314,7 @@ impl GameState {
         lock_right: Vec3Fix,
         opp_snap: (Vec3Fix, Vec3Fix),
         frame: u32,
+        active_tick: u32,
     ) {
         let stats = cfg.fighters[p];
         let moveset = &cfg.movesets[p];
@@ -351,7 +357,7 @@ impl GameState {
                             moveset,
                             TriggerContext::Combo,
                             Some(move_id),
-                            frame,
+                            active_tick,
                         )
                     {
                         self.start_attack_on_fighter(
@@ -369,7 +375,7 @@ impl GameState {
                     if has_connected
                         && mv.cancel_into_dash_on_hit
                         && f.stamina >= stats.dash_stamina_cost
-                        && f.input_buffer.consume_buffered_dash(frame)
+                        && f.input_buffer.consume_buffered_dash(active_tick)
                     {
                         self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
                         return;
@@ -387,14 +393,17 @@ impl GameState {
                     } else {
                         let next_elapsed = elapsed + 1;
                         apply_baked_root_motion(f, mv, next_elapsed);
-                        if mv.kind == MoveKind::Projectile && next_elapsed == mv.startup_frames {
-                            spawn_req = Some((move_id, f.pos, f.facing));
+                        if f.grounded {
+                            decay_ground_slide(f, stats.run_speed * Fix::lit("0.55"));
                         }
                         f.state = FighterState::Attack {
                             move_id,
                             elapsed: next_elapsed,
                             has_connected,
                         };
+                        if mv.kind == MoveKind::Projectile && next_elapsed == mv.startup_frames {
+                            spawn_req = Some((move_id, f.pos, f.facing));
+                        }
                         step_air_gravity_only(f, &stats);
                         if let Some((mid, pos, facing)) = spawn_req {
                             self.spawn_projectile_from_move(p, cfg, mid, pos, facing, opp_snap.0, frame);
@@ -405,7 +414,7 @@ impl GameState {
                 FighterState::Hitstun { remaining } => {
                     // Substitution Escape: break pressure out of hitstun for high stamina cost
                     if f.stamina >= stats.substitution_stamina_cost
-                        && f.input_buffer.consume_buffered_dodge(frame)
+                        && f.input_buffer.consume_buffered_dodge(active_tick)
                     {
                         f.stamina -= stats.substitution_stamina_cost;
                         let target = opp_snap.0
@@ -479,6 +488,8 @@ impl GameState {
                 }
                 FighterState::Dodge { dir, elapsed } => {
                     if elapsed + 1 >= stats.dodge_duration_frames {
+                        f.vel.x = dir.x * (stats.run_speed * Fix::lit("0.45"));
+                        f.vel.z = dir.z * (stats.run_speed * Fix::lit("0.45"));
                         f.state = if f.grounded {
                             FighterState::Idle
                         } else {
@@ -486,8 +497,10 @@ impl GameState {
                         };
                         finish_action_early = true;
                     } else {
-                        f.pos.x += dir.x * stats.dodge_speed;
-                        f.pos.z += dir.z * stats.dodge_speed;
+                        f.vel.x = dir.x * stats.dodge_speed;
+                        f.vel.z = dir.z * stats.dodge_speed;
+                        f.pos.x += f.vel.x;
+                        f.pos.z += f.vel.z;
                         f.state = FighterState::Dodge {
                             dir,
                             elapsed: elapsed + 1,
@@ -514,7 +527,7 @@ impl GameState {
                             moveset,
                             TriggerContext::Dash,
                             None,
-                            frame,
+                            active_tick,
                         ) {
                             self.start_attack_on_fighter(
                                 p, cfg, move_id, lock_dir, opp_snap.0, frame,
@@ -526,7 +539,7 @@ impl GameState {
                             f.facing = lock_dir;
                             return;
                         }
-                        if f.grounded && f.input_buffer.consume_buffered_jump(frame) {
+                        if f.grounded && f.input_buffer.consume_buffered_jump(active_tick) {
                             f.vel.y = stats.jump_velocity;
                             f.vel.x = dir.x * stats.max_air_horizontal_speed;
                             f.vel.z = dir.z * stats.max_air_horizontal_speed;
@@ -536,7 +549,7 @@ impl GameState {
                             return;
                         }
                         if f.stamina >= stats.dodge_stamina_cost
-                            && f.input_buffer.consume_buffered_dodge(frame)
+                            && f.input_buffer.consume_buffered_dodge(active_tick)
                         {
                             let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
                             f.stamina -= stats.dodge_stamina_cost;
@@ -557,6 +570,9 @@ impl GameState {
                     }
 
                     if elapsed + 1 >= stats.dash_duration_frames {
+                        // Carry forward controlled dash momentum into neutral run/idle deceleration.
+                        f.vel.x = dir.x * stats.run_speed;
+                        f.vel.z = dir.z * stats.run_speed;
                         f.state = if f.grounded {
                             FighterState::Idle
                         } else {
@@ -564,8 +580,10 @@ impl GameState {
                         };
                         finish_action_early = true;
                     } else {
-                        f.pos.x += dir.x * stats.dash_speed;
-                        f.pos.z += dir.z * stats.dash_speed;
+                        f.vel.x = dir.x * stats.dash_speed;
+                        f.vel.z = dir.z * stats.dash_speed;
+                        f.pos.x += f.vel.x;
+                        f.pos.z += f.vel.z;
                         f.state = FighterState::Dash {
                             dir,
                             elapsed: elapsed + 1,
@@ -601,9 +619,10 @@ impl GameState {
                     f.state = FighterState::Guard;
                 }
                 f.facing = lock_dir;
+                decay_ground_slide(f, stats.run_speed * Fix::lit("0.70"));
                 // Allow dodge out of guard on explicit dodge press
                 if stamina >= stats.dodge_stamina_cost
-                    && f.input_buffer.consume_buffered_dodge(frame)
+                    && f.input_buffer.consume_buffered_dodge(active_tick)
                 {
                     let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
                     f.stamina -= stats.dodge_stamina_cost;
@@ -631,13 +650,17 @@ impl GameState {
             } else {
                 TriggerContext::Air
             };
-            if let Some(move_id) = choose_triggered_attack(f, moveset, trigger_ctx, None, frame) {
+            if let Some(move_id) =
+                choose_triggered_attack(f, moveset, trigger_ctx, None, active_tick)
+            {
                 self.start_attack_on_fighter(p, cfg, move_id, lock_dir, opp_snap.0, frame);
                 return;
             }
 
             // Buffered Dodge
-            if stamina >= stats.dodge_stamina_cost && f.input_buffer.consume_buffered_dodge(frame) {
+            if stamina >= stats.dodge_stamina_cost
+                && f.input_buffer.consume_buffered_dodge(active_tick)
+            {
                 let dodge_dir = if wish != Vec3Fix::ZERO { wish } else { lock_right };
                 f.stamina -= stats.dodge_stamina_cost;
                 f.state = FighterState::Dodge {
@@ -657,39 +680,41 @@ impl GameState {
             }
 
             // Buffered Directional / Homing Dash
-            if stamina >= stats.dash_stamina_cost && f.input_buffer.consume_buffered_dash(frame) {
+            if stamina >= stats.dash_stamina_cost
+                && f.input_buffer.consume_buffered_dash(active_tick)
+            {
                 self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
                 return;
             }
 
-            // Jump trigger
-            if grounded && f.input_buffer.consume_buffered_jump(frame) {
-                f.vel = Vec3Fix::new(
-                    wish.x * (stats.run_speed * Fix::lit("0.8")),
-                    stats.jump_velocity,
-                    wish.z * (stats.run_speed * Fix::lit("0.8")),
-                );
+            // Jump trigger (preserves current ground momentum into air drift)
+            if grounded && f.input_buffer.consume_buffered_jump(active_tick) {
+                let jump_vx = if wish != Vec3Fix::ZERO {
+                    wish.x * (stats.run_speed * Fix::lit("0.8"))
+                } else {
+                    f.vel.x * Fix::lit("0.8")
+                };
+                let jump_vz = if wish != Vec3Fix::ZERO {
+                    wish.z * (stats.run_speed * Fix::lit("0.8"))
+                } else {
+                    f.vel.z * Fix::lit("0.8")
+                };
+                f.vel = Vec3Fix::new(jump_vx, stats.jump_velocity, jump_vz);
                 f.grounded = false;
                 f.state = FighterState::Jump;
                 step_air_physics(f, &stats, wish);
                 return;
             }
 
-            // Free 360° Run / Air Drift
+            // Free 360° Ground Acceleration/Friction & Air Drift
             if !grounded {
                 f.state = FighterState::Jump;
                 if wish != Vec3Fix::ZERO {
                     f.facing = wish;
                 }
                 step_air_physics(f, &stats, wish);
-            } else if wish != Vec3Fix::ZERO {
-                f.pos.x += wish.x * stats.run_speed;
-                f.pos.z += wish.z * stats.run_speed;
-                f.facing = wish;
-                f.state = FighterState::Run;
             } else {
-                f.facing = lock_dir;
-                f.state = FighterState::Idle;
+                step_ground_360_movement(f, &stats, wish, lock_dir);
             }
         } else {
             let f = &mut self.fighters[p];
@@ -740,8 +765,18 @@ impl GameState {
         frame: u32,
     ) {
         let mv = &cfg.movesets[p].moves[move_id as usize];
+        let stats = &cfg.fighters[p];
         let f = &mut self.fighters[p];
         f.stamina = (f.stamina - mv.stamina_cost).max(0);
+        if matches!(f.state, FighterState::Dash { .. }) {
+            // Preserve controlled forward carry when canceling a dash into an attack.
+            let carry = stats.run_speed * Fix::lit("0.45");
+            f.vel.x = lock_dir.x * carry;
+            f.vel.z = lock_dir.z * carry;
+        } else if f.grounded {
+            f.vel.x = Fix::ZERO;
+            f.vel.z = Fix::ZERO;
+        }
         f.facing = lock_dir;
         f.tracking_locked = mv.tracking_frames == 0;
         apply_baked_root_motion(f, mv, 0);
@@ -1049,7 +1084,10 @@ impl GameState {
         let atk_idx = strike.atk_idx;
         let def_idx = strike.def_idx;
         let is_blocking = can_block(&self.fighters[def_idx]);
-        self.hitstop_remaining = self.hitstop_remaining.max(strike.hitstop_frames);
+        let guard_broken =
+            is_blocking && (self.fighters[def_idx].guard_gauge - strike.guard_damage) <= 0;
+        let impact_hitstop = compute_impact_hitstop(&strike, is_blocking, guard_broken);
+        self.hitstop_remaining = self.hitstop_remaining.max(impact_hitstop);
 
         let pushback_mag = if is_blocking {
             let def = &mut self.fighters[def_idx];
@@ -1153,12 +1191,25 @@ impl GameState {
 
 #[inline]
 fn wish_direction(input: CleanInput, lock_dir: Vec3Fix, lock_right: Vec3Fix) -> Vec3Fix {
-    let fwd = input.forward_axis();
-    let right = input.right_axis();
-    if fwd == 0 && right == 0 {
+    let fwd_ax = input.forward_axis();
+    let right_ax = input.right_axis();
+    if fwd_ax == 0 && right_ax == 0 {
         return Vec3Fix::ZERO;
     }
-    (lock_dir * Fix::from_num(fwd) + lock_right * Fix::from_num(right)).normalize_or(Vec3Fix::ZERO)
+    let step = input.yaw_step();
+    let (basis_fwd, basis_right) = if step == 0 {
+        (lock_dir, lock_right)
+    } else {
+        // 11.25 degrees per step in Q16: 11.25 * 65536 = 737_280.
+        let deg = Fix::from_bits((step as i64) * 737_280);
+        let c = cos_deg(deg);
+        let s = sin_deg(deg);
+        let rot_fwd = (lock_dir * c + lock_right * s).normalize_or(lock_dir);
+        let rot_right = rot_fwd.perp_right_xz();
+        (rot_fwd, rot_right)
+    };
+    (basis_fwd * Fix::from_num(fwd_ax) + basis_right * Fix::from_num(right_ax))
+        .normalize_or(Vec3Fix::ZERO)
 }
 
 fn choose_triggered_attack(
@@ -1236,6 +1287,55 @@ fn trigger_is_usable(
     f.input_buffer.has_buffered_button(frame, button)
 }
 
+fn step_ground_360_movement(
+    f: &mut Fighter,
+    stats: &FighterSimStats,
+    wish: Vec3Fix,
+    lock_dir: Vec3Fix,
+) {
+    let horiz = Vec2Fix::new(f.vel.x, f.vel.z);
+    if wish != Vec3Fix::ZERO {
+        let target = Vec2Fix::new(wish.x * stats.run_speed, wish.z * stats.run_speed);
+        let delta = target - horiz;
+        let max_accel = stats.run_speed * Fix::lit("0.60");
+        let mut next = if delta.length() <= max_accel {
+            target
+        } else {
+            horiz + delta.normalize_or(Vec2Fix::ZERO) * max_accel
+        };
+        let cap = stats.run_speed * Fix::lit("1.15");
+        if next.length() > cap {
+            next = next.normalize_or(Vec2Fix::ZERO) * cap;
+        }
+        f.vel.x = next.x;
+        f.vel.z = next.z;
+        f.pos.x += f.vel.x;
+        f.pos.z += f.vel.z;
+        f.facing = wish;
+        f.state = FighterState::Run;
+    } else {
+        decay_ground_slide(f, stats.run_speed * Fix::lit("0.55"));
+        f.facing = lock_dir;
+        f.state = FighterState::Idle;
+    }
+}
+
+#[inline]
+fn decay_ground_slide(f: &mut Fighter, decel: Fix) {
+    let horiz = Vec2Fix::new(f.vel.x, f.vel.z);
+    let len = horiz.length();
+    if len <= decel || len == Fix::ZERO {
+        f.vel.x = Fix::ZERO;
+        f.vel.z = Fix::ZERO;
+        return;
+    }
+    let next = horiz - horiz.normalize_or(Vec2Fix::ZERO) * decel;
+    f.vel.x = next.x;
+    f.vel.z = next.z;
+    f.pos.x += f.vel.x;
+    f.pos.z += f.vel.z;
+}
+
 fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix) {
     if wish != Vec3Fix::ZERO {
         f.vel.x += wish.x * stats.air_drift_accel;
@@ -1286,4 +1386,22 @@ fn can_block(def: &Fighter) -> bool {
             def.state,
             FighterState::Guard | FighterState::Blockstun { .. }
         )
+}
+
+#[inline]
+fn compute_impact_hitstop(strike: &StrikePayload, is_blocking: bool, guard_broken: bool) -> u16 {
+    if guard_broken {
+        return strike.hitstop_frames.max(10);
+    }
+    if is_blocking {
+        return ((strike.hitstop_frames.max(3) * 3) / 4).max(3);
+    }
+    let is_heavy = strike.damage >= 110
+        || strike.guard_damage >= 220
+        || strike.launch_vel_y > Fix::ZERO;
+    if is_heavy {
+        strike.hitstop_frames.clamp(7, 12)
+    } else {
+        strike.hitstop_frames.max(3)
+    }
 }

@@ -699,6 +699,7 @@ impl SimEventQueue {
 pub struct GameState {
     pub seed: u64,
     pub frame: u32,
+    pub active_tick: u32,
     pub hitstop_remaining: u16,
     pub fighters: [Fighter; 2],
     pub projectiles: [Projectile; MAX_PROJECTILES],
@@ -712,6 +713,7 @@ impl GameState {
         let mut hasher = blake3::Hasher::new();
         hasher.update(&self.seed.to_le_bytes());
         hasher.update(&self.frame.to_le_bytes());
+        hasher.update(&self.active_tick.to_le_bytes());
         hasher.update(&self.hitstop_remaining.to_le_bytes());
         self.fighters[0].hash_into(&mut hasher);
         self.fighters[1].hash_into(&mut hasher);

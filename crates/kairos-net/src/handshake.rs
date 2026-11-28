@@ -147,9 +147,12 @@ fn collect_logic_files(
         } else if path.is_file() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             // Skip client-side visual mesh model.glb (logic Root Motion lives in baked_motion.bin)
-            // and presentation-only profile.toml metadata.
+            // and presentation/local config files (profile.toml, visuals.toml, settings.toml, controls.toml).
             if file_name.eq_ignore_ascii_case("model.glb")
                 || file_name.eq_ignore_ascii_case("profile.toml")
+                || file_name.eq_ignore_ascii_case("visuals.toml")
+                || file_name.eq_ignore_ascii_case("settings.toml")
+                || file_name.eq_ignore_ascii_case("controls.toml")
             {
                 continue;
             }
