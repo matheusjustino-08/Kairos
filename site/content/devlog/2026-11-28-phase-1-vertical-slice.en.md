@@ -2,7 +2,8 @@
 title: Phase 1 — Vertical Slice & 1,200-Frame GGRS SyncTest
 date: 2026-11-28
 phase: PHASE 1
-media: media/phase1-wireframe.svg
+locale: en
+media: /media/phase1-wireframe.svg
 media_alt: Wireframe 3D fighter capsules, octagon arena bounds, and dynamic orbital sidestep axis
 summary: Deterministic I48F16 simulation, TOML-driven jab frame data, wgpu wireframe renderer, and 0-desync 4-frame rollback verification.
 ---

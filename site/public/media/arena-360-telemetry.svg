@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" fill="none">
+  <rect width="1120" height="520" fill="#090A0D"/>
+  <!-- Architectural 1px Swiss grid -->
+  <g stroke="#1B1F27" stroke-width="1">
+    <line x1="0" y1="64" x2="1120" y2="64"/>
+    <line x1="0" y1="260" x2="1120" y2="260"/>
+    <line x1="0" y1="456" x2="1120" y2="456"/>
+    <line x1="360" y1="0" x2="360" y2="520"/>
+    <line x1="740" y1="0" x2="740" y2="520"/>
+  </g>
+  <text x="28" y="38" fill="#F3F1EC" font-family="monospace" font-size="13" letter-spacing="2">KAIROS // 3D ARENA FIGHTER CORE [I48F16 · 60HZ · P2P]</text>
+  <text x="860" y="38" fill="#FF3B1D" font-family="monospace" font-size="12">LOCK-ON TRACKING WINDOW: 2F</text>
+
+  <!-- Left Panel: Top-Down 360 Arena Plane -->
+  <g transform="translate(180, 260)">
+    <polygon points="118,-48 48,-118 -48,-118 -118,-48 -118,48 -48,118 48,118 118,48" stroke="#303846" stroke-width="2" fill="#0E1117"/>
+    <circle cx="0" cy="0" r="88" stroke="#222732" stroke-dasharray="4 4"/>
+    <!-- Lock-On Vector -->
+    <line x1="-58" y1="20" x2="62" y2="-28" stroke="#7A869A" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <!-- P1 Shoulder Camera Cone -->
+    <polygon points="-98,36 -58,20 -82,-8" fill="#18D26E" fill-opacity="0.16" stroke="#18D26E" stroke-width="1"/>
+    <!-- Homing Dash Arc & Swept Projectile -->
+    <path d="M -52 16 Q -10 -58 58 -24" stroke="#E5A91A" stroke-width="2" stroke-dasharray="5 3"/>
+    <circle cx="8" cy="-16" r="10" stroke="#FF3B1D" stroke-width="2" fill="#FF3B1D" fill-opacity="0.22"/>
+    <circle cx="-58" cy="20" r="14" stroke="#F3F1EC" stroke-width="2" fill="#12161E"/>
+    <circle cx="62" cy="-28" r="14" stroke="#FF3B1D" stroke-width="2" fill="#12161E"/>
+    <text x="-70" y="54" fill="#18D26E" font-family="monospace" font-size="11">P1 CAM + LOCK_DIR</text>
+    <text x="26" y="-48" fill="#FF3B1D" font-family="monospace" font-size="11">P2 GUARD</text>
+  </g>
+
+  <!-- Center Panel: Camera Dither + Projectile Capsule Sweep -->
+  <g transform="translate(390, 92)">
+    <rect x="0" y="0" width="320" height="336" stroke="#22262E" fill="#0D0F14"/>
+    <text x="16" y="28" fill="#9AA3B2" font-family="monospace" font-size="12">FRAME PIPELINE // 16.67MS</text>
+    <line x1="16" y1="42" x2="304" y2="42" stroke="#22262E"/>
+
+    <!-- Frame Data Timeline Bar -->
+    <text x="16" y="76" fill="#F3F1EC" font-family="monospace" font-size="11">JAB.TOML (CANCELABLE -> DASH)</text>
+    <rect x="16" y="90" width="76" height="22" fill="#323A48"/>
+    <rect x="94" y="90" width="36" height="22" fill="#FF3B1D"/>
+    <rect x="132" y="90" width="60" height="22" fill="#E5A91A"/>
+    <rect x="194" y="90" width="110" height="22" fill="#1E242E"/>
+    <text x="24" y="105" fill="#F3F1EC" font-family="monospace" font-size="10">7F ST</text>
+    <text x="98" y="105" fill="#090A0D" font-family="monospace" font-size="10">3F ACT</text>
+    <text x="138" y="105" fill="#090A0D" font-family="monospace" font-size="10">6F HITSTOP</text>
+    <text x="206" y="105" fill="#9AA3B2" font-family="monospace" font-size="10">12F REC</text>
+
+    <!-- Guard Gauge / Stamina -->
+    <text x="16" y="156" fill="#9AA3B2" font-family="monospace" font-size="11">STAMINA [DASH / SUBSTITUTION]</text>
+    <rect x="16" y="166" width="288" height="10" stroke="#303846" fill="#090A0D"/>
+    <rect x="18" y="168" width="204" height="6" fill="#18D26E"/>
+
+    <text x="16" y="206" fill="#9AA3B2" font-family="monospace" font-size="11">GUARD GAUGE [180 DMG ON BLOCK -> BREAK]</text>
+    <rect x="16" y="216" width="288" height="10" stroke="#303846" fill="#090A0D"/>
+    <rect x="18" y="218" width="132" height="6" fill="#E5A91A"/>
+
+    <text x="16" y="264" fill="#F3F1EC" font-family="monospace" font-size="11">BAYER 4x4 CAM PROXIMITY DITHER</text>
+    <rect x="16" y="276" width="288" height="40" stroke="#22262E" fill="#090A0D"/>
+    <text x="28" y="301" fill="#18D26E" font-family="monospace" font-size="11">ONLINE VISUAL LOCK: DEBUG OVERLAYS OFF</text>
+  </g>
+
+  <!-- Right Panel: Handshake BLAKE3 & Replay -->
+  <g transform="translate(770, 92)">
+    <rect x="0" y="0" width="320" height="336" stroke="#22262E" fill="#0D0F14"/>
+    <text x="16" y="28" fill="#9AA3B2" font-family="monospace" font-size="12">NETCODE // GGRS + MATCHBOX</text>
+    <line x1="16" y1="42" x2="304" y2="42" stroke="#22262E"/>
+
+    <rect x="16" y="64" width="288" height="58" stroke="#18D26E" fill="#090A0D"/>
+    <text x="28" y="88" fill="#18D26E" font-family="monospace" font-size="11">LOGIC MODS -> BLAKE3 HANDSHAKE</text>
+    <text x="28" y="108" fill="#9AA3B2" font-family="monospace" font-size="10">STATS + MOVES + ARENA + BAKED_MOTION.BIN</text>
+
+    <rect x="16" y="138" width="288" height="52" stroke="#303846" fill="#090A0D"/>
+    <text x="28" y="160" fill="#F3F1EC" font-family="monospace" font-size="11">COSMETIC MODS + LOCALES</text>
+    <text x="28" y="178" fill="#7A869A" font-family="monospace" font-size="10">IGNORED IN HANDSHAKE // ZERO FALSE DESYNC</text>
+
+    <rect x="16" y="208" width="288" height="108" stroke="#FF3B1D" fill="#090A0D"/>
+    <text x="28" y="232" fill="#FF3B1D" font-family="monospace" font-size="11">REPLAY .KREP + TAKEOVER</text>
+    <text x="28" y="254" fill="#F3F1EC" font-family="monospace" font-size="10">POSTCARD STREAM + P1/P2 CONTROL SWAP</text>
+    <text x="28" y="274" fill="#9AA3B2" font-family="monospace" font-size="10">DESYNC REPORT -> /REPORTS/DESYNC_*</text>
+    <text x="28" y="294" fill="#18D26E" font-family="monospace" font-size="10">600F VERIFIED BIT-IDENTICAL BLAKE3</text>
+  </g>
+</svg>

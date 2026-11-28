@@ -2,7 +2,8 @@
 title: Fase 1 — Vertical Slice e GGRS SyncTest de 1.200 Frames
 date: 2026-11-28
 phase: FASE 1
-media: media/phase1-wireframe.svg
+locale: pt-BR
+media: /media/phase1-wireframe.svg
 media_alt: Cápsulas 3D wireframe, limites da arena octogonal e eixo orbital de sidestep
 summary: Simulação determinística em I48F16, frame data do jab em TOML, renderizador wireframe em wgpu e verificação de rollback com 0 dessincronizações.
 ---
