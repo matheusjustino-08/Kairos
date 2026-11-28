@@ -394,17 +394,160 @@ impl Default for FighterProfile {
 impl FighterProfile {
     /// Parses `accent_color` (`#RRGGBB` or `RRGGBB`) with safe cyan-teal fallback.
     pub fn accent_rgb(&self) -> [u8; 3] {
-        let hex = self.accent_color.trim().trim_start_matches('#');
-        if hex.len() == 6
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..2], 16),
-                u8::from_str_radix(&hex[2..4], 16),
-                u8::from_str_radix(&hex[4..6], 16),
-            )
-        {
-            return [r, g, b];
+        parse_hex_rgb(&self.accent_color, [0, 212, 170])
+    }
+}
+
+fn parse_hex_rgb(raw: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&hex[0..2], 16),
+            u8::from_str_radix(&hex[2..4], 16),
+            u8::from_str_radix(&hex[4..6], 16),
+        )
+    {
+        return [r, g, b];
+    }
+    fallback
+}
+
+/// Screen-space post-process visual preset (strictly client-side cosmetic).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostFilterPreset {
+    None,
+    #[default]
+    SwissBrutalist,
+    AnimeCel,
+    ComicHalftone,
+}
+
+impl PostFilterPreset {
+    pub const ALL: [Self; 4] = [
+        Self::None,
+        Self::SwissBrutalist,
+        Self::AnimeCel,
+        Self::ComicHalftone,
+    ];
+
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::SwissBrutalist => 1,
+            Self::AnimeCel => 2,
+            Self::ComicHalftone => 3,
         }
-        [0, 212, 170]
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_outline_thickness() -> f32 {
+    0.022
+}
+
+fn default_outline_color() -> String {
+    "#0A0D14".to_owned()
+}
+
+fn default_cel_bands() -> u32 {
+    3
+}
+
+fn default_cel_smoothness() -> f32 {
+    0.08
+}
+
+fn default_rim_strength() -> f32 {
+    0.32
+}
+
+fn default_shadow_intensity() -> f32 {
+    0.35
+}
+
+/// Client-only Toon outline, Cel-Shading, and post-process configuration (`visuals.toml`).
+/// Excluded from `kairos-net` BLAKE3 logic mod verification.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisualConfig {
+    #[serde(default = "default_true")]
+    pub outline_enabled: bool,
+    #[serde(default = "default_outline_thickness")]
+    pub outline_thickness: f32,
+    #[serde(default = "default_outline_color")]
+    pub outline_color: String,
+    #[serde(default = "default_cel_bands")]
+    pub cel_bands: u32,
+    #[serde(default = "default_cel_smoothness")]
+    pub cel_smoothness: f32,
+    #[serde(default = "default_rim_strength")]
+    pub rim_strength: f32,
+    #[serde(default = "default_shadow_intensity")]
+    pub shadow_intensity: f32,
+    #[serde(default)]
+    pub filter_preset: PostFilterPreset,
+}
+
+impl Default for VisualConfig {
+    fn default() -> Self {
+        Self {
+            outline_enabled: true,
+            outline_thickness: default_outline_thickness(),
+            outline_color: default_outline_color(),
+            cel_bands: default_cel_bands(),
+            cel_smoothness: default_cel_smoothness(),
+            rim_strength: default_rim_strength(),
+            shadow_intensity: default_shadow_intensity(),
+            filter_preset: PostFilterPreset::default(),
+        }
+    }
+}
+
+impl VisualConfig {
+    /// Clamps shader parameters into safe GPU ranges.
+    pub fn clamped(mut self) -> Self {
+        self.outline_thickness = if self.outline_thickness.is_finite() {
+            self.outline_thickness.clamp(0.0, 0.08)
+        } else {
+            default_outline_thickness()
+        };
+        self.cel_bands = self.cel_bands.clamp(2, 6);
+        self.cel_smoothness = if self.cel_smoothness.is_finite() {
+            self.cel_smoothness.clamp(0.0, 0.5)
+        } else {
+            default_cel_smoothness()
+        };
+        self.rim_strength = if self.rim_strength.is_finite() {
+            self.rim_strength.clamp(0.0, 1.0)
+        } else {
+            default_rim_strength()
+        };
+        self.shadow_intensity = if self.shadow_intensity.is_finite() {
+            self.shadow_intensity.clamp(0.0, 1.0)
+        } else {
+            default_shadow_intensity()
+        };
+        if self.outline_color.trim().is_empty() {
+            self.outline_color = default_outline_color();
+        }
+        self
+    }
+
+    pub fn outline_rgb_u8(&self) -> [u8; 3] {
+        parse_hex_rgb(&self.outline_color, [10, 13, 20])
+    }
+
+    pub fn set_outline_rgb_u8(&mut self, rgb: [u8; 3]) {
+        self.outline_color = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+    }
+
+    pub fn outline_rgb_f32(&self) -> [f32; 3] {
+        let [r, g, b] = self.outline_rgb_u8();
+        [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
     }
 }
 
@@ -526,7 +669,7 @@ impl FighterPack {
 
 /// Complete mod pack loaded from `/mods/base/` (supports 1..N fighters under `fighters/<id>/`
 /// or single-fighter root layout).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BaseModPack {
     pub root_dir: PathBuf,
     pub manifest: ModManifest,
@@ -536,6 +679,7 @@ pub struct BaseModPack {
     pub triggers: Vec<MoveTriggerDef>,
     pub fighters: BTreeMap<String, FighterPack>,
     pub locales: BTreeMap<String, ModLocaleFile>,
+    pub visuals: VisualConfig,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
     pub budget_report: Option<BudgetReport>,
 }
@@ -598,6 +742,12 @@ impl BaseModPack {
             }
         }
 
+        let visuals = if vfs.resolve_path("visuals.toml").is_some() {
+            vfs.read_merged_toml::<VisualConfig>("visuals.toml")?.clamped()
+        } else {
+            VisualConfig::default()
+        };
+
         Ok(Self {
             root_dir: base_layer.root_dir.clone(),
             manifest,
@@ -607,6 +757,7 @@ impl BaseModPack {
             triggers: primary.triggers,
             fighters,
             locales,
+            visuals,
             baked_motion: primary.baked_motion,
             budget_report: primary.budget_report,
         })
@@ -709,6 +860,17 @@ impl BaseModPack {
         })?;
 
         Ok(())
+    }
+
+    /// Writes client-only `visuals.toml` (Toon outline, Cel-Shading, and filter preset) back to mod root.
+    pub fn save_visuals_toml(&self) -> Result<(), ModError> {
+        let visuals_path = self.root_dir.join("visuals.toml");
+        let content = toml::to_string_pretty(&self.visuals)
+            .map_err(|e| ModError::Validation(format!("failed to serialize visuals.toml: {e}")))?;
+        fs::write(&visuals_path, content).map_err(|source| ModError::Io {
+            path: visuals_path,
+            source,
+        })
     }
 
     pub fn find_base_mod_dir() -> Result<PathBuf, ModError> {
@@ -1452,6 +1614,41 @@ mod tests {
         assert_eq!(clamped.accent_rgb(), [0, 212, 170]);
         assert_eq!(clamped.ratings.speed, 1);
         assert_eq!(clamped.ratings.range, 5);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn visuals_toml_loads_clamps_falls_back_and_roundtrips() {
+        let dir = unique_temp_dir("kairos_visuals_toml");
+        let base_dir = BaseModPack::find_base_mod_dir().expect("mods/base");
+        let template_dir = base_dir.parent().unwrap().join("template");
+        copy_dir_all(&template_dir, &dir).unwrap();
+        let _ = fs::remove_file(dir.join("visuals.toml"));
+
+        let fallback_pack = BaseModPack::load_from_dir(&dir).expect("loads without visuals.toml");
+        assert_eq!(fallback_pack.visuals, VisualConfig::default());
+
+        fs::write(
+            dir.join("visuals.toml"),
+            "outline_enabled = true\noutline_thickness = 0.5\noutline_color = \"#112233\"\ncel_bands = 10\ncel_smoothness = -1.0\nrim_strength = 2.0\nshadow_intensity = 0.45\nfilter_preset = \"anime_cel\"\n",
+        )
+        .unwrap();
+        let mut loaded = BaseModPack::load_from_dir(&dir).expect("loads and clamps visuals.toml");
+        assert!((loaded.visuals.outline_thickness - 0.08).abs() < 1e-6);
+        assert_eq!(loaded.visuals.cel_bands, 6);
+        assert!((loaded.visuals.cel_smoothness - 0.0).abs() < 1e-6);
+        assert!((loaded.visuals.rim_strength - 1.0).abs() < 1e-6);
+        assert_eq!(loaded.visuals.filter_preset, PostFilterPreset::AnimeCel);
+        assert_eq!(loaded.visuals.outline_rgb_u8(), [0x11, 0x22, 0x33]);
+
+        loaded.visuals.filter_preset = PostFilterPreset::ComicHalftone;
+        loaded.visuals.set_outline_rgb_u8([0xFE, 0x10, 0x20]);
+        loaded.save_visuals_toml().expect("save visuals.toml");
+
+        let reloaded = BaseModPack::load_from_dir(&dir).expect("reload saved visuals.toml");
+        assert_eq!(reloaded.visuals.filter_preset, PostFilterPreset::ComicHalftone);
+        assert_eq!(reloaded.visuals.outline_color, "#FE1020");
 
         let _ = fs::remove_dir_all(&dir);
     }

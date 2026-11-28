@@ -1,0 +1,9 @@
+# KAIROS Visuals & Shaders Config (client-only, excluded from online BLAKE3 logic hash)
+outline_enabled = true
+outline_thickness = 0.022
+outline_color = "#0A0D14"
+cel_bands = 3
+cel_smoothness = 0.08
+rim_strength = 0.32
+shadow_intensity = 0.35
+filter_preset = "swiss_brutalist"
