@@ -2,7 +2,7 @@ use kairos_math::{Capsule3D, Fix, Vec3Fix};
 use serde::{Deserialize, Serialize};
 
 use crate::arena::EdgeProp;
-use crate::input::InputBuffer;
+use crate::input::{InputBuffer, TriggerButton};
 
 /// Fixed-size custom mod state buffer per fighter (4 KiB), keeping `GameState` flat & stateless for WASM.
 pub const CUSTOM_DATA_BYTES: usize = 4096;
@@ -12,6 +12,12 @@ pub const SIM_EVENT_CAPACITY: usize = 64;
 pub const MAX_MOVE_FRAMES: usize = 128;
 /// Maximum simultaneous 3D projectiles stored flat inside [`GameState`].
 pub const MAX_PROJECTILES: usize = 8;
+/// Maximum moves registered per fighter in [`FighterMoveSet`].
+pub const MAX_SIM_MOVES: usize = 12;
+/// Maximum declarative move trigger entries per fighter in [`FighterMoveSet`].
+pub const MAX_MOVE_TRIGGERS: usize = 16;
+/// Fixed-length ASCII buffer storing the animation clip name for each move.
+pub const MOVE_TAG_LEN: usize = 24;
 
 /// Kind of attack move in the 3D Arena Fighter core.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -79,12 +85,66 @@ pub struct SimMoveData {
     pub projectile_spawn_offset: Vec3Fix,
     pub root_motion: [Vec3Fix; MAX_MOVE_FRAMES],
     pub root_motion_len: u16,
+    pub anim_tag: [u8; MOVE_TAG_LEN],
+}
+
+impl Default for SimMoveData {
+    fn default() -> Self {
+        Self {
+            kind: MoveKind::Melee,
+            air_ok: false,
+            tracking_frames: 0,
+            cancel_into_dash_on_hit: false,
+            startup_frames: 1,
+            active_frames: 1,
+            recovery_frames: 1,
+            damage: 0,
+            chip_damage: 0,
+            guard_damage: 0,
+            stamina_cost: 0,
+            hitstop_frames: 0,
+            hitstun_frames: 0,
+            blockstun_frames: 0,
+            pushback_on_hit: Fix::ZERO,
+            pushback_on_block: Fix::ZERO,
+            launch_vel_y: Fix::ZERO,
+            hitbox_radius: Fix::ZERO,
+            hitbox_a: Vec3Fix::ZERO,
+            hitbox_b: Vec3Fix::ZERO,
+            projectile_speed: Fix::ZERO,
+            projectile_radius: Fix::ZERO,
+            projectile_lifetime_frames: 0,
+            projectile_spawn_offset: Vec3Fix::ZERO,
+            root_motion: [Vec3Fix::ZERO; MAX_MOVE_FRAMES],
+            root_motion_len: 0,
+            anim_tag: [0u8; MOVE_TAG_LEN],
+        }
+    }
 }
 
 impl SimMoveData {
     #[inline]
     pub const fn total_frames(&self) -> u16 {
         self.startup_frames + self.active_frames + self.recovery_frames
+    }
+
+    /// Encodes up to `MOVE_TAG_LEN` UTF-8/ASCII bytes of an animation clip tag.
+    pub fn encode_anim_tag(name: &str) -> [u8; MOVE_TAG_LEN] {
+        let mut buf = [0u8; MOVE_TAG_LEN];
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(MOVE_TAG_LEN);
+        buf[..len].copy_from_slice(&bytes[..len]);
+        buf
+    }
+
+    /// Returns the move's animation clip name (trimmed at the first NUL byte), if present.
+    pub fn anim_name(&self) -> &str {
+        let len = self
+            .anim_tag
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(MOVE_TAG_LEN);
+        core::str::from_utf8(&self.anim_tag[..len]).unwrap_or("")
     }
 
     /// Returns the deterministic local-space Root Motion delta (`x=forward, y=up, z=right`)
@@ -96,6 +156,89 @@ impl SimMoveData {
         } else {
             Vec3Fix::ZERO
         }
+    }
+}
+
+/// Execution context condition for a declarative [`MoveTrigger`].
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TriggerContext {
+    #[default]
+    Any,
+    Ground,
+    Air,
+    Dash,
+    Combo,
+}
+
+/// Declarative entry mapping a player input button + fighter context to a move index.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MoveTrigger {
+    pub button: TriggerButton,
+    pub context: TriggerContext,
+    pub move_id: u16,
+    pub from_move_id: Option<u16>,
+    pub priority: u8,
+}
+
+impl Default for MoveTrigger {
+    fn default() -> Self {
+        Self {
+            button: TriggerButton::Light,
+            context: TriggerContext::Any,
+            move_id: 0,
+            from_move_id: None,
+            priority: 0,
+        }
+    }
+}
+
+/// Per-fighter move table and declarative trigger bindings stored immutably inside `SimConfig`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FighterMoveSet {
+    pub moves: Vec<SimMoveData>,
+    pub triggers: Vec<MoveTrigger>,
+}
+
+impl FighterMoveSet {
+    /// Builds a validated moveset with triggers sorted deterministically by descending priority.
+    pub fn new(moves: Vec<SimMoveData>, mut triggers: Vec<MoveTrigger>) -> Self {
+        triggers.sort_by(|a, b| b.priority.cmp(&a.priority));
+        Self { moves, triggers }
+    }
+
+    /// Generates fallback declarative triggers from `MoveKind` when a mod omits `triggers.toml`.
+    pub fn with_default_triggers(moves: Vec<SimMoveData>) -> Self {
+        let mut triggers = Vec::new();
+        let mut has_light = false;
+        let mut has_proj = false;
+
+        for (idx, mv) in moves.iter().enumerate() {
+            match mv.kind {
+                MoveKind::Melee if !has_light => {
+                    triggers.push(MoveTrigger {
+                        button: TriggerButton::Light,
+                        context: TriggerContext::Any,
+                        move_id: idx as u16,
+                        from_move_id: None,
+                        priority: 10,
+                    });
+                    has_light = true;
+                }
+                MoveKind::Projectile if !has_proj => {
+                    triggers.push(MoveTrigger {
+                        button: TriggerButton::Projectile,
+                        context: TriggerContext::Any,
+                        move_id: idx as u16,
+                        from_move_id: None,
+                        priority: 10,
+                    });
+                    has_proj = true;
+                }
+                _ => {}
+            }
+        }
+
+        Self::new(moves, triggers)
     }
 }
 
@@ -384,6 +527,11 @@ pub enum SimEventKind {
         proj_a: u32,
         proj_b: u32,
     },
+    ModCustom {
+        player: u8,
+        code: u32,
+        payload: i32,
+    },
 }
 
 impl SimEventKind {
@@ -445,6 +593,15 @@ impl SimEventKind {
                 hasher.update(&[10u8]);
                 hasher.update(&proj_a.to_le_bytes());
                 hasher.update(&proj_b.to_le_bytes());
+            }
+            Self::ModCustom {
+                player,
+                code,
+                payload,
+            } => {
+                hasher.update(&[11u8, player]);
+                hasher.update(&code.to_le_bytes());
+                hasher.update(&payload.to_le_bytes());
             }
         }
     }

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use ggrs::{DesyncDetection, GgrsEvent, GgrsRequest, P2PSession, PlayerType, SessionBuilder};
 use kairos_sim::{GameState, RawInput, SimConfig, SimEvent, SimEventKind};
-use matchbox_socket::{PeerId, PeerState, WebRtcSocket, WebRtcSocketBuilder};
+use matchbox_socket::{PeerId, PeerState, RtcIceServerConfig, WebRtcSocket, WebRtcSocketBuilder};
 
 use crate::NetError;
 use crate::handshake::{
@@ -131,11 +131,25 @@ impl OnlineSessionManager {
     }
 
     pub fn connect(&mut self, ws_base_url: &str, room_code: &str, seed: u64) {
+        self.connect_with_ice_servers(ws_base_url, room_code, seed, None);
+    }
+
+    pub fn connect_with_ice_servers(
+        &mut self,
+        ws_base_url: &str,
+        room_code: &str,
+        seed: u64,
+        ice_servers: Option<RtcIceServerConfig>,
+    ) {
         let clean_base = ws_base_url.trim_end_matches('/');
         let normalized_code = room_code.trim().to_ascii_uppercase();
         let room_url = format!("{clean_base}/ws/{normalized_code}");
 
-        let (socket, loop_fut) = WebRtcSocketBuilder::new(room_url)
+        let mut builder = WebRtcSocketBuilder::new(room_url);
+        if let Some(ice) = ice_servers {
+            builder = builder.ice_server(ice);
+        }
+        let (socket, loop_fut) = builder
             .add_reliable_channel()
             .add_unreliable_channel()
             .build();

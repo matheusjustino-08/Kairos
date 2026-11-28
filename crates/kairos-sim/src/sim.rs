@@ -2,9 +2,10 @@ use kairos_math::{Capsule3D, Fix, Vec2Fix, Vec3Fix};
 
 use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
+use crate::script::{NoopScriptHost, SimHook, SimScriptHost};
 use crate::state::{
-    Fighter, FighterSimStats, FighterState, GameState, MAX_PROJECTILES, MoveKind, Projectile,
-    SimEventKind, SimMoveData,
+    Fighter, FighterMoveSet, FighterSimStats, FighterState, GameState, MAX_PROJECTILES, MoveKind,
+    Projectile, SimEventKind, SimMoveData, TriggerContext,
 };
 
 struct StrikePayload {
@@ -53,6 +54,18 @@ impl GameState {
 
     /// Advances the deterministic 60Hz 3D Arena Fighter simulation by exactly one frame.
     pub fn advance_frame(&mut self, cfg: &SimConfig, raw_inputs: [RawInput; 2]) {
+        let mut noop = NoopScriptHost;
+        self.advance_frame_with_host(cfg, raw_inputs, &mut noop);
+    }
+
+    /// Advances one deterministic 60Hz frame while dispatching stateless mod hooks
+    /// (`OnMoveStart`, `OnHit`, `OnTick`) to `host`.
+    pub fn advance_frame_with_host(
+        &mut self,
+        cfg: &SimConfig,
+        raw_inputs: [RawInput; 2],
+        host: &mut dyn SimScriptHost,
+    ) {
         let frame = self.frame;
 
         // 1. SOCD clean and push inputs into each fighter's 60-frame ring-buffer.
@@ -77,6 +90,7 @@ impl GameState {
         ];
 
         // 5. Fighter state machine transitions, resources, dashes, air physics, and projectile spawns.
+        let prev_events_len = self.events.total_emitted();
         for p in 0..2 {
             let (lock_dir, lock_right) = bases[p];
             self.step_fighter_state_and_move(
@@ -89,15 +103,148 @@ impl GameState {
             );
         }
 
+        // Collect any AttackStarted hooks emitted during step_fighter_state_and_move.
+        let mut started_moves: [Option<u16>; 2] = [None, None];
+        for evt in self.events.iter() {
+            if evt.seq >= prev_events_len
+                && evt.frame == frame
+                && let SimEventKind::AttackStarted { player, move_id } = evt.kind
+            {
+                started_moves[player as usize] = Some(move_id);
+            }
+        }
+        for (p, move_opt) in started_moves.into_iter().enumerate() {
+            if let Some(move_id) = move_opt {
+                host.on_hook(p, SimHook::OnMoveStart { move_id }, self, cfg);
+            }
+        }
+
         // 6. 3D pushbox resolution (jump-over aware) and convex 2D arena containment.
         self.resolve_pushboxes_and_arena(cfg, frame);
 
         // 7. Symmetrical melee + 3D projectile combat resolution.
+        let pre_combat_seq = self.events.total_emitted();
         self.resolve_melee_combat(cfg, frame);
         self.step_and_resolve_projectiles(cfg, frame);
 
-        // 8. Advance simulation frame counter.
+        let mut hit_hooks: [Option<(u8, u16, i32)>; 2] = [None, None];
+        for evt in self.events.iter() {
+            if evt.seq >= pre_combat_seq
+                && evt.frame == frame
+                && let SimEventKind::AttackHit {
+                    attacker,
+                    defender,
+                    move_id,
+                    damage,
+                } = evt.kind
+            {
+                hit_hooks[attacker as usize] = Some((defender, move_id, damage));
+            }
+        }
+        for (p, hit_opt) in hit_hooks.into_iter().enumerate() {
+            if let Some((defender, move_id, damage)) = hit_opt {
+                host.on_hook(
+                    p,
+                    SimHook::OnHit {
+                        defender,
+                        move_id,
+                        damage,
+                    },
+                    self,
+                    cfg,
+                );
+            }
+        }
+
+        // 8. Per-fighter stateless OnTick hook.
+        for p in 0..2 {
+            host.on_hook(p, SimHook::OnTick, self, cfg);
+        }
+
+        // 9. Advance simulation frame counter.
         self.frame += 1;
+    }
+
+    /// Applies an immediate deterministic fixed-point velocity impulse to `player`.
+    pub fn apply_fighter_impulse(&mut self, player: usize, delta_vel: Vec3Fix) {
+        if let Some(f) = self.fighters.get_mut(player) {
+            f.vel += delta_vel;
+            if delta_vel.y > Fix::ZERO {
+                f.grounded = false;
+                if f.state.is_neutral() {
+                    f.state = FighterState::Jump;
+                }
+            }
+        }
+    }
+
+    /// Spawns a deterministic 3D projectile from a stateless mod script using fixed-point math.
+    pub fn spawn_script_projectile(
+        &mut self,
+        owner_idx: usize,
+        offset: Vec3Fix,
+        speed: Fix,
+        radius: Fix,
+        damage: i32,
+        lifetime_frames: u16,
+    ) -> u32 {
+        let owner = owner_idx.min(1);
+        let Some(slot) = self.projectiles.iter().position(|pr| !pr.active) else {
+            return 0;
+        };
+        let pos = self.fighters[owner].pos;
+        let facing = self.fighters[owner].facing;
+        let opp_pos = self.fighters[1 - owner].pos;
+        let right = facing.perp_right_xz();
+        let spawn_pos = pos + facing * offset.x + Vec3Fix::UP * offset.y + right * offset.z;
+        let aim_target = opp_pos + Vec3Fix::UP * Fix::lit("1.10");
+        let dir = (aim_target - spawn_pos).normalize_or(facing);
+        let id = self.next_projectile_id;
+        self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
+
+        self.projectiles[slot] = Projectile {
+            active: true,
+            id,
+            owner: owner as u8,
+            move_id: 0,
+            pos: spawn_pos,
+            vel: dir * speed,
+            radius: radius.max(Fix::lit("0.05")),
+            damage: damage.max(0),
+            chip_damage: (damage / 6).max(0),
+            guard_damage: (damage * 2).max(10),
+            hitstop_frames: 4,
+            hitstun_frames: 14,
+            blockstun_frames: 8,
+            pushback_on_hit: Fix::lit("0.40"),
+            pushback_on_block: Fix::lit("0.25"),
+            remaining_frames: lifetime_frames.max(1),
+        };
+
+        self.events.push(
+            self.frame,
+            SimEventKind::ProjectileSpawned {
+                owner: owner as u8,
+                proj_id: id,
+            },
+            spawn_pos,
+        );
+        id
+    }
+
+    /// Emits a deterministic custom mod event (`SimEventKind::ModCustom`).
+    pub fn emit_mod_event(&mut self, player: usize, code: u32, payload: i32) {
+        let idx = player.min(1);
+        let pos = self.fighters[idx].pos;
+        self.events.push(
+            self.frame,
+            SimEventKind::ModCustom {
+                player: idx as u8,
+                code,
+                payload,
+            },
+            pos,
+        );
     }
 
     fn update_lock_bases(&mut self, cfg: &SimConfig) -> [(Vec3Fix, Vec3Fix); 2] {
@@ -136,8 +283,9 @@ impl GameState {
                 FighterState::Attack {
                     move_id, elapsed, ..
                 } => {
-                    let mv = &cfg.moves[move_id as usize];
-                    if elapsed < mv.tracking_frames {
+                    if let Some(mv) = cfg.fighter_move(p, move_id)
+                        && elapsed < mv.tracking_frames
+                    {
                         f.tracking_locked = false;
                         f.facing = dirs[p];
                     } else {
@@ -163,7 +311,8 @@ impl GameState {
         frame: u32,
     ) {
         let stats = cfg.fighters[p];
-        let moves = &cfg.moves[..cfg.move_count];
+        let moveset = &cfg.movesets[p];
+        let moves = moveset.moves.as_slice();
         let mut spawn_req: Option<(u16, Vec3Fix, Vec3Fix)> = None;
 
         {
@@ -195,6 +344,27 @@ impl GameState {
                     has_connected,
                 } => {
                     let mv = &moves[move_id as usize];
+                    // Hit-confirm combo routes via declarative trigger table
+                    if has_connected
+                        && let Some(next_move_id) = choose_triggered_attack(
+                            f,
+                            moveset,
+                            TriggerContext::Combo,
+                            Some(move_id),
+                            frame,
+                        )
+                    {
+                        self.start_attack_on_fighter(
+                            p,
+                            cfg,
+                            next_move_id,
+                            lock_dir,
+                            opp_snap.0,
+                            frame,
+                        );
+                        return;
+                    }
+
                     // Dash-cancel on connect (cancelable melee routes)
                     if has_connected
                         && mv.cancel_into_dash_on_hit
@@ -339,9 +509,13 @@ impl GameState {
 
                     // Cancelable Dash window once `dash_cancel_frame` is reached
                     if elapsed >= stats.dash_cancel_frame {
-                        if let Some(move_id) = choose_triggered_attack(f, moves, frame)
-                            && f.stamina >= moves[move_id as usize].stamina_cost
-                        {
+                        if let Some(move_id) = choose_triggered_attack(
+                            f,
+                            moveset,
+                            TriggerContext::Dash,
+                            None,
+                            frame,
+                        ) {
                             self.start_attack_on_fighter(
                                 p, cfg, move_id, lock_dir, opp_snap.0, frame,
                             );
@@ -451,10 +625,13 @@ impl GameState {
                 f.state = FighterState::Idle;
             }
 
-            // Buffered Attacks (ground or air if move supports `air_ok`)
-            if let Some(move_id) = choose_triggered_attack(f, moves, frame)
-                && f.stamina >= moves[move_id as usize].stamina_cost
-            {
+            // Buffered Attacks (ground or air via declarative trigger table)
+            let trigger_ctx = if grounded {
+                TriggerContext::Ground
+            } else {
+                TriggerContext::Air
+            };
+            if let Some(move_id) = choose_triggered_attack(f, moveset, trigger_ctx, None, frame) {
                 self.start_attack_on_fighter(p, cfg, move_id, lock_dir, opp_snap.0, frame);
                 return;
             }
@@ -562,7 +739,7 @@ impl GameState {
         opp_pos: Vec3Fix,
         frame: u32,
     ) {
-        let mv = &cfg.moves[move_id as usize];
+        let mv = &cfg.movesets[p].moves[move_id as usize];
         let f = &mut self.fighters[p];
         f.stamina = (f.stamina - mv.stamina_cost).max(0);
         f.facing = lock_dir;
@@ -599,7 +776,7 @@ impl GameState {
         opp_pos: Vec3Fix,
         frame: u32,
     ) {
-        let mv = &cfg.moves[move_id as usize];
+        let mv = &cfg.movesets[owner_idx].moves[move_id as usize];
         let Some(slot) = self.projectiles.iter().position(|pr| !pr.active) else {
             return;
         };
@@ -703,7 +880,6 @@ impl GameState {
     }
 
     fn resolve_melee_combat(&mut self, cfg: &SimConfig, frame: u32) {
-        let moves = &cfg.moves[..cfg.move_count];
         let hurtboxes = [
             self.fighters[0].hurtbox_capsule(&cfg.fighters[0]),
             self.fighters[1].hurtbox_capsule(&cfg.fighters[1]),
@@ -726,6 +902,7 @@ impl GameState {
             if has_connected {
                 continue;
             }
+            let moves = cfg.fighter_moves(atk_idx);
             let Some(hitbox) = self.fighters[atk_idx].active_hitbox_capsule(moves) else {
                 continue;
             };
@@ -984,20 +1161,79 @@ fn wish_direction(input: CleanInput, lock_dir: Vec3Fix, lock_right: Vec3Fix) -> 
     (lock_dir * Fix::from_num(fwd) + lock_right * Fix::from_num(right)).normalize_or(Vec3Fix::ZERO)
 }
 
-fn choose_triggered_attack(f: &mut Fighter, moves: &[SimMoveData], frame: u32) -> Option<u16> {
-    if !moves.is_empty() && f.input_buffer.consume_buffered_attack_light(frame) {
-        let mv = &moves[0];
-        if f.grounded || mv.air_ok {
-            return Some(0);
+fn choose_triggered_attack(
+    f: &mut Fighter,
+    moveset: &FighterMoveSet,
+    ctx: TriggerContext,
+    from_move_id: Option<u16>,
+    frame: u32,
+) -> Option<u16> {
+    let moves = moveset.moves.as_slice();
+    let triggers = moveset.triggers.as_slice();
+
+    // Pass 1: exact context match (e.g. Dash -> Dash attack, Air -> Air attack, Combo -> follow-up)
+    for trig in triggers {
+        if trig.context != ctx {
+            continue;
+        }
+        if ctx == TriggerContext::Combo
+            && let Some(req_prev) = trig.from_move_id
+            && Some(req_prev) != from_move_id
+        {
+            continue;
+        }
+        if trigger_is_usable(f, moves, trig.move_id, trig.button, frame) {
+            f.input_buffer.consume_buffered_button(frame, trig.button);
+            return Some(trig.move_id);
         }
     }
-    if moves.len() > 1 && f.input_buffer.consume_buffered_projectile(frame) {
-        let mv = &moves[1];
-        if f.grounded || mv.air_ok {
-            return Some(1);
+
+    // Pass 2: fallback general contexts (never applied to Combo chains)
+    if ctx == TriggerContext::Combo {
+        return None;
+    }
+
+    for trig in triggers {
+        let fallback_ok = match ctx {
+            TriggerContext::Dash => {
+                trig.context == TriggerContext::Any
+                    || (f.grounded && trig.context == TriggerContext::Ground)
+                    || (!f.grounded && trig.context == TriggerContext::Air)
+            }
+            TriggerContext::Ground | TriggerContext::Air => trig.context == TriggerContext::Any,
+            TriggerContext::Any => trig.context == TriggerContext::Any,
+            TriggerContext::Combo => false,
+        };
+        if !fallback_ok {
+            continue;
+        }
+        if trigger_is_usable(f, moves, trig.move_id, trig.button, frame) {
+            f.input_buffer.consume_buffered_button(frame, trig.button);
+            return Some(trig.move_id);
         }
     }
+
     None
+}
+
+#[inline]
+fn trigger_is_usable(
+    f: &Fighter,
+    moves: &[SimMoveData],
+    move_id: u16,
+    button: crate::input::TriggerButton,
+    frame: u32,
+) -> bool {
+    let Some(mv) = moves.get(move_id as usize) else {
+        return false;
+    };
+    if !f.grounded && !mv.air_ok {
+        return false;
+    }
+    if f.stamina < mv.stamina_cost {
+        return false;
+    }
+    f.input_buffer.has_buffered_button(frame, button)
 }
 
 fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix) {

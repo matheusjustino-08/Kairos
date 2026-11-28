@@ -17,3 +17,8 @@ postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+kairos-signal = { path = "../kairos-signal" }
+tokio.workspace = true
+axum.workspace = true

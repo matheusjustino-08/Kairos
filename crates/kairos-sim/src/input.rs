@@ -5,12 +5,41 @@ pub const INPUT_BUFFER_CAPACITY: usize = 60;
 /// Input buffer tolerance window in frames for discrete combat actions.
 pub const BUFFER_TOLERANCE_FRAMES: usize = 6;
 
-const ACTION_SLOTS: usize = 5;
+const ACTION_SLOTS: usize = 6;
 const SLOT_ATTACK_LIGHT: usize = 0;
 const SLOT_ATTACK_PROJECTILE: usize = 1;
 const SLOT_JUMP: usize = 2;
 const SLOT_DASH: usize = 3;
 const SLOT_DODGE: usize = 4;
+const SLOT_ATTACK_GUARD_BREAK: usize = 5;
+
+/// Discrete attack button mapped in declarative move trigger tables.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TriggerButton {
+    Light,
+    Projectile,
+    GuardBreak,
+}
+
+impl TriggerButton {
+    #[inline]
+    pub const fn raw_flag(self) -> u16 {
+        match self {
+            Self::Light => RawInput::ATTACK_LIGHT,
+            Self::Projectile => RawInput::ATTACK_PROJECTILE,
+            Self::GuardBreak => RawInput::ATTACK_GUARD_BREAK,
+        }
+    }
+
+    #[inline]
+    const fn buffer_slot(self) -> usize {
+        match self {
+            Self::Light => SLOT_ATTACK_LIGHT,
+            Self::Projectile => SLOT_ATTACK_PROJECTILE,
+            Self::GuardBreak => SLOT_ATTACK_GUARD_BREAK,
+        }
+    }
+}
 
 /// Raw bitflags representing player inputs for a single 60Hz tick in 3D Arena Fighter controls.
 ///
@@ -31,6 +60,7 @@ impl RawInput {
     pub const DASH: u16 = 1 << 7;
     pub const GUARD: u16 = 1 << 8;
     pub const DODGE: u16 = 1 << 9;
+    pub const ATTACK_GUARD_BREAK: u16 = 1 << 10;
 
     // Semantic aliases preserved for readability across tests/tools.
     pub const UP: u16 = Self::MOVE_FORWARD;
@@ -38,6 +68,7 @@ impl RawInput {
     pub const FORWARD: u16 = Self::MOVE_FORWARD;
     pub const BACK: u16 = Self::MOVE_BACK;
     pub const ATTACK_1: u16 = Self::ATTACK_LIGHT;
+    pub const ATTACK_HEAVY: u16 = Self::ATTACK_GUARD_BREAK;
 
     #[inline]
     pub const fn empty() -> Self {
@@ -164,10 +195,10 @@ impl InputBuffer {
         self.frames[idx]
     }
 
-    fn consume_buffered_flag(&mut self, current_frame: u32, flag: u16, slot: usize) -> bool {
+    fn find_buffered_edge_frame(&self, current_frame: u32, flag: u16, slot: usize) -> Option<i32> {
         let count = (self.len as usize).min(BUFFER_TOLERANCE_FRAMES);
         if count == 0 {
-            return false;
+            return None;
         }
 
         let mut age = count;
@@ -184,11 +215,30 @@ impl InputBuffer {
                 CleanInput::default()
             };
             if curr.has(flag) && !prev.has(flag) {
-                self.last_consumed[slot] = entry_frame;
-                return true;
+                return Some(entry_frame);
             }
         }
-        false
+        None
+    }
+
+    fn consume_buffered_flag(&mut self, current_frame: u32, flag: u16, slot: usize) -> bool {
+        if let Some(entry_frame) = self.find_buffered_edge_frame(current_frame, flag, slot) {
+            self.last_consumed[slot] = entry_frame;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub fn has_buffered_button(&self, current_frame: u32, button: TriggerButton) -> bool {
+        self.find_buffered_edge_frame(current_frame, button.raw_flag(), button.buffer_slot())
+            .is_some()
+    }
+
+    #[inline]
+    pub fn consume_buffered_button(&mut self, current_frame: u32, button: TriggerButton) -> bool {
+        self.consume_buffered_flag(current_frame, button.raw_flag(), button.buffer_slot())
     }
 
     pub fn consume_buffered_attack_light(&mut self, current_frame: u32) -> bool {
@@ -200,6 +250,14 @@ impl InputBuffer {
             current_frame,
             RawInput::ATTACK_PROJECTILE,
             SLOT_ATTACK_PROJECTILE,
+        )
+    }
+
+    pub fn consume_buffered_guard_break(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(
+            current_frame,
+            RawInput::ATTACK_GUARD_BREAK,
+            SLOT_ATTACK_GUARD_BREAK,
         )
     }
 

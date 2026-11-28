@@ -6,42 +6,71 @@
 
 pub mod arena;
 pub mod input;
+pub mod script;
 pub mod sim;
 pub mod state;
 
 pub use arena::{Arena2D, ArenaContact, ArenaError, EdgeProp, MAX_ARENA_VERTS};
-pub use input::{BUFFER_TOLERANCE_FRAMES, CleanInput, INPUT_BUFFER_CAPACITY, InputBuffer, RawInput};
-pub use state::{
-    CUSTOM_DATA_BYTES, Fighter, FighterSimStats, FighterState, GameState, MAX_MOVE_FRAMES,
-    MAX_PROJECTILES, MoveKind, Projectile, SIM_EVENT_CAPACITY, SimEvent, SimEventKind,
-    SimEventQueue, SimMoveData,
+pub use input::{
+    BUFFER_TOLERANCE_FRAMES, CleanInput, INPUT_BUFFER_CAPACITY, InputBuffer, RawInput,
+    TriggerButton,
 };
-
-/// Maximum moves registered per character in [`SimConfig`] during Phase 1–2.
-pub const MAX_SIM_MOVES: usize = 8;
+pub use script::{NoopScriptHost, SimHook, SimScriptHost};
+pub use state::{
+    CUSTOM_DATA_BYTES, Fighter, FighterMoveSet, FighterSimStats, FighterState, GameState,
+    MAX_MOVE_FRAMES, MAX_MOVE_TRIGGERS, MAX_PROJECTILES, MAX_SIM_MOVES, MOVE_TAG_LEN, MoveKind,
+    MoveTrigger, Projectile, SIM_EVENT_CAPACITY, SimEvent, SimEventKind, SimEventQueue,
+    SimMoveData, TriggerContext,
+};
 
 /// Immutable match configuration constructed from mod data before running simulation frames.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimConfig {
     pub arena: Arena2D,
     pub fighters: [FighterSimStats; 2],
-    pub moves: [SimMoveData; MAX_SIM_MOVES],
-    pub move_count: usize,
+    pub movesets: [FighterMoveSet; 2],
 }
 
 impl SimConfig {
-    pub fn from_parts(
+    pub fn from_matchup(
         arena: Arena2D,
         fighters: [FighterSimStats; 2],
-        moves: [SimMoveData; MAX_SIM_MOVES],
-        move_count: usize,
+        movesets: [FighterMoveSet; 2],
     ) -> Self {
         Self {
             arena,
             fighters,
-            moves,
-            move_count,
+            movesets,
         }
+    }
+
+    /// Convenience builder mirroring one moveset across both players using default triggers.
+    pub fn from_parts(
+        arena: Arena2D,
+        fighters: [FighterSimStats; 2],
+        moves: Vec<SimMoveData>,
+    ) -> Self {
+        let moveset = FighterMoveSet::with_default_triggers(moves);
+        Self {
+            arena,
+            fighters,
+            movesets: [moveset.clone(), moveset],
+        }
+    }
+
+    #[inline]
+    pub fn fighter_moveset(&self, player: usize) -> &FighterMoveSet {
+        &self.movesets[player.min(1)]
+    }
+
+    #[inline]
+    pub fn fighter_moves(&self, player: usize) -> &[SimMoveData] {
+        &self.fighter_moveset(player).moves
+    }
+
+    #[inline]
+    pub fn fighter_move(&self, player: usize, move_id: u16) -> Option<&SimMoveData> {
+        self.fighter_moves(player).get(move_id as usize)
     }
 }
 
@@ -128,6 +157,7 @@ mod tests {
             projectile_spawn_offset: Vec3Fix::ZERO,
             root_motion,
             root_motion_len: 22,
+            anim_tag: SimMoveData::encode_anim_tag("jab"),
         };
 
         let energy_blast = SimMoveData {
@@ -157,23 +187,10 @@ mod tests {
             projectile_spawn_offset: Vec3Fix::new(Fix::lit("0.75"), Fix::lit("1.25"), Fix::ZERO),
             root_motion: [Vec3Fix::ZERO; MAX_MOVE_FRAMES],
             root_motion_len: 0,
+            anim_tag: SimMoveData::encode_anim_tag("energy_blast"),
         };
 
-        SimConfig::from_parts(
-            arena,
-            [stats, stats],
-            [
-                jab,
-                energy_blast,
-                jab,
-                jab,
-                jab,
-                jab,
-                jab,
-                jab,
-            ],
-            2,
-        )
+        SimConfig::from_parts(arena, [stats, stats], vec![jab, energy_blast])
     }
 
     #[test]
@@ -314,7 +331,7 @@ mod tests {
         }
         assert_eq!(
             hit_state.fighters[1].hp,
-            cfg.fighters[1].max_hp - cfg.moves[1].damage
+            cfg.fighters[1].max_hp - cfg.movesets[0].moves[1].damage
         );
 
         // Symmetrical shots clash mid-arena
@@ -388,5 +405,117 @@ mod tests {
         assert_eq!(s1.frame, 1000);
         assert_eq!(s1.blake3_hash(), s2.blake3_hash());
         assert_eq!(s1, s2);
+    }
+
+    #[test]
+    fn declarative_trigger_table_dispatches_ground_air_dash_combo_and_guard_break() {
+        let mut cfg = fixture_config();
+        let jab = cfg.movesets[0].moves[0];
+        let mut air_kick = jab;
+        air_kick.anim_tag = SimMoveData::encode_anim_tag("air_kick");
+        let mut dash_lunge = jab;
+        dash_lunge.anim_tag = SimMoveData::encode_anim_tag("dash_lunge");
+        let mut combo_finisher = jab;
+        combo_finisher.startup_frames = 5;
+        combo_finisher.anim_tag = SimMoveData::encode_anim_tag("combo_finisher");
+        let mut guard_break = jab;
+        guard_break.guard_damage = 400;
+        guard_break.anim_tag = SimMoveData::encode_anim_tag("guard_crusher");
+
+        let moves = vec![
+            jab,
+            cfg.movesets[0].moves[1],
+            air_kick,
+            dash_lunge,
+            combo_finisher,
+            guard_break,
+        ];
+
+        let triggers = vec![
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Ground,
+                move_id: 0,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Air,
+                move_id: 2,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Dash,
+                move_id: 3,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Combo,
+                move_id: 4,
+                from_move_id: Some(0),
+                priority: 20,
+            },
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Ground,
+                move_id: 5,
+                from_move_id: None,
+                priority: 10,
+            },
+        ];
+
+        let ms = FighterMoveSet::new(moves, triggers);
+        cfg.movesets = [ms.clone(), ms];
+
+        // 1. Air context selects move 2
+        let mut air_state = GameState::new(&cfg);
+        air_state.advance_frame(&cfg, [RawInput(RawInput::JUMP), RawInput::NONE]);
+        air_state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        assert!(matches!(
+            air_state.fighters[0].state,
+            FighterState::Attack { move_id: 2, .. }
+        ));
+
+        // 2. Dash context selects move 3 after dash_cancel_frame
+        let mut dash_state = GameState::new(&cfg);
+        dash_state.advance_frame(&cfg, [RawInput(RawInput::DASH), RawInput::NONE]);
+        for _ in 0..cfg.fighters[0].dash_cancel_frame {
+            dash_state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        dash_state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        assert!(matches!(
+            dash_state.fighters[0].state,
+            FighterState::Attack { move_id: 3, .. }
+        ));
+
+        // 3. GuardBreak button selects move 5
+        let mut gb_state = GameState::new(&cfg);
+        gb_state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_GUARD_BREAK), RawInput::NONE]);
+        assert!(matches!(
+            gb_state.fighters[0].state,
+            FighterState::Attack { move_id: 5, .. }
+        ));
+
+        // 4. Combo follow-up on connect chains move 0 -> move 4 (buffered across hitstop)
+        let mut combo_state = GameState::new(&cfg);
+        combo_state.fighters[0].pos.x = Fix::lit("-0.35");
+        combo_state.fighters[1].pos.x = Fix::lit("0.55");
+        combo_state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..10 {
+            combo_state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        combo_state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..4 {
+            combo_state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(matches!(
+            combo_state.fighters[0].state,
+            FighterState::Attack { move_id: 4, .. }
+        ));
     }
 }
