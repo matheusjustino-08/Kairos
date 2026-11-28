@@ -133,3 +133,39 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **Fontes customizadas em `assets/fonts/`:** `configure_theme_and_fonts` já carrega arquivos TTF Display/Mono de `assets/fonts/` quando presentes, mas o repositório ainda não inclui binários `.ttf` em `assets/fonts/` e cai de forma limpa nas fontes padrão embutidas do `egui`.
   - **Lobbies P2P / Replays como painéis técnicos:** Ao acionar `Online P2P` ou `Replays` pelo menu principal, a interface ainda abre os respectivos painéis técnicos do `egui` (`net_ui.rs` / `replay_ui.rs`) em vez de telas completas desenhadas em `ui_screens.rs` (bom candidato para unificação estética antes do release comercial).
   - **Repositório remoto (`origin`):** Continua sem `remote origin` configurado para `git push`.
+
+---
+
+## [2026-11-29] — Prompt 8: Controles Mouse+Teclado Configuráveis, Configurações, Game Feel 360°, Cel-Shading/Toon Outlines, Site Sync & `README.md`
+
+### 1. O que foi feito
+- **Controles Mouse + Teclado & Tela de Configurações (`kairos-app`, `kairos-sim`, `kairos-render`, `locales/`):**
+  - Criado `crates/kairos-app/src/settings.rs` (`AppSettings`, `ControlsConfig`, `WindowMode`, `FpsLimit`, `GraphicsQuality`, `ControlAction`, `InputBinding`, `RmbMode`) com persistência local em `settings.toml` e `controls.toml` (ambos adicionados ao `.gitignore` e excluídos do hash BLAKE3 em `crates/kairos-net/src/handshake.rs`).
+  - Construída a tela **Configurações** (*Swiss Brutalist* em `ui_screens.rs` via `ui.painter()`, 4 abas: **Vídeo & FPS**, **Áudio**, **Interface**, **Controles** + **Restaurar Padrões**) com troca de idioma ao vivo (`en`/`pt-BR`/`es`), VSync, modo de janela, qualidade gráfica, contador FPS/frame-time no canto da tela e loop com FPS de renderização desacoplado (`60/120/144/Ilimitado`) mantendo `kairos-sim` travado a 60 Hz fixos.
+  - Roteador Mouse + Teclado moderno (`WASD`, movimento do Mouse para câmera com captura `CursorGrabMode::Locked`/`Confined` apenas durante combate ativo sem pausa, `LMB`/`RMB`/`MMB`, habilidades `Z/X/C/V/F`, `Espaço`, `Shift`, `Tab`) mantendo `gilrs` e P2 local; câmera orbital/aim codificada em 5 bits (`YAW_STEP_SHIFT = 11`) no `InputWord` e aplicada em ponto fixo `I48F16` via `cos_deg`/`sin_deg` em `kairos-sim/src/sim.rs`.
+- **Movimentação 360° & Game Feel (`kairos-sim`, `kairos-render`):**
+  - Adicionadas aceleração/desaceleração 360° em `I48F16` (`step_ground_360_movement`), conservação de momento no dash, `InputBuffer` *freeze-aware* (pausando avanço de tolerância enquanto `hitstop_remaining > 0` via `GameState.active_tick`), `compute_impact_hitstop` escalado por peso de golpe e `GuardBreak`.
+  - Adicionados `FighterVisualSmoothing` (rotação suave + inclinação corporal no dash/corrida, somente visual), *hit-shake* no defensor durante hitstop, trauma *camera shake* escalável e FOV dinâmico no dash em `ArenaCamera`, além do sistema geométrico 3D `crates/kairos-render/src/vfx.rs`.
+- **Cel-Shading, Contornos Toon, Pós-Processamento & `visuals.toml` (`kairos-mod`, `kairos-render`, `kairos-app`, `kairos-net`):**
+  - Adicionados `VisualConfig` e `PostFilterPreset` (`None`, `SwissBrutalist`, `AnimeCel`, `ComicHalftone`) com `mods/{base,template}/visuals.toml`, edição ao vivo no Editor `F1` ("Visuais & Shaders") com salvamento em disco e teste em `kairos-net/src/p2p.rs` provando que `visuals.toml`/`settings.toml`/`controls.toml` não alteram o digest BLAKE3.
+  - Implementado *shader* de pele (`crates/kairos-render/src/skin_shader.wgsl`) com Cel-Shading multibanda configurável, *Fresnel rim light* e passagem secundária *inverted-hull* (`vs_outline`/`fs_outline`), além de *framebuffer* offscreen + shader fullscreen (`crates/kairos-render/src/post_shader.wgsl`) antes da sobreposição nítida do `egui`.
+- **Documentação, `README.md`, Site & Repositório Remoto:**
+  - Criado `README.md` na raiz, `docs/book/src/reference/visuals.md`, sincronizados `docs/{MASTER_PLAN,ARCHITECTURE,MODDING_SPEC,ROADMAP}.md` e `docs/book/`.
+  - Atualizado `site/` (URLs reais do GitHub `matheusjustino-08/Kairos`, nova seção **Core Pack Roster** para `Kuro` e `Kaze`, Fase 3 marcada como concluída e novo Devlog `2026-11-29-phase-3-modding-kbm-cel-shading.{en,pt-BR,es}.md`).
+
+### 2. Resultados medidos
+- **`cargo test -j 2 --workspace`:** **71 testes passaram, 0 falhas, 0 warnings** (`kairos-app`: 17 lib + 2 `ggrs_synctest` + 1 `wasm_rollback`; `kairos-math`: 9; `kairos-mod`: 14; `kairos-net`: 6 lib + 2 `webrtc_loopback`; `kairos-render`: 4; `kairos-signal`: 2; `kairos-sim`: 14).
+- **Determinismo 1200 frames (`--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções consecutivas):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=123, blake3=a23fe721f63127d18eaa31b7de42ae007625a24a776a33473bf2d22e613a063b` (idêntico bit a bit nas duas execuções).
+- **Smoke Test GUI (`kairos-app.exe --lang pt-BR`):** `GUI_ALIVE_2S=True`, zero panics e validação limpa de todos os shaders WGSL (`skin_shader.wgsl` e `post_shader.wgsl`) no `wgpu 30.0.2`.
+- **Auditoria anti-float (`kairos-math`, `kairos-sim`):** zero ocorrências de `f32`, `f64`, `HashMap` ou `std::time` em código executável.
+- **Site v1 (`site/`):** `tsc --noEmit` (0 erros) e `next build` exportando rotas estáticas `/en`, `/pt-BR` e `/es` em `site/out/`.
+
+### 3. Opinião técnica honesta
+- **O que ficou sólido:**
+  - A captura de cursor combinada com o giro relativo em pontos fixos (`yaw_step` de 5 bits dentro do `InputWord`) permite controle natural com **Mouse + Teclado** preservando 100% da compacidade de 16 bits do pacote de rede `GGRS` e determinismo entre Windows e Linux.
+  - A separação do framebuffer offscreen 3D -> filtro pós-processo -> overlay `egui` mantém os menus/HUD Swiss Brutalist com tipografia cristalina independentemente do filtro escolhido (`AnimeCel`, `ComicHalftone`, etc.).
+- **Gargalos e dívidas técnicas reais antes da Fase 4:**
+  - **Backend de Áudio real:** As configurações de volume (`master`, `sfx`, `bgm`, `ui` e `mute_on_unfocus`) já estão persistidas em `settings.toml` e expostas na UI, mas o motor ainda não integra um backend de reprodução sonora (`kira`/`rodio`) nem *cues* de áudio no `SimEvent`.
+  - **UI unificada em Online (`F4`) e Replays (`F3`):** O lobby P2P e o player de replay ainda utilizam janelas técnicas compactas em `egui::Window` quando abertos; merecem migração futura para telas completas em `ui_screens.rs` antes do lançamento público.
+  - **Pipeline de texturas PBR / `portrait` PNG & MSAA:** Os lutadores usam *vertex/uniform colors* estilizadas com Cel-Shading; carregar `base_color_texture` dos `.glb`, cachear `portrait` PNGs no `profile.toml` e aplicar *multisampling* real na passagem offscreen (`scene_color_view`) elevará ainda mais o visual sem quebrar a arquitetura.
+  - **Distribuição externa:** Publicação inicial de binários Windows/Linux no `itch.io` continua pendente de upload/conta externa.

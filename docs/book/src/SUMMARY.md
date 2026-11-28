@@ -11,4 +11,5 @@
 - [Fighter Stats (`stats.toml`)](reference/stats.md)
 - [Fighter Profile & Locales (`profile.toml`)](reference/profile.md)
 - [Moves & Declarative Triggers](reference/moves_and_triggers.md)
+- [Visuals & Client Shaders (`visuals.toml`)](reference/visuals.md)
 - [Stateless WASM API & Fuel Metering](reference/wasm_api.md)

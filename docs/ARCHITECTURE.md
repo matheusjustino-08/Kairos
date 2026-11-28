@@ -5,11 +5,11 @@
 crates/
 ├── kairos-math/     # Ponto fixo (Fix = I48F16), Vec2Fix, Vec3Fix, Capsule3D, LUT sin/cos
 ├── kairos-sim/      # 60Hz determinístico: GameState plano, InputBuffer SOCD, Arena Fighter 360°, tabela MoveTrigger, SimScriptHost
-├── kairos-mod/      # ModVfs em camadas (patching granular), runtime wasmi stateless + fuel metering, Asset Baker (.glb -> I48F16), notify
-├── kairos-render/   # wgpu, .glb skinning GPU por slot (P1/P2), câmera behind-the-shoulder local + Bayer dithering, gizmos wireframe
+├── kairos-mod/      # ModVfs em camadas (patching granular), runtime wasmi stateless + fuel metering, Asset Baker (.glb -> I48F16), profile.toml, visuals.toml, notify
+├── kairos-render/   # wgpu, .glb skinning GPU (Cel-Shading + contornos Toon + post-FX), câmera behind-the-shoulder suavizada + Bayer dithering, VFX 3D, gizmos wireframe
 ├── kairos-net/      # matchbox_socket (WebRTC P2P), handshake BLAKE3 (Logic Mods), GGRS P2P, ping/jitter, Replays .krep e Desync Report
 ├── kairos-signal/   # Servidor de sinalização axum + WebSockets (salas de 6 caracteres + limpeza automática)
-└── kairos-app/      # Binário principal modular (egui_bridge, input_router, mode, fighter_select, editor, training, replay_ui, net_ui)
+└── kairos-app/      # Binário principal modular (egui_bridge, settings, input_router KBM/Gamepad, mode, ui_screens, ui_theme, ui_widgets, editor, training, replay_ui, net_ui)
 ```
 
 ## Núcleo de Combate 3D Arena Fighter (`kairos-sim`)

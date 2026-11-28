@@ -7,4 +7,4 @@ src = "src"
 [output.html]
 default-theme = "coal"
 preferred-dark-theme = "coal"
-git-repository-url = "https://github.com/kairos-fighter/kairos"
+git-repository-url = "https://github.com/matheusjustino-08/Kairos"

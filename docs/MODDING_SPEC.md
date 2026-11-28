@@ -10,13 +10,14 @@
 ## Logic Mods vs. Cosmetic Mods (Online Handshake BLAKE3)
 - **`type = "logic"`:** Altera simulação (`stats.toml`, `arena.toml`, `moves/*.toml`, `baked_motion.bin`, `scripts/*.wasm`). Entra obrigatoriamente no hash BLAKE3 verificado entre P1 e P2 antes da partida P2P.
 - **`type = "cosmetic"`:** Altera apenas áudio, texturas ou visuais compatíveis de cliente. É ignorado no hash do handshake BLAKE3 para permitir customização visual online sem causar dessincronização ou incompatibilidade falsa.
-- **Traduções e Apresentação (`locales/*.toml` e `profile.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes joguem juntos normalmente e personalizações de ficha visual (`archetype`, `accent_color`, `portrait`, `ratings`) não afetem o determinismo.
+- **Traduções, Apresentação e Configurações Visuais/Locais (`locales/*.toml`, `profile.toml`, `visuals.toml`, `settings.toml`, `controls.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes joguem juntos normalmente e personalizações visuais/controles/shaders (`archetype`, `accent_color`, `cel_bands`, `filter_preset`, sensibilidade de mouse) não afetem o determinismo nem o rollback.
 
 ## Anatomia de um Mod
 ```text
 mods/<id_do_mod>/
 ├── manifest.toml                 # id, version, mod_api = 1, dependencies, priority, type (logic|cosmetic)
 ├── arena.toml                    # Polígono 2D convexo, spawns e propriedades de aresta (wall_splat|ring_out|wall_break)
+├── visuals.toml                  # Opcional: contorno Toon, Cel-Shading (bandas/rim/sombra) e filter_preset — cliente
 ├── locales/*.toml                # Opcional: en.toml, pt-BR.toml, es.toml (nomes, títulos, bios e descrições)
 ├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
 │   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas

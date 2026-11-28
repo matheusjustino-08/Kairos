@@ -19,9 +19,11 @@
 
 ## Fase 3: Ultra-Modabilidade Completa & Distribuição Inicial
 - [x] Runtime `wasmi` *stateless* com *fuel metering* + VFS com patching granular (`ModVfs`, `mod_api = 1`, dependências e erros i18n).
-- [x] Core Pack Oficial (2 lutadores balanceados como régua de ouro: `Kuro` All-Rounder/Zoner e `Kaze` Rushdown em `mods/base/fighters/`, com menu de seleção `F10`).
-- [x] Documentação completa de modding em `mdBook` (`docs/book/`) + lutador Template comentado (`/mods/template/`).
-- [x] CI no GitHub Actions (`.github/workflows/ci.yml`) com fuzzing de determinismo cross-OS (`ubuntu-latest` vs `windows-latest`, BLAKE3) e checagem do site.
+- [x] Core Pack Oficial (2 lutadores balanceados como régua de ouro: `Kuro` All-Rounder/Zoner e `Kaze` Rushdown em `mods/base/fighters/`, com fichas `profile.toml`, menus/HUD *Swiss Brutalist* e menu de seleção).
+- [x] Controles **Mouse + Teclado** 100% configuráveis (`WASD`, câmera no Mouse com captura `winit`, ataques LMB/RMB/MMB, habilidades `Z/X/C/V/F`), Menu completo de Configurações em 4 abas (`settings.toml` + `controls.toml`, FPS desacoplado/VSync/Gráficos/Áudio/HUD), inércia 360° e Game Feel de impacto (InputBuffer imune a hitstop, hitstop proporcional, camera trauma, FOV dinâmico no dash e VFX 3D).
+- [x] Renderização Toon / Cel-Shading + Contornos *inverted-hull* + Presets de Pós-Processamento configuráveis em `visuals.toml` e editáveis ao vivo no Editor `F1` (isolados do hash BLAKE3).
+- [x] Documentação completa de modding em `mdBook` (`docs/book/`) + lutador Template comentado (`/mods/template/`) + `README.md` raiz.
+- [x] CI no GitHub Actions (`.github/workflows/ci.yml`) com fuzzing de determinismo cross-OS (`ubuntu-latest` vs `windows-latest`, BLAKE3) e checagem do site (`site/` atualizado com Elenco Base, Fase 3 e Devlog).
 - [ ] Distribuição inicial de builds via **itch.io** (Windows + Linux — depende de publicação externa/conta).
 
 ## Fase 4: Ecossistema Completo

@@ -7,8 +7,8 @@ Engine própria **3D Arena Fighter Competitivo** construída em **Rust**, unindo
 - **Linguagem:** Rust (Edition 2024)
 - **Matemática Simulação:** `fixed` (`I48F16`) + LUTs determinísticas (`const fn`)
 - **Matemática Render:** `glam` (`f32`) — isolada estritamente fora de `kairos-math` e `kairos-sim`
-- **Gráficos 3D:** `wgpu` (Vulkan / DX12 / Metal) + `gltf` (`.glb`), skinning na GPU, câmera *behind-the-shoulder* por cliente local e *dithering* Bayer de obstáculos
-- **Janela / Input / UI:** `winit`, `egui` + `egui-wgpu` + `egui-winit`
+- **Gráficos 3D:** `wgpu` (Vulkan / DX12 / Metal) + `gltf` (`.glb`), skinning na GPU, Cel-Shading + *Fresnel rim* + contornos Toon *inverted-hull*, filtros pós-processamento em tela cheia (`visuals.toml`), câmera *behind-the-shoulder* por cliente local com *dithering* Bayer e VFX geométricos 3D (com FPS de render desacoplado de 60 Hz a Ilimitado + VSync)
+- **Janela / Input / UI:** `winit` (com captura de cursor em combate ativo), `gilrs` (gamepad), roteador configurável Mouse + Teclado (`controls.toml`), `egui` + `egui-wgpu` + `egui-winit` (Menus/HUD/Configurações Swiss Brutalist em `ui.painter()` + Editor Técnico `F1`)
 - **Rollback & Rede:** `ggrs` + `matchbox_socket` (WebRTC P2P) + servidor de sinalização (`crates/kairos-signal` em `axum` + WebSockets) + handshake BLAKE3 + fallback TURN (`coturn` na Fase 4)
 - **Replays & Diagnóstico:** Formato binário `.krep` (`postcard`) com *Replay Takeover* e exportação de *Desync Report*
 - **Modding:** `serde` + `toml` + `notify` (hot-reload) + `wasmi` (WASM *stateless* com *fuel metering* na Fase 3) + `blake3`
