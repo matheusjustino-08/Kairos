@@ -7,7 +7,7 @@ Antes de alterar ou criar código, consulte `docs/ARCHITECTURE.md`, `docs/MODDIN
 
 1. **Zero `f32`/`f64` na Simulação:**
    - Os crates `kairos-math` e `kairos-sim` NUNCA podem usar `f32`, `f64`, `std::time`, `HashMap` (use `BTreeMap` ou arrays fixos) ou geradores aleatórios não-determinísticos.
-   - Toda física, posição, rotação, distância, *sidestep* e colisão usa ponto fixo (`I48F16` da crate `fixed`).
+   - Toda física, posição, rotação, distância, movimentação livre 360°, *dashes*, física aérea, projéteis e colisão usa ponto fixo (`I48F16` da crate `fixed`).
 
 2. **Isolamento Total de Crates:**
    - `kairos-sim` NÃO pode depender de `wgpu`, `winit`, `egui`, `gltf` ou áudio.
@@ -30,3 +30,7 @@ Antes de alterar ou criar código, consulte `docs/ARCHITECTURE.md`, `docs/MODDIN
 
 7. **Sincronização Obrigatória com o GitHub:**
    - Ao concluir qualquer checkpoint, feature ou correção (com `cargo test` e build do site passando), atualize os checkboxes em `docs/ROADMAP.md`, faça commit usando *Conventional Commits* (`feat:`, `fix:`, `docs:`, `refactor:`) e execute `git push` para o repositório remoto no GitHub.
+
+8. **Registro Técnico Obrigatório (`docs/AGENT_LOG.md`):**
+   - Ao final de cada prompt ou fase concluída, o agente DEVE adicionar uma nova entrada datada em `docs/AGENT_LOG.md` contendo: (1) O que foi feito, (2) Resultados medidos (testes, determinismo BLAKE3, rollback, builds e performance) e (3) Opinião técnica honesta sobre gargalos reais, dívidas técnicas e o que precisa ser refatorado antes da próxima fase.
+

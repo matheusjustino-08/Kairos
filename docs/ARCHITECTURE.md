@@ -3,35 +3,41 @@
 ## Cargo Workspace
 ```text
 crates/
-├── kairos-math/     # Ponto fixo (Fix = I48F16), Vec3Fix, Capsule3D, LUT sin/cos
-├── kairos-sim/      # 60Hz: GameState, InputBuffer (SOCD), Máquina de Estados, Colisão, Arena 2D
-├── kairos-mod/      # VFS em camadas, parser TOML, Asset Baker (.glb -> ponto fixo), wasmi + fuel
-├── kairos-render/   # wgpu, carregamento .glb, skinning, câmera orbital, dithering de parede, DRS
-├── kairos-net/      # GGRS, matchbox_socket, handshake BLAKE3, gravação de Replays
-└── kairos-app/      # Binário principal, winit, gilrs, egui (Editor In-Game + Modo Treino)
+├── kairos-math/     # Ponto fixo (Fix = I48F16), Vec2Fix, Vec3Fix, Capsule3D, LUT sin/cos
+├── kairos-sim/      # 60Hz determinístico: GameState plano, InputBuffer SOCD, Arena Fighter 360°, Projéteis, Arena 2D
+├── kairos-mod/      # Parser TOML, Asset Baker (.glb -> ponto fixo 60Hz), watcher notify, locales
+├── kairos-render/   # wgpu, .glb skinning GPU, câmera behind-the-shoulder local + Bayer dithering, gizmos wireframe
+├── kairos-net/      # matchbox_socket (WebRTC P2P), handshake BLAKE3 (Logic Mods), GGRS P2P, ping/jitter, Replays .krep e Desync Report
+├── kairos-signal/   # Servidor de sinalização axum + WebSockets (salas de 6 caracteres + limpeza automática)
+└── kairos-app/      # Binário principal, winit, egui (Editor In-Game, Modo Treino, Player/Takeover de Replay, Lobby P2P)
 ```
 
-## Núcleo de Combate 3D (`kairos-sim`)
-- **Eixo Orbital Dinâmico:** Vetor `forward` normalizado de P1 para P2 no plano XZ.
-  - Frente/Trás move em `forward`.
-  - *Sidestep* move no vetor perpendicular `right = (-forward.z, 0, forward.x)`.
-  - **Tracking:** No neutro, o lutador encara o oponente. No *Startup* de um golpe, a rotação trava (permitindo *sidestep*), exceto golpes com `homing = true`.
-- **Colisões Determinísticas:**
-  - **Pushbox:** Cilindro/cápsula vertical por lutador.
-  - **Hitbox / Hurtbox:** Cápsulas 3D (`a: Vec3Fix, b: Vec3Fix, radius: Fix`).
-  - **Alturas & Crush:** Propriedades explícitas (`High`, `Mid`, `Low`, `SpecialMid`) + flags `high_crush` e `low_crush`.
-- **Arena Lógica:** Polígono 2D convexo em ponto fixo com propriedades por aresta (`wall_splat`, `ring_out`, `wall_break`). Transferência de *pushback* na parede.
-- **Input Buffer:** Ring-buffer de 60 frames com 5–8 frames de tolerância e *SOCD Cleaning* (opostos = neutro).
+## Núcleo de Combate 3D Arena Fighter (`kairos-sim`)
+- **Movimentação Livre 360° & Lock-On Dinâmico:**
+  - Base direcional determinística calculada por lutador em ponto fixo (`lock_dir = normalize_xz(oponente - eu)`, `lock_right = (-lock_dir.z, 0, lock_dir.x)`).
+  - Corrida livre 360° no plano XZ, pulo e combate aéreo com gravidade e *air drift* determinísticos em `I48F16`.
+  - No início de golpes e *dashes*, o lutador alinha para o oponente; o *tracking* é limitado a `tracking_frames` configurável para permitir esquiva lateral real com *timing* (sem *tracking* magnético quebrado).
+- **Dash Direcional, Homing Dash & Recursos Competitivos:**
+  - **Dash Direcional / Homing Dash:** Consome `stamina`; cancelável em janela definida (`dash_cancel_frame`) ou no acerto (`cancel_into_dash_on_hit`).
+  - **Defesa & Guard Gauge:** Defesa ativa em 360° drena `guard_gauge` proporcional a `guard_damage`; ao zerar, aplica `GuardBreak` punível.
+  - **Esquiva / Substituição (`Dodge`):** Janela curta de invulnerabilidade (`dodge_invuln_frames`) com recuperação punível; também permite *Substitution Escape* em *hitstun* mediante alto custo de `stamina`.
+- **Projéteis 3D & Colisões Determinísticas:**
+  - Array fixo no `GameState` (`projectiles: [Projectile; 8]`, zero alocações dinâmicas), com detecção contínua *swept capsule* vs. hurtbox, choque entre projéteis e contenção na `Arena2D`.
+  - **Pushbox / Hitbox / Hurtbox:** Cápsulas 3D (`a: Vec3Fix, b: Vec3Fix, radius: Fix`) em ponto fixo.
+- **Arena Lógica:** Polígono 2D convexo em ponto fixo com propriedades por aresta (`wall_splat`, `ring_out`, `wall_break`) e transferência de *pushback* na parede.
+- **Input Buffer:** Ring-buffer de 60 frames com 6 frames de tolerância e *SOCD Cleaning* (opostos = neutro).
 
-## Anti-Duplicação de Áudio/VFX (Rollback)
-- `kairos-sim` grava `SimEvent { frame, kind, pos }` no `GameState`.
-- `kairos-app` mantém histórico curto de eventos já reproduzidos e cancela/ignora eventos repetidos durante re-simulações de *rollback*.
+## Câmera Behind-the-Shoulder Local & Anti-Cheat Visual (`kairos-render`)
+- Cada cliente local renderiza a câmera **atrás do ombro do seu próprio lutador** (P1 atrás do P1; P2 atrás do P2), enquadrando o oponente à frente com suavização temporal e *dithering* ordenado Bayer 4×4 próximo à lente.
+- O jogador envia comandos relativos ao próprio `lock_dir/lock_right`, garantindo controle intuitivo para ambos os clientes sem afetar o determinismo do `GameState`.
+- No modo online (`online_visual_lock = true`), sobreposições de debug (*hitboxes*, *hurtboxes*, *pushbox*, editor e *frame data* ao vivo) são travadas como desligadas no código.
 
-## Rede & Replays (`kairos-net`)
-- **Logic Mods vs. Cosmetic Mods:** Apenas *Logic Mods* entram no hash BLAKE3 do *handshake* online. Overlays de debug/hitboxes são travados como desligados no online.
-- **Replays:** Gravados automaticamente (seed + hashes dos mods + inputs por frame). Suporta *Replay Takeover* (assumir o controle em qualquer frame) e exportação de *Desync Report*.
+## Rede & Replays (`kairos-net` + `kairos-signal`)
+- **Logic Mods vs. Cosmetic Mods:** O *handshake* BLAKE3 anterior à sessão `GGRS` inclui exclusivamente **Logic Mods** ordenados por prioridade (ignorando mods `cosmetic` e arquivos de idioma `locales/`). Divergência de hash aborta a conexão com erro i18n explícito.
+- **Replays `.krep` (`postcard`):** Armazenam `engine_version`, `mod_api_version`, `seed`, lista/hashes BLAKE3 de Logic Mods e inputs por frame `[u16; 2]`.
+- **Replay Takeover & Desync Report:** Reproduz o match determinístico com pausa, `-1f`/`+1f`, troca de câmera (`P1`, `P2`, `Free`), tomada de controle instantânea em qualquer frame (com retorno em 1 botão) e exportação em `reports/desync_<timestamp>/`.
 
 ## Internacionalização (`i18n`) & Presença Web (`site/`)
-- **Engine (`kairos-app`):** Catálogos externos em `/locales/{en,pt-BR,es}.toml` com fallback automático para `en`. Toda localização fica estritamente fora de `kairos-math` e `kairos-sim` (zero impacto no `GameState` e no hash BLAKE3).
-- **Mods (`kairos-mod`):** Cada mod pode fornecer `locales/{en,pt-BR,es}.toml` opcionais para traduzir nomes e descrições de mod, lutadores, arenas e golpes em `BTreeMap`, sem afetar a simulação.
-- **Site v1 (`site/`):** Gerador estático zero-dependência baseado em Markdown (`site/content/devlog/*.md`) e JSONs (`site/locales/{en,pt-BR,es}.json`), emitindo `site/dist/` (rotas `/`, `/en/`, `/pt-BR/`, `/es/`) pronto para Cloudflare Pages / Vercel.
+- **Engine (`kairos-app`):** Catálogos externos em `/locales/{en,pt-BR,es}.toml` com fallback para `en`. Estritamente fora de `kairos-math` e `kairos-sim`.
+- **Mods (`kairos-mod`):** `locales/{en,pt-BR,es}.toml` opcionais por mod em `BTreeMap`.
+- **Site v1 (`site/`):** **Next.js (App Router) + TypeScript (`strict: true`) + Tailwind CSS + GSAP + Lenis** com `output: 'export'` (`site/out/`), devlog em Markdown e i18n tipado.

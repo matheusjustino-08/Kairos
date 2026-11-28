@@ -1,21 +1,21 @@
 # KAIROS — Roadmap de Execução
 
-## Fase 1: Vertical Slice Jogável + Presença Online (Foco Atual)
+## Fase 1: Vertical Slice Jogável + Presença Online (Concluída)
 - [x] Setup do Cargo Workspace (`kairos-math`, `kairos-sim`, `kairos-mod`, `kairos-render`, `kairos-app`).
 - [x] `kairos-math`: `Fix` (`I48F16`), `Vec3Fix`, `Capsule3D`, colisão cápsula-cápsula e LUT `sin`/`cos`.
-- [x] `kairos-sim`: `GameState` plano, eixo orbital, *walk*, *sidestep*, *pushbox*, arena poligonal 2D, `InputBuffer` + SOCD.
-- [x] Combate básico: máquina de estados, 1 golpe carregado de `/mods/base/moves/jab.toml`, *hitstop*, *hitstun*, *blockstun*.
-- [x] `kairos-render`: janela `winit`, grid 3D no chão, cápsulas *wireframe* e câmera orbital.
-- [x] **Site v1 (Estático — limite de 1 a 2 dias):** Landing page institucional com manifesto do projeto, seção de **Devlog** (GIFs/vídeos curtos do progresso), link do repositório e página de **Doações** (PIX, Apoia.se, Ko-fi, GitHub Sponsors).
-- [x] Internacionalização (i18n) completa (`en`, `pt-BR`, `es`) na Engine (`/locales/`), Mods (`/mods/base/locales/`) e Site v1 (`site/locales/`).
-- [ ] **Critério de Saída:** `GGRS` em `SyncTestSession` rodando 1.000+ frames com 0 dessincronizações + teste de determinismo com hash BLAKE3 + Site v1 no ar.
+- [x] `kairos-sim`: núcleo **3D Arena Fighter Competitivo** (movimentação livre 360°, lock-on dinâmico, pulo + física aérea, dash/dash-cancel com stamina, guarda + guard break, esquiva/substituição e projéteis 3D em array fixo + arena poligonal 2D + `InputBuffer` com SOCD).
+- [x] Combate carregado de `/mods/base/` (`moves/jab.toml`, `moves/energy_blast.toml`), *hitstop*, *hitstun*, *blockstun* e *guard break*.
+- [x] `kairos-render`: janela `winit`, grid 3D no chão, cápsulas *wireframe* de debug e câmera local *behind-the-shoulder*.
+- [x] **Site v1 (Next.js + TypeScript + Tailwind CSS + GSAP + Lenis):** Design autoral editorial/brutalista cinético, Hero interativo de Frame Data/Arena 360°, Devlog `.md` tipado, i18n (`en`/`pt-BR`/`es`) e seção de Doações (PIX com QR/cópia instantânea, Apoia.se, Ko-fi, GitHub Sponsors).
+- [x] Internacionalização (i18n) completa (`en`, `pt-BR`, `es`) na Engine (`/locales/`), Mods (`/mods/base/locales/`) e Site v1 (`site/src/locales/`).
+- [ ] **Critério de Saída:** Site v1 hospedado publicamente no ar (build estático + testes BLAKE3/GGRS locais já 100% validados).
 
-## Fase 2: Modelos 3D, Editor In-Game e Online P2P
-- [x] Importação `.glb` (`gltf`) + skinning na GPU + **Asset Baker** de *Root Motion* em ponto fixo.
-- [x] Editor In-Game com `egui` (timeline 60Hz, gizmos 3D de hitbox/hurtbox, hot-reload via `notify`).
-- [x] Modo Treino: Save/Load State (1 botão), overlay de Frame Data e Dummy gravável.
-- [ ] `kairos-net`: `matchbox_socket` (WebRTC P2P) + servidor de sinalização `axum` + *handshake* BLAKE3.
-- [ ] Replays determinísticos + Replay Takeover + *Desync Report*.
+## Fase 2: Modelos 3D, Editor In-Game, Treino, Online P2P & Replays
+- [x] Importação `.glb` (`gltf`) + skinning na GPU + **Asset Baker** de *Root Motion* em ponto fixo (`I48F16`) + câmera local *behind-the-shoulder* com *dithering* Bayer.
+- [x] Editor In-Game com `egui` (timeline 60Hz, gizmos 3D de hitbox/hurtbox, parâmetros de Arena Fighter, hot-reload via `notify`).
+- [x] Modo Treino: Save/Load State (1 botão), overlay de Frame Data + Stamina/Guard Gauge e Dummy gravável em 5 slots.
+- [x] `kairos-net` + `kairos-signal`: `matchbox_socket` (WebRTC P2P) + servidor de sinalização `axum` (salas de 6 caracteres) + *handshake* BLAKE3 (Logic vs Cosmetic) + trava anti-cheat visual.
+- [x] Replays determinísticos (`.krep` em `postcard`) + Replay Player + Replay Takeover + *Desync Report*.
 
 ## Fase 3: Ultra-Modabilidade Completa & Distribuição Inicial
 - [ ] Runtime `wasmi` *stateless* com *fuel metering* + VFS com patching granular.
