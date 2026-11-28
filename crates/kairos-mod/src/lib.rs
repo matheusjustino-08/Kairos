@@ -3,6 +3,8 @@
 
 pub mod baker;
 pub mod glb_gen;
+pub mod vfs;
+pub mod wasm;
 pub mod watcher;
 
 use std::collections::BTreeMap;
@@ -11,9 +13,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kairos_math::{Fix, Vec2Fix, Vec3Fix};
-pub use kairos_sim::{EdgeProp, MoveKind};
+pub use kairos_sim::{EdgeProp, MoveKind, TriggerButton, TriggerContext};
 use kairos_sim::{
-    Arena2D, ArenaError, FighterSimStats, MAX_MOVE_FRAMES, MAX_SIM_MOVES, SimConfig, SimMoveData,
+    Arena2D, ArenaError, FighterMoveSet, FighterSimStats, MAX_MOVE_FRAMES, MoveTrigger, SimConfig,
+    SimMoveData,
 };
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
@@ -22,10 +25,18 @@ pub use baker::{
     BudgetConfig, BudgetReport, BudgetWarning, bake_glb_to_file, bake_root_motion_60hz,
     check_budgets, load_baked_motion_bin, save_baked_motion_bin,
 };
-pub use glb_gen::generate_base_humanoid_glb;
+pub use glb_gen::{HumanoidStyle, generate_base_humanoid_glb, generate_styled_humanoid_glb};
+pub use vfs::{ModLayer, ModVfs};
+pub use wasm::{
+    CUSTOM_DATA_OFFSET, CompiledScript, DEFAULT_FUEL_PER_HOOK, ScriptFault, ScriptFaultReason,
+    WasmScriptRuntime,
+};
 pub use watcher::{ModReloadKind, ModWatcher};
 
-/// Errors produced when locating, parsing, or baking a mod directory.
+/// Current mod manifest API version supported by this engine build.
+pub const CURRENT_MOD_API: u32 = 1;
+
+/// Errors produced when locating, parsing, mounting, or baking a mod directory.
 #[derive(Debug)]
 pub enum ModError {
     NotFound(String),
@@ -33,6 +44,41 @@ pub enum ModError {
     Toml { path: PathBuf, source: toml::de::Error },
     Validation(String),
     BoneBudgetExceeded { actual: u32, max: u32 },
+    IncompatibleApi { mod_id: String, found: u32, expected: u32 },
+    MissingDependency { mod_id: String, dependency: String },
+    CyclicDependency { mod_id: String },
+}
+
+impl ModError {
+    /// Returns an engine localization key and placeholder arguments for user-facing display.
+    pub fn i18n_key_and_args(&self) -> (&'static str, Vec<(&'static str, String)>) {
+        match self {
+            Self::IncompatibleApi {
+                mod_id,
+                found,
+                expected,
+            } => (
+                "errors.mod_api_incompatible",
+                vec![
+                    ("mod_id", mod_id.clone()),
+                    ("found", found.to_string()),
+                    ("expected", expected.to_string()),
+                ],
+            ),
+            Self::MissingDependency { mod_id, dependency } => (
+                "errors.mod_missing_dependency",
+                vec![
+                    ("mod_id", mod_id.clone()),
+                    ("dependency", dependency.clone()),
+                ],
+            ),
+            Self::CyclicDependency { mod_id } => (
+                "errors.mod_cyclic_dependency",
+                vec![("mod_id", mod_id.clone())],
+            ),
+            other => ("errors.mod_load", vec![("err", other.to_string())]),
+        }
+    }
 }
 
 impl fmt::Display for ModError {
@@ -48,6 +94,25 @@ impl fmt::Display for ModError {
             Self::Validation(msg) => write!(f, "mod validation error: {msg}"),
             Self::BoneBudgetExceeded { actual, max } => {
                 write!(f, "bone budget exceeded: {actual} bones > max {max}")
+            }
+            Self::IncompatibleApi {
+                mod_id,
+                found,
+                expected,
+            } => {
+                write!(
+                    f,
+                    "mod '{mod_id}' uses mod_api {found}, expected {expected}"
+                )
+            }
+            Self::MissingDependency { mod_id, dependency } => {
+                write!(
+                    f,
+                    "mod '{mod_id}' requires missing dependency '{dependency}'"
+                )
+            }
+            Self::CyclicDependency { mod_id } => {
+                write!(f, "circular mod dependency detected involving '{mod_id}'")
             }
         }
     }
@@ -180,6 +245,28 @@ impl MoveDef {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveTriggerDef {
+    pub button: TriggerButton,
+    #[serde(default)]
+    pub context: TriggerContext,
+    pub move_id: String,
+    #[serde(default)]
+    pub from_move: Option<String>,
+    #[serde(default = "default_trigger_priority")]
+    pub priority: u8,
+}
+
+const fn default_trigger_priority() -> u8 {
+    10
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriggersFile {
+    #[serde(default)]
+    pub triggers: Vec<MoveTriggerDef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArenaVertexDef {
     #[serde(deserialize_with = "deserialize_fix")]
     pub x: Fix,
@@ -225,121 +312,21 @@ pub struct ModLocaleFile {
     pub moves: BTreeMap<String, LocalizedEntry>,
 }
 
-/// Complete base mod pack loaded from `/mods/base/`.
+/// Single playable fighter definition loaded from `fighters/<id>/` (or mod root).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BaseModPack {
-    pub root_dir: PathBuf,
-    pub manifest: ModManifest,
+pub struct FighterPack {
+    pub id: String,
     pub stats: FighterStats,
-    pub arena: ArenaDef,
     pub moves: Vec<MoveDef>,
-    pub locales: BTreeMap<String, ModLocaleFile>,
+    pub triggers: Vec<MoveTriggerDef>,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
+    pub model_glb_path: Option<PathBuf>,
     pub budget_report: Option<BudgetReport>,
 }
 
-impl BaseModPack {
-    /// Loads `manifest.toml`, `stats.toml`, `arena.toml`, `moves/*.toml`,
-    /// optional `locales/*.toml`, and `baked_motion.bin` (auto-baking from `model.glb` if missing).
-    pub fn load_from_dir(dir: &Path) -> Result<Self, ModError> {
-        Self::load_from_dir_with_budget(dir, &BudgetConfig::default())
-    }
-
-    pub fn load_from_dir_with_budget(dir: &Path, budget: &BudgetConfig) -> Result<Self, ModError> {
-        let manifest: ModManifest = read_toml(&dir.join("manifest.toml"))?;
-        if manifest.mod_api != 1 {
-            return Err(ModError::Validation(format!(
-                "unsupported mod_api {}, expected 1",
-                manifest.mod_api
-            )));
-        }
-
-        let stats: FighterStats = read_toml(&dir.join("stats.toml"))?;
-        if stats.max_hp <= 0 || stats.max_stamina <= 0 || stats.max_guard_gauge <= 0 {
-            return Err(ModError::Validation(
-                "max_hp, max_stamina, and max_guard_gauge must be positive".into(),
-            ));
-        }
-
-        let arena: ArenaDef = read_toml(&dir.join("arena.toml"))?;
-        if arena.vertices.len() < 3 {
-            return Err(ModError::Validation(
-                "arena must have at least 3 vertices".into(),
-            ));
-        }
-
-        let moves = load_ordered_moves(&dir.join("moves"))?;
-        if moves.is_empty() {
-            return Err(ModError::Validation(
-                "mods/<id>/moves/ must define at least moves/jab.toml".into(),
-            ));
-        }
-
-        let locales = load_mod_locales(&dir.join("locales"))?;
-
-        let glb_path = dir.join("model.glb");
-        let bin_path = dir.join("baked_motion.bin");
-        let mut budget_report = None;
-        let baked_motion = if bin_path.is_file() {
-            if glb_path.is_file() {
-                let glb_bytes = fs::read(&glb_path).map_err(|source| ModError::Io {
-                    path: glb_path.clone(),
-                    source,
-                })?;
-                let gltf = gltf::Gltf::from_slice(&glb_bytes).map_err(|e| {
-                    ModError::Validation(format!("invalid glTF/GLB {}: {e}", glb_path.display()))
-                })?;
-                budget_report = Some(check_budgets(&gltf, budget)?);
-            }
-            load_baked_motion_bin(&bin_path)?
-        } else if glb_path.is_file() {
-            let (report, tracks) = bake_glb_to_file(&glb_path, &bin_path, budget)?;
-            budget_report = Some(report);
-            tracks
-        } else {
-            BTreeMap::new()
-        };
-
-        Ok(Self {
-            root_dir: dir.to_path_buf(),
-            manifest,
-            stats,
-            arena,
-            moves,
-            locales,
-            baked_motion,
-            budget_report,
-        })
-    }
-
-    pub fn jab(&self) -> &MoveDef {
-        &self.moves[0]
-    }
-
-    pub fn rebake_model(&mut self, budget: &BudgetConfig) -> Result<BudgetReport, ModError> {
-        let glb_path = self.root_dir.join("model.glb");
-        let bin_path = self.root_dir.join("baked_motion.bin");
-        let (report, tracks) = bake_glb_to_file(&glb_path, &bin_path, budget)?;
-        self.baked_motion = tracks;
-        self.budget_report = Some(report.clone());
-        Ok(report)
-    }
-
-    /// Converts mod data + baked 60Hz Root Motion into a deterministic [`SimConfig`].
-    pub fn to_sim_config(&self) -> Result<SimConfig, ArenaError> {
-        let verts: Vec<(Vec2Fix, EdgeProp)> = self
-            .arena
-            .vertices
-            .iter()
-            .map(|v| (Vec2Fix::new(v.x, v.z), v.edge_prop))
-            .collect();
-        let arena = Arena2D::from_vertices(
-            &verts,
-            Vec2Fix::new(self.arena.p1_spawn_x, self.arena.p1_spawn_z),
-            Vec2Fix::new(self.arena.p2_spawn_x, self.arena.p2_spawn_z),
-        )?;
-
-        let stats = FighterSimStats {
+impl FighterPack {
+    fn to_sim_stats(&self) -> FighterSimStats {
+        FighterSimStats {
             max_hp: self.stats.max_hp,
             max_stamina: self.stats.max_stamina,
             stamina_regen_per_frame: self.stats.stamina_regen_per_frame,
@@ -365,19 +352,24 @@ impl BaseModPack {
             hurtbox_radius: self.stats.hurtbox_radius,
             hurtbox_bottom_y: self.stats.hurtbox_bottom_y,
             hurtbox_top_y: self.stats.hurtbox_top_y,
-        };
+        }
+    }
 
-        let to_sim_move = |m: &MoveDef| -> SimMoveData {
+    fn to_moveset(&self) -> FighterMoveSet {
+        let mut sim_moves = Vec::with_capacity(self.moves.len());
+        let mut move_index_by_id = BTreeMap::<String, u16>::new();
+
+        for (i, m) in self.moves.iter().enumerate() {
             let mut root_motion = [Vec3Fix::ZERO; MAX_MOVE_FRAMES];
             let mut root_motion_len = 0u16;
             if let Some(deltas) = self.baked_motion.get(&m.id) {
                 let count = deltas.len().min(MAX_MOVE_FRAMES);
-                for (i, d) in deltas.iter().take(count).enumerate() {
-                    root_motion[i] = *d;
+                for (k, d) in deltas.iter().take(count).enumerate() {
+                    root_motion[k] = *d;
                 }
                 root_motion_len = count as u16;
             }
-            SimMoveData {
+            sim_moves.push(SimMoveData {
                 kind: m.kind,
                 air_ok: m.air_ok,
                 tracking_frames: m.tracking_frames,
@@ -404,22 +396,204 @@ impl BaseModPack {
                 projectile_spawn_offset: m.projectile_spawn_offset,
                 root_motion,
                 root_motion_len,
-            }
-        };
-
-        let fallback = to_sim_move(&self.moves[0]);
-        let mut sim_moves = [fallback; MAX_SIM_MOVES];
-        let count = self.moves.len().min(MAX_SIM_MOVES);
-        for (i, m) in self.moves.iter().take(count).enumerate() {
-            sim_moves[i] = to_sim_move(m);
+                anim_tag: SimMoveData::encode_anim_tag(&m.id),
+            });
+            move_index_by_id.insert(m.id.clone(), i as u16);
         }
 
-        Ok(SimConfig::from_parts(arena, [stats, stats], sim_moves, count))
+        if self.triggers.is_empty() {
+            FighterMoveSet::with_default_triggers(sim_moves)
+        } else {
+            let mut trig_vec = Vec::with_capacity(self.triggers.len());
+            for t in &self.triggers {
+                let Some(&move_idx) = move_index_by_id.get(&t.move_id) else {
+                    continue;
+                };
+                let from_move_id = t
+                    .from_move
+                    .as_ref()
+                    .and_then(|id| move_index_by_id.get(id).copied());
+                trig_vec.push(MoveTrigger {
+                    button: t.button,
+                    context: t.context,
+                    move_id: move_idx,
+                    from_move_id,
+                    priority: t.priority,
+                });
+            }
+            FighterMoveSet::new(sim_moves, trig_vec)
+        }
+    }
+}
+
+/// Complete mod pack loaded from `/mods/base/` (supports 1..N fighters under `fighters/<id>/`
+/// or single-fighter root layout).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BaseModPack {
+    pub root_dir: PathBuf,
+    pub manifest: ModManifest,
+    pub stats: FighterStats,
+    pub arena: ArenaDef,
+    pub moves: Vec<MoveDef>,
+    pub triggers: Vec<MoveTriggerDef>,
+    pub fighters: BTreeMap<String, FighterPack>,
+    pub locales: BTreeMap<String, ModLocaleFile>,
+    pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
+    pub budget_report: Option<BudgetReport>,
+}
+
+impl BaseModPack {
+    /// Loads `manifest.toml`, `arena.toml`, `fighters/<id>/` (or root `stats.toml`/`moves/`),
+    /// optional `locales/*.toml`, and `baked_motion.bin` (auto-baking from `model.glb` if missing).
+    pub fn load_from_dir(dir: &Path) -> Result<Self, ModError> {
+        Self::load_from_dir_with_budget(dir, &BudgetConfig::default())
+    }
+
+    pub fn load_from_dir_with_budget(dir: &Path, budget: &BudgetConfig) -> Result<Self, ModError> {
+        let vfs = ModVfs::from_mod_dirs(&[dir])?;
+        Self::load_from_vfs(&vfs, budget)
+    }
+
+    /// Loads a modpack through a layered [`ModVfs`], supporting granular per-file and
+    /// per-property TOML patching across priority layers.
+    pub fn load_from_vfs(vfs: &ModVfs, budget: &BudgetConfig) -> Result<Self, ModError> {
+        let base_layer = vfs.base_layer();
+        let manifest = base_layer.manifest.clone();
+
+        let arena: ArenaDef = vfs.read_merged_toml("arena.toml")?;
+        if arena.vertices.len() < 3 {
+            return Err(ModError::Validation(
+                "arena must have at least 3 vertices".into(),
+            ));
+        }
+
+        let mut fighters = BTreeMap::new();
+        let fighter_subdirs = vfs.list_subdirs("fighters")?;
+        if !fighter_subdirs.is_empty() {
+            for subdir in fighter_subdirs {
+                let prefix = format!("fighters/{subdir}");
+                let fp = load_fighter_pack_from_vfs(vfs, &base_layer.root_dir, &prefix, budget)?;
+                fighters.insert(fp.id.clone(), fp);
+            }
+        } else {
+            let fp = load_fighter_pack_from_vfs(vfs, &base_layer.root_dir, "", budget)?;
+            fighters.insert(fp.id.clone(), fp);
+        }
+
+        if fighters.is_empty() {
+            return Err(ModError::Validation(
+                "mod must define at least one fighter".into(),
+            ));
+        }
+
+        let primary = fighters
+            .get("kuro")
+            .or_else(|| fighters.values().next())
+            .expect("at least one fighter exists")
+            .clone();
+
+        let mut locales = BTreeMap::new();
+        for rel in vfs.list_files_in_dir("locales", "toml")? {
+            if let Some(stem) = Path::new(&rel).file_stem().and_then(|s| s.to_str()) {
+                let parsed: ModLocaleFile = vfs.read_merged_toml(&rel)?;
+                locales.insert(stem.to_owned(), parsed);
+            }
+        }
+
+        Ok(Self {
+            root_dir: base_layer.root_dir.clone(),
+            manifest,
+            stats: primary.stats,
+            arena,
+            moves: primary.moves,
+            triggers: primary.triggers,
+            fighters,
+            locales,
+            baked_motion: primary.baked_motion,
+            budget_report: primary.budget_report,
+        })
+    }
+
+    pub fn jab(&self) -> &MoveDef {
+        &self.moves[0]
+    }
+
+    pub fn fighter_ids(&self) -> Vec<&str> {
+        self.fighters.keys().map(String::as_str).collect()
+    }
+
+    pub fn fighter_pack(&self, fighter_id: &str) -> Option<&FighterPack> {
+        self.fighters.get(fighter_id)
+    }
+
+    pub fn model_glb_path_for(&self, fighter_id: &str) -> Option<PathBuf> {
+        self.fighters
+            .get(fighter_id)
+            .and_then(|f| f.model_glb_path.clone())
+    }
+
+    pub fn rebake_model(&mut self, budget: &BudgetConfig) -> Result<BudgetReport, ModError> {
+        let fighter_dir = self.fighter_disk_dir(&self.stats.fighter_id);
+        let glb_path = fighter_dir.join("model.glb");
+        let bin_path = fighter_dir.join("baked_motion.bin");
+        let (report, tracks) = bake_glb_to_file(&glb_path, &bin_path, budget)?;
+        self.baked_motion = tracks.clone();
+        self.budget_report = Some(report.clone());
+        if let Some(fp) = self.fighters.get_mut(&self.stats.fighter_id) {
+            fp.baked_motion = tracks;
+            fp.budget_report = Some(report.clone());
+        }
+        Ok(report)
+    }
+
+    /// Converts the primary fighter (mirror match) + arena into a deterministic [`SimConfig`].
+    pub fn to_sim_config(&self) -> Result<SimConfig, ArenaError> {
+        let id = self.stats.fighter_id.as_str();
+        self.to_sim_config_for(id, id)
+    }
+
+    /// Converts an explicit `(p1_id, p2_id)` matchup + arena into a deterministic [`SimConfig`].
+    pub fn to_sim_config_for(&self, p1_id: &str, p2_id: &str) -> Result<SimConfig, ArenaError> {
+        let verts: Vec<(Vec2Fix, EdgeProp)> = self
+            .arena
+            .vertices
+            .iter()
+            .map(|v| (Vec2Fix::new(v.x, v.z), v.edge_prop))
+            .collect();
+        let arena = Arena2D::from_vertices(
+            &verts,
+            Vec2Fix::new(self.arena.p1_spawn_x, self.arena.p1_spawn_z),
+            Vec2Fix::new(self.arena.p2_spawn_x, self.arena.p2_spawn_z),
+        )?;
+
+        let fallback = self
+            .fighters
+            .values()
+            .next()
+            .expect("BaseModPack always contains at least 1 fighter");
+        let p1 = self.fighters.get(p1_id).unwrap_or(fallback);
+        let p2 = self.fighters.get(p2_id).unwrap_or(fallback);
+
+        Ok(SimConfig::from_matchup(
+            arena,
+            [p1.to_sim_stats(), p2.to_sim_stats()],
+            [p1.to_moveset(), p2.to_moveset()],
+        ))
+    }
+
+    fn fighter_disk_dir(&self, fighter_id: &str) -> PathBuf {
+        let multi = self.root_dir.join("fighters").join(fighter_id);
+        if multi.is_dir() {
+            multi
+        } else {
+            self.root_dir.clone()
+        }
     }
 
     /// Formats and writes all loaded `moves/*.toml` and `stats.toml` back to disk.
     pub fn save_editable_files(&self) -> Result<(), ModError> {
-        let moves_dir = self.root_dir.join("moves");
+        let fighter_dir = self.fighter_disk_dir(&self.stats.fighter_id);
+        let moves_dir = fighter_dir.join("moves");
         for m in &self.moves {
             let move_path = moves_dir.join(format!("{}.toml", m.id));
             let move_toml = serialize_move_toml(m);
@@ -429,7 +603,7 @@ impl BaseModPack {
             })?;
         }
 
-        let stats_path = self.root_dir.join("stats.toml");
+        let stats_path = fighter_dir.join("stats.toml");
         let stats_toml = serialize_stats_toml(&self.stats);
         fs::write(&stats_path, stats_toml).map_err(|source| ModError::Io {
             path: stats_path,
@@ -473,7 +647,8 @@ impl BaseModPack {
     }
 
     pub fn model_glb_path(&self) -> PathBuf {
-        self.root_dir.join("model.glb")
+        self.model_glb_path_for(&self.stats.fighter_id)
+            .unwrap_or_else(|| self.fighter_disk_dir(&self.stats.fighter_id).join("model.glb"))
     }
 
     pub fn mod_name(&self, locale: &str) -> &str {
@@ -488,13 +663,26 @@ impl BaseModPack {
     }
 
     pub fn fighter_display_name(&self, locale: &str) -> &str {
-        self.resolve_entry(locale, |f| f.fighters.get(&self.stats.fighter_id))
+        self.fighter_display_name_for(&self.stats.fighter_id, locale)
+    }
+
+    pub fn fighter_display_name_for<'a>(&'a self, fighter_id: &'a str, locale: &str) -> &'a str {
+        let fallback = self
+            .fighters
+            .get(fighter_id)
+            .map(|fp| fp.stats.display_name.as_str())
+            .unwrap_or(fighter_id);
+        self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
             .and_then(|e| e.name.as_deref())
-            .unwrap_or(&self.stats.display_name)
+            .unwrap_or(fallback)
     }
 
     pub fn fighter_description(&self, locale: &str) -> Option<&str> {
-        self.resolve_entry(locale, |f| f.fighters.get(&self.stats.fighter_id))
+        self.fighter_description_for(&self.stats.fighter_id, locale)
+    }
+
+    pub fn fighter_description_for(&self, fighter_id: &str, locale: &str) -> Option<&str> {
+        self.resolve_entry(locale, |f| f.fighters.get(fighter_id))
             .and_then(|e| e.description.as_deref())
     }
 
@@ -550,32 +738,95 @@ impl BaseModPack {
     }
 }
 
-fn load_ordered_moves(moves_dir: &Path) -> Result<Vec<MoveDef>, ModError> {
-    let mut loaded = BTreeMap::<String, MoveDef>::new();
-    let entries = fs::read_dir(moves_dir).map_err(|source| ModError::Io {
-        path: moves_dir.to_path_buf(),
-        source,
-    })?;
+fn join_vfs_rel(prefix: &str, child: &str) -> String {
+    if prefix.is_empty() {
+        child.to_owned()
+    } else {
+        format!("{}/{child}", prefix.trim_matches('/'))
+    }
+}
 
-    for entry_res in entries {
-        let entry = entry_res.map_err(|source| ModError::Io {
-            path: moves_dir.to_path_buf(),
-            source,
-        })?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-            continue;
-        }
-        let mv: MoveDef = read_toml(&path)?;
+fn load_fighter_pack_from_vfs(
+    vfs: &ModVfs,
+    base_root: &Path,
+    prefix: &str,
+    budget: &BudgetConfig,
+) -> Result<FighterPack, ModError> {
+    let stats: FighterStats = vfs.read_merged_toml(&join_vfs_rel(prefix, "stats.toml"))?;
+    if stats.max_hp <= 0 || stats.max_stamina <= 0 || stats.max_guard_gauge <= 0 {
+        return Err(ModError::Validation(
+            "max_hp, max_stamina, and max_guard_gauge must be positive".into(),
+        ));
+    }
+
+    let move_files = vfs.list_files_in_dir(&join_vfs_rel(prefix, "moves"), "toml")?;
+    let mut loaded_moves = BTreeMap::<String, MoveDef>::new();
+    for rel in move_files {
+        let mv: MoveDef = vfs.read_merged_toml(&rel)?;
         if mv.active_frames == 0 {
             return Err(ModError::Validation(format!(
                 "move '{}' active_frames must be positive",
                 mv.id
             )));
         }
-        loaded.insert(mv.id.clone(), mv);
+        loaded_moves.insert(mv.id.clone(), mv);
+    }
+    let moves = order_loaded_moves(loaded_moves);
+    if moves.is_empty() {
+        return Err(ModError::Validation(
+            "fighter moves/ directory must define at least one move .toml".into(),
+        ));
     }
 
+    let triggers_rel = join_vfs_rel(prefix, "triggers.toml");
+    let triggers = if vfs.resolve_path(&triggers_rel).is_some() {
+        let tf: TriggersFile = vfs.read_merged_toml(&triggers_rel)?;
+        tf.triggers
+    } else {
+        Vec::new()
+    };
+
+    let glb_path = vfs.resolve_path(&join_vfs_rel(prefix, "model.glb"));
+    let bin_path = vfs.resolve_path(&join_vfs_rel(prefix, "baked_motion.bin"));
+    let mut budget_report = None;
+    let baked_motion = if let Some(ref bin) = bin_path {
+        if let Some(ref glb) = glb_path {
+            let glb_bytes = fs::read(glb).map_err(|source| ModError::Io {
+                path: glb.clone(),
+                source,
+            })?;
+            let gltf = gltf::Gltf::from_slice(&glb_bytes).map_err(|e| {
+                ModError::Validation(format!("invalid glTF/GLB {}: {e}", glb.display()))
+            })?;
+            budget_report = Some(check_budgets(&gltf, budget)?);
+        }
+        load_baked_motion_bin(bin)?
+    } else if let Some(ref glb) = glb_path {
+        let disk_dir = if prefix.is_empty() {
+            base_root.to_path_buf()
+        } else {
+            base_root.join(prefix)
+        };
+        let out_bin = disk_dir.join("baked_motion.bin");
+        let (report, tracks) = bake_glb_to_file(glb, &out_bin, budget)?;
+        budget_report = Some(report);
+        tracks
+    } else {
+        BTreeMap::new()
+    };
+
+    Ok(FighterPack {
+        id: stats.fighter_id.clone(),
+        stats,
+        moves,
+        triggers,
+        baked_motion,
+        model_glb_path: glb_path,
+        budget_report,
+    })
+}
+
+fn order_loaded_moves(mut loaded: BTreeMap<String, MoveDef>) -> Vec<MoveDef> {
     let mut ordered = Vec::new();
     for priority_id in ["jab", "energy_blast"] {
         if let Some(mv) = loaded.remove(priority_id) {
@@ -585,7 +836,7 @@ fn load_ordered_moves(moves_dir: &Path) -> Result<Vec<MoveDef>, ModError> {
     for (_, mv) in loaded {
         ordered.push(mv);
     }
-    Ok(ordered)
+    ordered
 }
 
 /// Serializes [`MoveDef`] back to TOML with quoted fixed-point strings (zero float serialization).
@@ -726,36 +977,7 @@ hurtbox_top_y = \"{}\"\n",
     )
 }
 
-fn load_mod_locales(locales_dir: &Path) -> Result<BTreeMap<String, ModLocaleFile>, ModError> {
-    let mut map = BTreeMap::new();
-    if !locales_dir.is_dir() {
-        return Ok(map);
-    }
-
-    let entries = fs::read_dir(locales_dir).map_err(|source| ModError::Io {
-        path: locales_dir.to_path_buf(),
-        source,
-    })?;
-
-    for entry_res in entries {
-        let entry = entry_res.map_err(|source| ModError::Io {
-            path: locales_dir.to_path_buf(),
-            source,
-        })?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-            continue;
-        }
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            let parsed: ModLocaleFile = read_toml(&path)?;
-            map.insert(stem.to_owned(), parsed);
-        }
-    }
-
-    Ok(map)
-}
-
-fn read_toml<T: de::DeserializeOwned>(path: &Path) -> Result<T, ModError> {
+pub(crate) fn read_toml<T: de::DeserializeOwned>(path: &Path) -> Result<T, ModError> {
     let text = fs::read_to_string(path).map_err(|source| ModError::Io {
         path: path.to_path_buf(),
         source,
@@ -824,12 +1046,19 @@ mod tests {
         assert_eq!(pack.manifest.id, "base");
         assert_eq!(pack.manifest.mod_type, ModType::Logic);
         assert_eq!(pack.stats.fighter_id, "kuro");
-        assert_eq!(pack.moves.len(), 2);
+        assert_eq!(pack.fighters.len(), 2);
+        assert!(pack.fighters.contains_key("kuro"));
+        assert!(pack.fighters.contains_key("kaze"));
         assert_eq!(pack.moves[0].id, "jab");
         assert_eq!(pack.moves[1].id, "energy_blast");
 
         let cfg = pack.to_sim_config().expect("arena validates");
-        assert_eq!(cfg.move_count, 2);
+        assert_eq!(cfg.fighter_moves(0).len(), 6);
+        let vs_cfg = pack
+            .to_sim_config_for("kuro", "kaze")
+            .expect("kuro vs kaze validates");
+        assert_eq!(vs_cfg.fighters[0].max_hp, 1000);
+        assert_eq!(vs_cfg.fighters[1].max_hp, 920);
     }
 
     #[test]
@@ -924,5 +1153,40 @@ mod tests {
         assert_eq!(pack.arena_display_name("pt-BR"), "Octagon Dojo");
         assert_eq!(pack.move_display_name("jab", "pt-BR"), "jab");
         assert!(pack.move_description("jab", "pt-BR").is_none());
+    }
+
+    #[test]
+    fn template_mod_and_example_wat_load_and_execute_cleanly() {
+        let base_dir = BaseModPack::find_base_mod_dir().expect("mods/base");
+        let template_dir = base_dir
+            .parent()
+            .expect("mods parent")
+            .join("template");
+        let pack = BaseModPack::load_from_dir(&template_dir).expect("mods/template must load");
+        assert_eq!(pack.manifest.id, "template_fighter");
+        assert_eq!(pack.stats.fighter_id, "template_hero");
+        assert_eq!(pack.moves.len(), 5);
+        assert_eq!(pack.triggers.len(), 5);
+
+        let cfg = pack.to_sim_config().expect("template arena validates");
+        assert_eq!(cfg.fighter_moves(0).len(), 5);
+
+        let wat_path = template_dir.join("scripts").join("example_hook.wat");
+        let wat_src = fs::read_to_string(&wat_path).expect("read example_hook.wat");
+        let mut rt = WasmScriptRuntime::new(DEFAULT_FUEL_PER_HOOK);
+        let compiled = rt
+            .compile_wat(&pack.manifest.id, &wat_src)
+            .expect("example_hook.wat compiles");
+        rt.set_fighter_script(0, Some(compiled));
+
+        let mut state = kairos_sim::GameState::new(&cfg);
+        state.advance_frame_with_host(
+            &cfg,
+            [kairos_sim::RawInput(kairos_sim::RawInput::ATTACK_LIGHT), kairos_sim::RawInput::NONE],
+            &mut rt,
+        );
+        assert!(rt.faults().is_empty());
+        let ticks = u32::from_le_bytes(state.fighters[0].custom_data[0..4].try_into().unwrap());
+        assert_eq!(ticks, 1);
     }
 }

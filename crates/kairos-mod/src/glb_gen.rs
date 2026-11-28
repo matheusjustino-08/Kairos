@@ -88,10 +88,21 @@ impl GlbBuilder {
     }
 }
 
+/// Visual & animation preset for generated procedural `.glb` fighters.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HumanoidStyle {
+    Balanced,
+    Rushdown,
+}
+
 /// Generates a deterministic articulated glTF 2.0 binary (`.glb`) fighter mesh
-/// with a 10-bone skeleton and 60Hz animations (`idle`, `walk`, `sidestep`, `jab`,
-/// `hitstun`, `blockstun`).
+/// with a 10-bone skeleton and 60Hz animations (`idle`, `run`, `jump`, `dash`,
+/// `guard`, `dodge`, `hitstun`, `blockstun`, `guard_break`, and Core Pack moves).
 pub fn generate_base_humanoid_glb() -> Vec<u8> {
+    generate_styled_humanoid_glb(HumanoidStyle::Balanced)
+}
+
+pub fn generate_styled_humanoid_glb(style: HumanoidStyle) -> Vec<u8> {
     let mut b = GlbBuilder::new();
 
     // Build stylized humanoid geometry attached to joints 1..=9 (joint 0 is Root).
@@ -146,18 +157,23 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
         }
     };
 
+    let width_scale = match style {
+        HumanoidStyle::Balanced => 1.0_f32,
+        HumanoidStyle::Rushdown => 0.86_f32,
+    };
+
     // Torso, Pelvis, Head
-    append_box([0.0, 0.96, 0.0], [0.14, 0.14, 0.18], 1);
-    append_box([0.0, 1.32, 0.0], [0.16, 0.22, 0.21], 2);
+    append_box([0.0, 0.96, 0.0], [0.14 * width_scale, 0.14, 0.18 * width_scale], 1);
+    append_box([0.0, 1.32, 0.0], [0.16 * width_scale, 0.22, 0.21 * width_scale], 2);
     append_box([0.02, 1.66, 0.0], [0.12, 0.13, 0.11], 3);
     // Arms (Left = 4,5; Right = 6,7)
-    append_box([0.0, 1.31, -0.26], [0.06, 0.14, 0.06], 4);
+    append_box([0.0, 1.31, -0.26], [0.06 * width_scale, 0.14, 0.06 * width_scale], 4);
     append_box([0.02, 1.04, -0.26], [0.06, 0.15, 0.06], 5);
-    append_box([0.0, 1.31, 0.26], [0.06, 0.14, 0.06], 6);
+    append_box([0.0, 1.31, 0.26], [0.06 * width_scale, 0.14, 0.06 * width_scale], 6);
     append_box([0.02, 1.04, 0.26], [0.07, 0.15, 0.07], 7);
     // Legs (Left = 8; Right = 9)
-    append_box([0.0, 0.42, -0.14], [0.09, 0.42, 0.08], 8);
-    append_box([0.0, 0.42, 0.14], [0.09, 0.42, 0.08], 9);
+    append_box([0.0, 0.42, -0.14], [0.09 * width_scale, 0.42, 0.08 * width_scale], 8);
+    append_box([0.0, 0.42, 0.14], [0.09 * width_scale, 0.42, 0.08 * width_scale], 9);
 
     let mut min_pos = [f32::MAX; 3];
     let mut max_pos = [f32::MIN; 3];
@@ -434,6 +450,45 @@ pub fn generate_base_humanoid_glb() -> Vec<u8> {
                 { "sampler": 0, "target": { "node": 2, "path": "rotation" } },
                 { "sampler": 1, "target": { "node": 6, "path": "rotation" } },
                 { "sampler": 2, "target": { "node": 4, "path": "rotation" } },
+            ],
+        }));
+    }
+
+    // 12.. Additional Core Pack & Template move clips with 60Hz Root Motion
+    let extra_moves: &[(&str, f32, f32, f32)] = &[
+        ("cross_slash", 6.0 / 60.0, 19.0 / 60.0, 0.22),
+        ("air_kick", 6.0 / 60.0, 20.0 / 60.0, 0.08),
+        ("dash_lunge", 6.0 / 60.0, 22.0 / 60.0, 0.36),
+        ("guard_crusher", 14.0 / 60.0, 32.0 / 60.0, 0.26),
+        ("cyclone_combo", 5.0 / 60.0, 18.0 / 60.0, 0.28),
+        ("air_dive", 5.0 / 60.0, 19.0 / 60.0, 0.14),
+        ("flash_dash_strike", 5.0 / 60.0, 20.0 / 60.0, 0.44),
+        ("shatter_palm", 12.0 / 60.0, 29.0 / 60.0, 0.24),
+        ("wind_kunai", 8.0 / 60.0, 20.0 / 60.0, -0.02),
+        ("air_strike", 6.0 / 60.0, 20.0 / 60.0, 0.10),
+        ("dash_strike", 6.0 / 60.0, 22.0 / 60.0, 0.30),
+        ("guard_break_strike", 13.0 / 60.0, 30.0 / 60.0, 0.22),
+        ("energy_orb", 9.0 / 60.0, 24.0 / 60.0, -0.03),
+    ];
+    for &(clip_name, t_act, t_end, lunge_x) in extra_moves {
+        let t_acc = b.push_time_acc(&[0.0, t_act, t_end]);
+        let root_trans = b.push_vec3_acc(&[[0.0, 0.0, 0.0], [lunge_x, 0.0, 0.0], [lunge_x, 0.0, 0.0]]);
+        let arm_r = b.push_quat_acc(&[q_guard_arm, q_punch_arm, q_guard_arm]);
+        let arm_l = b.push_quat_acc(&[q_guard_arm, quat_z(1.1), q_guard_arm]);
+        let spine = b.push_quat_acc(&[q_id, quat_y(-0.30), q_id]);
+        animations.push(serde_json::json!({
+            "name": clip_name,
+            "samplers": [
+                { "input": t_acc, "interpolation": "LINEAR", "output": root_trans },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_r },
+                { "input": t_acc, "interpolation": "LINEAR", "output": arm_l },
+                { "input": t_acc, "interpolation": "LINEAR", "output": spine },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": 0, "path": "translation" } },
+                { "sampler": 1, "target": { "node": 6, "path": "rotation" } },
+                { "sampler": 2, "target": { "node": 4, "path": "rotation" } },
+                { "sampler": 3, "target": { "node": 2, "path": "rotation" } },
             ],
         }));
     }

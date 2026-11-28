@@ -39,3 +39,4 @@ matchbox_socket = { version = "0.15.0", features = ["ggrs"] }
 matchbox_protocol = { version = "0.15.0", features = ["json"] }
 uuid = { version = "1.16", features = ["v4", "serde"] }
 postcard = { version = "1.2.0", features = ["use-std"] }
+wasmi = { version = "2.0.4", default-features = false, features = ["std", "wat", "validate", "deterministic", "prefer-btree-collections", "portable-dispatch"] }

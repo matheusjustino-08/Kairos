@@ -1,0 +1,34 @@
+# Declarative Move Trigger Table
+# Maps player buttons ("Light", "Projectile", "GuardBreak") + fighter context
+# ("Any", "Ground", "Air", "Dash", "Combo") to move IDs in moves/*.toml.
+# Higher `priority` values are evaluated first within the same context.
+
+[[triggers]]
+button = "Light"
+context = "Dash"
+move_id = "dash_strike"
+priority = 25
+
+[[triggers]]
+button = "Light"
+context = "Air"
+move_id = "air_strike"
+priority = 20
+
+[[triggers]]
+button = "GuardBreak"
+context = "Ground"
+move_id = "guard_break_strike"
+priority = 15
+
+[[triggers]]
+button = "Light"
+context = "Ground"
+move_id = "jab"
+priority = 10
+
+[[triggers]]
+button = "Projectile"
+context = "Any"
+move_id = "energy_orb"
+priority = 10

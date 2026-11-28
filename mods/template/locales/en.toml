@@ -1,0 +1,31 @@
+[mod]
+name = "KAIROS Template Fighter"
+description = "Commented starter fighter template for KAIROS mod authors."
+
+[fighters.template_hero]
+display_name = "Template Striker"
+description = "Reference template character demonstrating stats, declarative triggers, and WASM hooks."
+
+[arenas.template_arena]
+name = "Template Training Court"
+description = "Convex octagonal arena template."
+
+[moves.jab]
+name = "Template Jab"
+description = "Fast 6-frame melee starter."
+
+[moves.air_strike]
+name = "Template Air Kick"
+description = "Airborne melee kick."
+
+[moves.dash_strike]
+name = "Template Dash Strike"
+description = "Advancing dash-cancel melee attack."
+
+[moves.guard_break_strike]
+name = "Template Guard Break"
+description = "Heavy strike dealing high guard-gauge damage."
+
+[moves.energy_orb]
+name = "Template Energy Orb"
+description = "Balanced 3D projectile."

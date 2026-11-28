@@ -1,0 +1,38 @@
+# 3D Projectile move triggered via button = "Projectile"
+id = "energy_orb"
+kind = "Projectile"
+air_ok = true
+tracking_frames = 4
+cancel_into_dash_on_hit = false
+startup_frames = 9
+active_frames = 2
+recovery_frames = 14
+damage = 85
+chip_damage = 14
+guard_damage = 150
+stamina_cost = 160
+hitstop_frames = 4
+hitstun_frames = 16
+blockstun_frames = 10
+pushback_on_hit = "0.50"
+pushback_on_block = "0.35"
+launch_vel_y = "0.00"
+hitbox_radius = "0.10"
+projectile_speed = "0.31"
+projectile_radius = "0.20"
+projectile_lifetime_frames = 85
+
+[hitbox_a]
+x = "0.58"
+y = "1.24"
+z = "0.00"
+
+[hitbox_b]
+x = "0.88"
+y = "1.24"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.75"
+y = "1.25"
+z = "0.00"

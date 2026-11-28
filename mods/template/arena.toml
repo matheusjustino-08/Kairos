@@ -1,0 +1,49 @@
+# Convex 2D Arena Definition (XZ plane, counter-clockwise winding)
+# Every vertex defines an edge from vertices[i] -> vertices[(i + 1) % N] with an edge_prop:
+# "wall_splat" (transfers pushback to attacker), "ring_out", or "wall_break".
+id = "template_arena"
+name = "Template Training Court"
+p1_spawn_x = "-1.50"
+p1_spawn_z = "0.00"
+p2_spawn_x = "1.50"
+p2_spawn_z = "0.00"
+
+[[vertices]]
+x = "8.0"
+z = "3.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "3.5"
+z = "8.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-3.5"
+z = "8.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-8.0"
+z = "3.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-8.0"
+z = "-3.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-3.5"
+z = "-8.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "3.5"
+z = "-8.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "8.0"
+z = "-3.5"
+edge_prop = "wall_splat"

@@ -1,10 +1,14 @@
 [mod]
 name = "Paquete Base KAIROS"
-description = "Referencia competitiva 3D Arena Fighter con movimiento 360°, dashes, barra de guardia y proyectiles."
+description = "Referencia competitiva 3D Arena Fighter con 2 luchadores distintos (Kuro y Kaze), movimiento 360°, dashes, barra de guardia y proyectiles."
 
 [fighters.kuro]
 display_name = "Kuro"
-description = "Luchador 3D Arena equilibrado construido como referencia determinística de rollback."
+description = "All-Rounder / Zoner equilibrado con disparos cinéticos de largo alcance, sólida presión de guardia y fundamentos confiables."
+
+[fighters.kaze]
+display_name = "Kaze"
+description = "Especialista en Rushdown veloz con startups de 5 cuadros, dash cancels rápidos, lanzadores de combo y kunais ágiles."
 
 [arenas.octagon_dojo]
 name = "Dojo Octogonal"
@@ -12,8 +16,44 @@ description = "Arena octogonal convexa con bordes de wall-splat."
 
 [moves.jab]
 name = "Golpe de Arena"
-description = "Ataque cuerpo a cuerpo de 7 cuadros cancelable en dash al impactar, con tracking limitado a 2f."
+description = "Ataque cuerpo a cuerpo rápido cancelable en dash al impactar, con tracking limitado."
+
+[moves.cross_slash]
+name = "Tajo Cruzado"
+description = "Remate de combo tras Golpe de Arena con elevación vertical y cancelación."
+
+[moves.air_kick]
+name = "Patada Aérea"
+description = "Golpe aéreo para disputar aproximaciones en el aire."
+
+[moves.dash_lunge]
+name = "Estocada en Dash"
+description = "Ataque de avance activado durante la ventana de cancelación de dash."
+
+[moves.guard_crusher]
+name = "Rompeguardia"
+description = "Golpe pesado diseñado para drenar masivamente la barra de guardia rival."
 
 [moves.energy_blast]
 name = "Disparo Cinético"
-description = "Proyectil 3D con costo de stamina capaz de chocar en el aire y presionar la barra de guardia."
+description = "Proyectil 3D con costo de stamina capaz de chocar en el aire y presionar la guardia."
+
+[moves.cyclone_combo]
+name = "Combo Ciclón"
+description = "Remate veloz de rushdown que lanza al oponente hacia arriba."
+
+[moves.air_dive]
+name = "Picada del Vendaval"
+description = "Patada aérea descendente rápida para presión agresiva."
+
+[moves.flash_dash_strike]
+name = "Golpe Relámpago"
+description = "Ataque de dash veloz cancelable en otro dash al impactar."
+
+[moves.shatter_palm]
+name = "Palma Demoledora"
+description = "Golpe cercano especializado en romper la guardia del oponente."
+
+[moves.wind_kunai]
+name = "Kunai del Viento"
+description = "Proyectil veloz y económico para acortar distancias."

@@ -1,0 +1,37 @@
+id = "shatter_palm"
+kind = "Melee"
+air_ok = false
+tracking_frames = 3
+cancel_into_dash_on_hit = false
+startup_frames = 12
+active_frames = 4
+recovery_frames = 15
+damage = 110
+chip_damage = 24
+guard_damage = 360
+stamina_cost = 130
+hitstop_frames = 9
+hitstun_frames = 24
+blockstun_frames = 14
+pushback_on_hit = "0.65"
+pushback_on_block = "0.48"
+launch_vel_y = "0.10"
+hitbox_radius = "0.25"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.30"
+y = "1.15"
+z = "0.00"
+
+[hitbox_b]
+x = "1.25"
+y = "1.32"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

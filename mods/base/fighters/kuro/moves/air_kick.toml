@@ -1,0 +1,37 @@
+id = "air_kick"
+kind = "Melee"
+air_ok = true
+tracking_frames = 3
+cancel_into_dash_on_hit = false
+startup_frames = 6
+active_frames = 4
+recovery_frames = 12
+damage = 85
+chip_damage = 12
+guard_damage = 170
+stamina_cost = 0
+hitstop_frames = 6
+hitstun_frames = 20
+blockstun_frames = 11
+pushback_on_hit = "0.50"
+pushback_on_block = "0.35"
+launch_vel_y = "0.08"
+hitbox_radius = "0.22"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.25"
+y = "0.75"
+z = "0.00"
+
+[hitbox_b]
+x = "1.15"
+y = "0.55"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

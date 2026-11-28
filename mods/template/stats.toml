@@ -1,0 +1,41 @@
+# KAIROS Template Fighter Stats
+# IMPORTANT: All fractional numbers MUST be quoted fixed-point strings (I48F16) to guarantee
+# bit-identical determinism across Windows, Linux, and macOS. Never write bare floats (0.095).
+
+fighter_id = "template_hero"
+display_name = "Template Striker"
+
+# Core health, stamina, and guard gauge pools
+max_hp = 1000
+max_stamina = 1000
+stamina_regen_per_frame = 3
+max_guard_gauge = 500
+guard_regen_per_frame = 2
+guard_break_stun_frames = 45
+
+# 360-degree ground movement & aerial physics (units: meters/frame and meters/frame^2 at 60Hz)
+run_speed = "0.098"
+jump_velocity = "0.225"
+gravity = "0.015"
+air_drift_accel = "0.013"
+max_air_horizontal_speed = "0.098"
+
+# Directional / Homing Dash parameters
+dash_speed = "0.230"
+dash_duration_frames = 12
+dash_cancel_frame = 4
+dash_stamina_cost = 140
+
+# Dodge & Substitution Escape (hitstun break) parameters
+dodge_duration_frames = 18
+dodge_invuln_frames = 10
+dodge_speed = "0.145"
+dodge_stamina_cost = 115
+substitution_stamina_cost = 440
+
+# 3D collision capsules (local space, Y=0 is ground)
+pushbox_radius = "0.35"
+pushbox_height = "1.80"
+hurtbox_radius = "0.28"
+hurtbox_bottom_y = "0.10"
+hurtbox_top_y = "1.75"

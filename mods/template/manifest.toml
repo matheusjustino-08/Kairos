@@ -1,0 +1,22 @@
+# KAIROS Mod Manifest (API v1)
+# Unique lowercase identifier for your mod. Must not collide with other mounted mods.
+id = "template_fighter"
+
+# Human-readable fallback name (localized versions live in locales/*.toml).
+name = "KAIROS Template Fighter"
+
+# Semantic version string shown in replays, lobby handshakes, and mod tools.
+version = "0.1.0"
+
+# Engine mod API compatibility version. Must equal 1 for KAIROS v0.1.x.
+mod_api = 1
+
+# Load order priority: lower numbers load first; higher numbers override/patch earlier layers.
+priority = 10
+
+# "logic" = affects simulation & BLAKE3 online handshake; "cosmetic" = client-only visuals/audio.
+type = "logic"
+
+# Required mod IDs that must be present before this mod mounts in ModVfs.
+# Leave empty for standalone template testing, or set ["base"] when extending the Core Pack.
+dependencies = []

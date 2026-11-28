@@ -1,0 +1,36 @@
+[[triggers]]
+button = "Light"
+context = "Combo"
+move_id = "cyclone_combo"
+from_move = "jab"
+priority = 30
+
+[[triggers]]
+button = "Light"
+context = "Dash"
+move_id = "flash_dash_strike"
+priority = 25
+
+[[triggers]]
+button = "Light"
+context = "Air"
+move_id = "air_dive"
+priority = 20
+
+[[triggers]]
+button = "GuardBreak"
+context = "Ground"
+move_id = "shatter_palm"
+priority = 15
+
+[[triggers]]
+button = "Light"
+context = "Ground"
+move_id = "jab"
+priority = 10
+
+[[triggers]]
+button = "Projectile"
+context = "Any"
+move_id = "wind_kunai"
+priority = 10

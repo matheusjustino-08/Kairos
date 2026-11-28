@@ -1,0 +1,38 @@
+# Heavy GuardBreak strike triggered via button = "GuardBreak"
+id = "guard_break_strike"
+kind = "Melee"
+air_ok = false
+tracking_frames = 3
+cancel_into_dash_on_hit = false
+startup_frames = 13
+active_frames = 4
+recovery_frames = 16
+damage = 115
+chip_damage = 24
+guard_damage = 340
+stamina_cost = 135
+hitstop_frames = 9
+hitstun_frames = 24
+blockstun_frames = 14
+pushback_on_hit = "0.68"
+pushback_on_block = "0.48"
+launch_vel_y = "0.10"
+hitbox_radius = "0.25"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.32"
+y = "1.12"
+z = "0.00"
+
+[hitbox_b]
+x = "1.30"
+y = "1.34"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

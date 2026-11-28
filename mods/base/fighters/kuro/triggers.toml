@@ -1,0 +1,36 @@
+[[triggers]]
+button = "Light"
+context = "Combo"
+move_id = "cross_slash"
+from_move = "jab"
+priority = 30
+
+[[triggers]]
+button = "Light"
+context = "Dash"
+move_id = "dash_lunge"
+priority = 25
+
+[[triggers]]
+button = "Light"
+context = "Air"
+move_id = "air_kick"
+priority = 20
+
+[[triggers]]
+button = "GuardBreak"
+context = "Ground"
+move_id = "guard_crusher"
+priority = 15
+
+[[triggers]]
+button = "Light"
+context = "Ground"
+move_id = "jab"
+priority = 10
+
+[[triggers]]
+button = "Projectile"
+context = "Any"
+move_id = "energy_blast"
+priority = 10

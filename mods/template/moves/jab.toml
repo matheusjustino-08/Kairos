@@ -1,0 +1,38 @@
+# Basic grounded melee jab (also usable as fallback). All frame timings are 60Hz integers.
+id = "jab"
+kind = "Melee"
+air_ok = true
+tracking_frames = 2
+cancel_into_dash_on_hit = true
+startup_frames = 6
+active_frames = 3
+recovery_frames = 11
+damage = 75
+chip_damage = 10
+guard_damage = 170
+stamina_cost = 0
+hitstop_frames = 6
+hitstun_frames = 18
+blockstun_frames = 10
+pushback_on_hit = "0.42"
+pushback_on_block = "0.32"
+launch_vel_y = "0.00"
+hitbox_radius = "0.18"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.25"
+y = "1.32"
+z = "0.05"
+
+[hitbox_b]
+x = "1.18"
+y = "1.38"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

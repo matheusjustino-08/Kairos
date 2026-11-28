@@ -1,0 +1,37 @@
+id = "wind_kunai"
+kind = "Projectile"
+air_ok = true
+tracking_frames = 4
+cancel_into_dash_on_hit = false
+startup_frames = 8
+active_frames = 2
+recovery_frames = 12
+damage = 65
+chip_damage = 10
+guard_damage = 120
+stamina_cost = 130
+hitstop_frames = 3
+hitstun_frames = 14
+blockstun_frames = 8
+pushback_on_hit = "0.35"
+pushback_on_block = "0.25"
+launch_vel_y = "0.00"
+hitbox_radius = "0.10"
+projectile_speed = "0.38"
+projectile_radius = "0.16"
+projectile_lifetime_frames = 50
+
+[hitbox_a]
+x = "0.55"
+y = "1.22"
+z = "0.00"
+
+[hitbox_b]
+x = "0.85"
+y = "1.22"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.70"
+y = "1.22"
+z = "0.00"

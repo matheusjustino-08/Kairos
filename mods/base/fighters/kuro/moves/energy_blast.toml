@@ -9,7 +9,7 @@ recovery_frames = 14
 damage = 95
 chip_damage = 15
 guard_damage = 160
-stamina_cost = 200
+stamina_cost = 180
 hitstop_frames = 4
 hitstun_frames = 16
 blockstun_frames = 10
@@ -17,7 +17,7 @@ pushback_on_hit = "0.55"
 pushback_on_block = "0.40"
 launch_vel_y = "0.00"
 hitbox_radius = "0.10"
-projectile_speed = "0.30"
+projectile_speed = "0.32"
 projectile_radius = "0.22"
 projectile_lifetime_frames = 90
 

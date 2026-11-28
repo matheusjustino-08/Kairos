@@ -1,0 +1,31 @@
+[mod]
+name = "Luchador Template KAIROS"
+description = "Plantilla comentada de luchador inicial para creadores de mods en KAIROS."
+
+[fighters.template_hero]
+display_name = "Atacante Template"
+description = "Luchador de referencia que demuestra atributos, gatillos declarativos y hooks WASM."
+
+[arenas.template_arena]
+name = "Cancha de Entrenamiento Template"
+description = "Arena octogonal convexa de plantilla."
+
+[moves.jab]
+name = "Jab Template"
+description = "Ataque cuerpo a cuerpo rápido de 6 cuadros."
+
+[moves.air_strike]
+name = "Patada Aérea Template"
+description = "Ataque aéreo cuerpo a cuerpo."
+
+[moves.dash_strike]
+name = "Embiste Template"
+description = "Ataque de dash-cancel con avance."
+
+[moves.guard_break_strike]
+name = "Rompeguardia Template"
+description = "Golpe pesado con gran daño a la barra de guardia."
+
+[moves.energy_orb]
+name = "Orbe Cinético Template"
+description = "Proyectil 3D equilibrado."
