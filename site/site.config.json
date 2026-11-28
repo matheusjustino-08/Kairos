@@ -1,6 +1,6 @@
 {
   "project": "KAIROS",
-  "githubUrl": "https://github.com/mikaeljustino22-lang/kairos",
+  "githubUrl": "https://github.com/matheusjustino-08/Kairos",
   "donations": {
     "infraGoal": {
       "currentUsd": 0,
@@ -21,8 +21,8 @@
       "handle": "ko-fi.com/kairosengine"
     },
     "githubSponsors": {
-      "url": "https://github.com/sponsors/mikaeljustino22-lang",
-      "handle": "github.com/sponsors/mikaeljustino22-lang"
+      "url": "https://github.com/sponsors/matheusjustino-08",
+      "handle": "github.com/sponsors/matheusjustino-08"
     }
   }
 }

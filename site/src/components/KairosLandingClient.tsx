@@ -34,7 +34,7 @@ export function KairosLandingClient({
   devlogsByLocale,
 }: KairosLandingClientProps) {
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
-  const [activePhaseId, setActivePhaseId] = useState<string>("phase-2");
+  const [activePhaseId, setActivePhaseId] = useState<string>("phase-3");
   const [expandedSlug, setExpandedSlug] = useState<string | null>(
     devlogsByLocale[initialLocale]?.[0]?.slug ?? null,
   );
@@ -158,6 +158,9 @@ export function KairosLandingClient({
               </a>
               <a href="#architecture" className="hover:text-[#F3F1EC] transition-colors">
                 {dict.nav.architecture}
+              </a>
+              <a href="#roster" className="hover:text-[#F3F1EC] transition-colors">
+                {dict.nav.roster}
               </a>
               <a href="#roadmap" className="hover:text-[#F3F1EC] transition-colors">
                 {dict.nav.roadmap}
@@ -358,7 +361,104 @@ export function KairosLandingClient({
           </div>
         </section>
 
-        {/* 03 // Interactive Roadmap */}
+        {/* 03 // Official Core Pack Roster */}
+        <section
+          id="roster"
+          className="kairos-reveal-section border-b border-[#22262E] px-4 sm:px-8 py-14"
+        >
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#22262E] pb-4">
+            <div>
+              <div className="font-mono text-xs tracking-[0.16em] text-[#FF3B1D]">
+                {dict.roster.index} //
+              </div>
+              <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">
+                {dict.roster.heading}
+              </h2>
+            </div>
+            <p className="max-w-md font-mono text-xs text-[#8D96A6]">{dict.roster.sub}</p>
+          </div>
+
+          <div className="grid gap-6 md:grid-cols-2">
+            {dict.roster.fighters.map((fighter) => {
+              const statRows = [
+                { label: dict.roster.statSpeed, value: fighter.ratings.speed },
+                { label: dict.roster.statRange, value: fighter.ratings.range },
+                { label: dict.roster.statDamage, value: fighter.ratings.damage },
+                { label: dict.roster.statDefense, value: fighter.ratings.defense },
+              ];
+              return (
+                <article
+                  key={fighter.id}
+                  className="border border-[#22262E] bg-[#0B0D12] p-6 relative"
+                  style={{ borderTopWidth: "3px", borderTopColor: fighter.accentHex }}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="font-mono text-[10px] tracking-[0.18em] text-[#7A869A]">
+                        {dict.roster.archetypeLabel} //{" "}
+                        <span style={{ color: fighter.accentHex }}>{fighter.archetype}</span>
+                      </div>
+                      <h3 className="mt-1.5 text-2xl font-bold tracking-tight text-[#F3F1EC]">
+                        {fighter.name}
+                      </h3>
+                      <div className="font-mono text-xs text-[#9AA3B2]">{fighter.title}</div>
+                    </div>
+                    <span
+                      className="border px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.14em] uppercase"
+                      style={{
+                        borderColor: fighter.accentHex,
+                        color: fighter.accentHex,
+                        backgroundColor: `${fighter.accentHex}14`,
+                      }}
+                    >
+                      {fighter.id}
+                    </span>
+                  </div>
+
+                  <p className="mt-4 text-sm leading-relaxed text-[#AEB6C4]">{fighter.bio}</p>
+
+                  <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#1C2029] pt-4 font-mono text-[11px]">
+                    {statRows.map((stat) => (
+                      <div key={stat.label} className="flex items-center justify-between gap-2">
+                        <span className="text-[#8D96A6]">{stat.label}</span>
+                        <div className="flex gap-1" aria-label={`${stat.label}: ${stat.value}/5`}>
+                          {[1, 2, 3, 4, 5].map((pip) => (
+                            <span
+                              key={pip}
+                              className="inline-block h-2.5 w-3 border border-[#2A303C]"
+                              style={{
+                                backgroundColor:
+                                  pip <= stat.value ? fighter.accentHex : "#0D1016",
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-5 border-t border-[#1C2029] pt-4">
+                    <div className="font-mono text-[10px] tracking-[0.14em] text-[#7A869A]">
+                      {dict.roster.movesLabel}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {fighter.signatureMoves.map((move) => (
+                        <span
+                          key={move}
+                          className="border border-[#2A303C] bg-[#0D1016] px-2 py-0.5 font-mono text-[11px] text-[#D8DEE9]"
+                        >
+                          {move}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 04 // Interactive Roadmap */}
         <section
           id="roadmap"
           className="kairos-reveal-section border-b border-[#22262E] px-4 sm:px-8 py-14"

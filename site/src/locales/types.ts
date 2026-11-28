@@ -25,6 +25,22 @@ export interface RoadmapPhase {
   items: { done: boolean; text: string }[];
 }
 
+export interface RosterFighterCard {
+  id: string;
+  name: string;
+  title: string;
+  archetype: string;
+  accentHex: string;
+  bio: string;
+  ratings: {
+    speed: number;
+    range: number;
+    damage: number;
+    defense: number;
+  };
+  signatureMoves: string[];
+}
+
 export interface DevlogPost {
   slug: string;
   title: string;
@@ -46,6 +62,7 @@ export interface SiteDictionary {
   nav: {
     manifesto: string;
     architecture: string;
+    roster: string;
     roadmap: string;
     devlog: string;
     donations: string;
@@ -100,6 +117,18 @@ export interface SiteDictionary {
     colTech: string;
     colStatus: string;
     crates: CrateEntry[];
+  };
+  roster: {
+    index: string;
+    heading: string;
+    sub: string;
+    archetypeLabel: string;
+    statSpeed: string;
+    statRange: string;
+    statDamage: string;
+    statDefense: string;
+    movesLabel: string;
+    fighters: RosterFighterCard[];
   };
   roadmap: {
     index: string;
