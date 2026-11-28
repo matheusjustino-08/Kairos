@@ -1,0 +1,13 @@
+# Summary
+
+[Introduction & Core Laws](README.md)
+
+# Getting Started
+- [Quickstart: Your First 3D Arena Fighter](quickstart.md)
+- [Template Fighter Walkthrough](template_fighter.md)
+
+# Reference
+- [Manifest, VFS & Granular Patching](reference/manifest.md)
+- [Fighter Stats (`stats.toml`)](reference/stats.md)
+- [Moves & Declarative Triggers](reference/moves_and_triggers.md)
+- [Stateless WASM API & Fuel Metering](reference/wasm_api.md)

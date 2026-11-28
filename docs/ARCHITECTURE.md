@@ -4,12 +4,12 @@
 ```text
 crates/
 ├── kairos-math/     # Ponto fixo (Fix = I48F16), Vec2Fix, Vec3Fix, Capsule3D, LUT sin/cos
-├── kairos-sim/      # 60Hz determinístico: GameState plano, InputBuffer SOCD, Arena Fighter 360°, Projéteis, Arena 2D
-├── kairos-mod/      # Parser TOML, Asset Baker (.glb -> ponto fixo 60Hz), watcher notify, locales
-├── kairos-render/   # wgpu, .glb skinning GPU, câmera behind-the-shoulder local + Bayer dithering, gizmos wireframe
+├── kairos-sim/      # 60Hz determinístico: GameState plano, InputBuffer SOCD, Arena Fighter 360°, tabela MoveTrigger, SimScriptHost
+├── kairos-mod/      # ModVfs em camadas (patching granular), runtime wasmi stateless + fuel metering, Asset Baker (.glb -> I48F16), notify
+├── kairos-render/   # wgpu, .glb skinning GPU por slot (P1/P2), câmera behind-the-shoulder local + Bayer dithering, gizmos wireframe
 ├── kairos-net/      # matchbox_socket (WebRTC P2P), handshake BLAKE3 (Logic Mods), GGRS P2P, ping/jitter, Replays .krep e Desync Report
 ├── kairos-signal/   # Servidor de sinalização axum + WebSockets (salas de 6 caracteres + limpeza automática)
-└── kairos-app/      # Binário principal, winit, egui (Editor In-Game, Modo Treino, Player/Takeover de Replay, Lobby P2P)
+└── kairos-app/      # Binário principal modular (egui_bridge, input_router, mode, fighter_select, editor, training, replay_ui, net_ui)
 ```
 
 ## Núcleo de Combate 3D Arena Fighter (`kairos-sim`)
@@ -21,8 +21,10 @@ crates/
   - **Dash Direcional / Homing Dash:** Consome `stamina`; cancelável em janela definida (`dash_cancel_frame`) ou no acerto (`cancel_into_dash_on_hit`).
   - **Defesa & Guard Gauge:** Defesa ativa em 360° drena `guard_gauge` proporcional a `guard_damage`; ao zerar, aplica `GuardBreak` punível.
   - **Esquiva / Substituição (`Dodge`):** Janela curta de invulnerabilidade (`dodge_invuln_frames`) com recuperação punível; também permite *Substitution Escape* em *hitstun* mediante alto custo de `stamina`.
-- **Projéteis 3D & Colisões Determinísticas:**
+- **Projéteis 3D, Triggers Declarativos & Colisões Determinísticas:**
   - Array fixo no `GameState` (`projectiles: [Projectile; 8]`, zero alocações dinâmicas), com detecção contínua *swept capsule* vs. hurtbox, choque entre projéteis e contenção na `Arena2D`.
+  - **Tabela Declarativa de Gatilhos (`FighterMoveSet` / `MoveTrigger`):** Mapeia botões (`Light`, `Projectile`, `GuardBreak`) + contexto (`Any`, `Ground`, `Air`, `Dash`, `Combo`) com prioridade por lutador sem índices fixos na simulação.
+  - **Hooks WASM Stateless (`SimScriptHost`):** `kairos-sim` permanece isolado de `wasmi` e despacha `SimHook::{OnTick, OnMoveStart, OnHit}` para o host externo, que sincroniza `custom_data: [u8; 4096]` a cada chamada.
   - **Pushbox / Hitbox / Hurtbox:** Cápsulas 3D (`a: Vec3Fix, b: Vec3Fix, radius: Fix`) em ponto fixo.
 - **Arena Lógica:** Polígono 2D convexo em ponto fixo com propriedades por aresta (`wall_splat`, `ring_out`, `wall_break`) e transferência de *pushback* na parede.
 - **Input Buffer:** Ring-buffer de 60 frames com 6 frames de tolerância e *SOCD Cleaning* (opostos = neutro).

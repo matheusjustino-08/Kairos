@@ -49,3 +49,55 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **Acoplamento em `kairos-app/src/main.rs` e seleção fixa de golpes:** `main.rs` concentra loop local, rede P2P, player de replay, hot-reload e roteamento de input (>800 linhas), e `choose_triggered_attack` assume índices fixos `0` (`jab`) e `1` (`energy_blast`). Além disso, ainda não há pipeline de áudio ligado aos `SimEvent`s deduplicados.
 - **Recomendação antes da Fase 3:**
   - Extrair o gerenciador de modos de sessão (`Local` / `Online` / `ReplayTakeover`) de `kairos-app/src/main.rs` para módulos dedicados e substituir índices fixos `0/1` por uma tabela declarativa de golpes carregada pelo mod, antes de introduzir o runtime `wasmi` e o sistema de VFS/patching granular.
+
+---
+
+## [2026-11-28] — Correção `TexturesDelta` + Desacoplamento + Fase 3 Completa (`wasmi`, `ModVfs`, Core Pack 2 Lutadores, `mdBook`, CI Fuzzing)
+
+### 1. O que foi feito
+- **Checkpoint 0 — Correção Crítica & Limpeza de Dívidas Técnicas (`kairos-render`, `kairos-app`, `kairos-sim`, `kairos-mod`, `kairos-net`):**
+  - **Fix `epaint::TexturesDelta`:** Alterado `EguiPaintPayload.textures_delta` para `&mut egui::TexturesDelta` em `crates/kairos-render/src/lib.rs`, aplicando `set` imediatamente e drenando `free` + `clear()` em todos os caminhos de saída (`Outdated`, `Lost`, `Timeout`, `Occluded`, janela minimizada), além da proteção `EguiFrame::discard()`/`Drop` em `crates/kairos-app/src/egui_bridge.rs`.
+  - **Desacoplamento de `kairos-app/src/main.rs`:** Extraídos `crates/kairos-app/src/egui_bridge.rs`, `crates/kairos-app/src/input_router.rs` e `crates/kairos-app/src/mode.rs` (`SessionMode` / `SessionCoordinator`), reduzindo `main.rs` à inicialização CLI/winit.
+  - **Tabela Declarativa de Gatilhos (`kairos-sim` + `kairos-mod`):** Adicionados `RawInput::ATTACK_GUARD_BREAK`, `TriggerButton`, `TriggerContext` (`Any`, `Ground`, `Air`, `Dash`, `Combo`), `MoveTrigger`, `FighterMoveSet` em `Vec` (eliminando *stack overflow* de 1 MB na thread principal do Windows em debug quando `MAX_SIM_MOVES` cresceu mantendo `GameState` plano) e `triggers.toml` no `kairos-mod`, além de `anim_tag` por golpe no `kairos-render`.
+  - **Teste E2E WebRTC Loopback (`crates/kairos-net/tests/webrtc_loopback.rs`):** Adicionado suporte a `connect_with_ice_servers` em `p2p.rs` e teste de integração subindo `kairos-signal` em porta efêmera `127.0.0.1:0` com dois `OnlineSessionManager` negociando ICE/WebRTC + handshake BLAKE3 + troca de 90 frames sem desync e rejeição de `ModMismatch`.
+- **Checkpoint 1 — Runtime `wasmi` Stateless + Fuel Metering (`kairos-sim` + `kairos-mod`):**
+  - Criado `crates/kairos-sim/src/script.rs` (`SimHook::{OnTick, OnMoveStart, OnHit}`, `SimScriptHost`, `NoopScriptHost`), `SimEventKind::ModCustom`, helpers determinísticos de impulso/projétil/evento em `GameState` e suporte a `SyncTestRunner::new_with_script_host`.
+  - Criado `crates/kairos-mod/src/wasm.rs` (`WasmScriptRuntime`) usando `wasmi 2.0.4` (`portable-dispatch`, `deterministic`, `prefer-btree-collections`, `consume_fuel(true)`), teto `DEFAULT_FUEL_PER_HOOK = 50_000`, cópia stateless de `custom_data[0..4096]` por hook e API de host functions em `I48F16` (`i64` raw bits).
+- **Checkpoint 2 — `ModVfs` em Camadas com Patching Granular (`kairos-mod`):**
+  - Criado `crates/kairos-mod/src/vfs.rs` (`ModVfs::from_mod_dirs`) validando `CURRENT_MOD_API = 1`, existência de `dependencies` e ausência de ciclos, ordenando por `(priority, id)` e mesclando tabelas TOML recursivamente para permitir override granular de propriedade ou golpe único sem duplicar lutadores.
+  - Adicionados `ModError::{IncompatibleApi, MissingDependency, CyclicDependency}` e `i18n_key_and_args()` com paridade 100% em `locales/{en,pt-BR,es}.toml`.
+- **Checkpoint 3 — Core Pack Oficial (2 Lutadores: Kuro & Kaze) + Menu de Seleção:**
+  - Expandido `BaseModPack` com `FighterPack` multi-lutador (`fighters/<id>/`) mantendo fallback para raiz única (`/mods/template/`).
+  - Criados `mods/base/fighters/kuro/` (All-Rounder/Zoner, 6 golpes) e `mods/base/fighters/kaze/` (Rushdown veloz, 6 golpes), assados com `bake_base` (24 faixas a 60 Hz cada), suporte a 2 modelos `.glb` independentes em `kairos-render` e tela `FighterSelectUi` (`F10`, 100% i18n) em `crates/kairos-app/src/fighter_select.rs`.
+- **Checkpoint 4 — Lutador Template, `mdBook` & CI Cross-OS com Fuzzing:**
+  - Criado `/mods/template/` comentado (5 golpes, `triggers.toml`, `locales/{en,pt-BR,es}.toml`, `scripts/example_hook.wat`, `.glb` + `baked_motion.bin`).
+  - Criada documentação `mdBook` em `docs/book/` (`book.toml`, `SUMMARY.md`, `quickstart.md`, `template_fighter.md`, `reference/*`).
+  - Adicionado `fuzzed_combat_inputs(seed, frame)` (SplitMix64 fixo) e flags `--fuzz`, `--seed`, `--hash-only`, `--expect-hash` em `kairos-app`, mais `.github/workflows/ci.yml` com matriz `ubuntu-latest` / `windows-latest`, comparação cruzada de hash BLAKE3 e check do site.
+
+### 2. Resultados medidos
+- **`cargo test -j 2 --workspace`:** **55 testes passaram, 0 falhas, 0 warnings** (`kairos-app` lib: 9 + `ggrs_synctest`: 2 + `wasm_rollback`: 1 + `kairos-math`: 9 + `kairos-mod`: 11 + `kairos-net`: 6 + `webrtc_loopback`: 2 + `kairos-render`: 2 + `kairos-signal`: 2 + `kairos-sim`: 11).
+- **Determinismo BLAKE3 & Fuzzing (`--headless-check 1200`):**
+  - Padrão (`--lang pt-BR`): `KAIROS SyncTest OK: frames=1200, check_distance=4, rollbacks=1195, unique_events=74, blake3=fb1536235332b7907248b44f25604c70dae2cde671fac5c087a274e6a925746b`.
+  - Fuzzing determinístico (`--fuzz --seed 424242`, Kuro vs Kaze, 2 execuções): `unique_events=118`, `blake3=f1e3322499b1a9c235f188ae151151fe9fe54c8c1d2ec1b197fb568a50ec1b79` idêntico nas duas execuções.
+- **WASM Rollback & Fuel Metering:**
+  - `wasmi_stateless_script_is_bit_for_bit_deterministic_across_4_frame_ggrs_rollbacks`: 300 frames com 295 rollbacks (`check_distance = 4`) e hash BLAKE3 final idêntico entre dois runners independentes, sem duplicação de ticks em `custom_data[0..4]`.
+  - `infinite_loop_wasm_is_halted_cleanly_by_fuel_metering_without_panic`: loop infinito interrompido em `5.000` de fuel sem alterar `custom_data`.
+- **WebRTC Loopback & VFS Patching:**
+  - `webrtc_loopback_handshake_and_input_sync_zero_desyncs`: handshake completo via `kairos-signal` efêmero e 90+ frames sincronizados com `recorded_inputs[..60]` idênticos e zero desyncs; `webrtc_loopback_rejects_mismatched_logic_mod_hash` validou rejeição `ModMismatch`.
+  - `vfs_supports_granular_single_move_and_single_stat_patching_by_priority` e `vfs_rejects_incompatible_mod_api_and_missing_dependencies_cleanly` validaram patching de campo único e rejeição i18n de `mod_api = 2` / dependência ausente.
+- **Isolamento & Auditoria Anti-Float:**
+  - `cargo tree -p kairos-sim`: depende exclusivamente de `blake3`, `kairos-math` e `serde`.
+  - `Select-String` em `crates/kairos-math/src/*.rs` e `crates/kairos-sim/src/*.rs`: zero ocorrências de `f32`, `f64`, `std::time` ou `HashMap` em código.
+- **Site (`site/`):**
+  - `npm --prefix site run typecheck` (`tsc --noEmit`): 0 erros.
+  - `npm --prefix site run build`: compilado em ~2.3s, 6/6 páginas estáticas geradas.
+
+### 3. Opinião técnica honesta
+- **O que ficou sólido:**
+  - O isolamento de `SimScriptHost` em `kairos-sim` manteve `wasmi` totalmente contido em `kairos-mod`, sem violar `#![forbid(unsafe_code)]` nem contaminar a árvore de dependências determinísticas.
+  - Descobrir e corrigir na prática os dois problemas de stack em builds debug do Windows (tamanho de `SimConfig` com arrays inline na main thread de 1 MB e `wasmi 2.0.4` selecionando `backend/tail.rs` sem `portable-dispatch`) tornou o runtime muito mais resiliente antes da distribuição binária.
+- **Gargalos e dívidas técnicas antes da Fase 4 (Launcher Tauri + Hub de Mods):**
+  - **Carregamento automático de `scripts/*.wasm` no `SessionCoordinator` e no handshake P2P:** `WasmScriptRuntime` já está validado em `kairos-mod` e nos testes com `SyncTestRunner`, mas o fluxo principal (`SessionCoordinator` / `OnlineSessionManager`) ainda usa `NoopScriptHost` por padrão e ainda não empacota um `WasmScriptRuntime` automático a partir dos mods montados no VFS nem expõe `ModVfs` multi-mod via CLI/config antes do Launcher Tauri.
+  - **Custo de instanciação por hook no `wasmi`:** Criar `Store` + `Linker` a cada `on_tick` por lutador é seguro e 100% *stateless*, porém pode virar gargalo de CPU durante janelas de rollback com vários scripts ativos simultaneamente; vale pré-construir o `Linker` uma única vez ou reusar um *pool* zerando memória/globais antes de abrir a Fase 4 para mods pesados.
+  - **Áudio & `mdBook` no site:** Ainda não há pipeline de áudio ligado aos `SimEvent`s deduplicados, nem integração automática do build HTML do `mdBook` dentro da rota `/docs` do `site/` (o `mdbook` CLI também não está instalado localmente neste ambiente Windows, embora a estrutura `docs/book/` esteja pronta para publicação/CI).
+  - **Publicação itch.io & `remote origin`:** A automação de CI (`.github/workflows/ci.yml`) está pronta, mas a publicação de builds no itch.io e o `git push` aguardam configuração do `remote origin` e credenciais externas.

@@ -2,10 +2,10 @@
 
 ## 3 Camadas de Modding
 1. **Camada 1 — Dados & Editor In-Game (TOML):** Resolve 85% dos casos para Arena Fighter 3D competitivo: status de movimentação livre 360°, gravidade e *air drift*, *stamina* de *dash* e substituição, *guard gauge*, *frame data*, cancelamentos de *dash*, janelas de *tracking*, cápsulas 3D de hitbox/hurtbox, projéteis 3D padrão e layout de arena.
-2. **Camada 2 — Scripting Leve / DSL de Eventos:** Comportamentos dinâmicos sem compilação externa, com *hot-reload* instantâneo via `notify`.
+2. **Camada 2 — Gatilhos Declarativos (`triggers.toml`) & VFS em Camadas:** Mapeamento declarativo de botões (`Light`, `Projectile`, `GuardBreak`) e contextos (`Ground`, `Air`, `Dash`, `Combo`, `Any`) por prioridade, além de patching granular TOML sem duplicar lutadores.
 3. **Camada 3 — WebAssembly (`wasmi`):** *Total conversions*, mecânicas complexas e IA customizada.
-   - **Stateless:** Lê/escreve apenas no slice `custom_data` do `GameState`.
-   - **Fuel Metering:** Teto rígido de instruções por frame para impedir travamentos (DoS).
+   - **Stateless:** Lê/escreve apenas no slice `custom_data: [u8; 4096]` do `GameState` via memória linear (offset `0`), com host functions em ponto fixo `I48F16` (`i64` bits).
+   - **Fuel Metering:** Teto rígido de instruções por hook (`DEFAULT_FUEL_PER_HOOK = 50_000`) para impedir travamentos (DoS), abortando loops infinitos sem *panic* na engine.
 
 ## Logic Mods vs. Cosmetic Mods (Online Handshake BLAKE3)
 - **`type = "logic"`:** Altera simulação (`stats.toml`, `arena.toml`, `moves/*.toml`, `baked_motion.bin`, `scripts/*.wasm`). Entra obrigatoriamente no hash BLAKE3 verificado entre P1 e P2 antes da partida P2P.
@@ -15,19 +15,23 @@
 ## Anatomia de um Mod
 ```text
 mods/<id_do_mod>/
-├── manifest.toml        # id, version, mod_api = 1, dependencies, priority, type (logic|cosmetic)
-├── model.glb            # Malha 3D, esqueleto, texturas PBR, animações (idle, run, jump, dash, guard, dodge, ataques...)
-├── baked_motion.bin     # Gerado pelo Asset Baker: Root Motion em ponto fixo I48F16 (60Hz)
-├── stats.toml           # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, pushbox/hurtbox
-├── arena.toml           # Polígono 2D convexo, spawns e propriedades de aresta
-├── locales/*.toml       # Opcional: en.toml, pt-BR.toml, es.toml (nomes e descrições)
-├── moves/*.toml         # Frame data, kind (Melee|Projectile), air_ok, tracking_frames, cápsulas 3D, cancelamentos, projétil
-└── scripts/*.wasm       # Opcional (Fase 3)
+├── manifest.toml                 # id, version, mod_api = 1, dependencies, priority, type (logic|cosmetic)
+├── arena.toml                    # Polígono 2D convexo, spawns e propriedades de aresta (wall_splat|ring_out|wall_break)
+├── locales/*.toml                # Opcional: en.toml, pt-BR.toml, es.toml (nomes e descrições)
+├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
+│   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas
+│   ├── triggers.toml             # Tabela declarativa de gatilhos (button, context, move_id, from_move, priority)
+│   ├── model.glb                 # Malha 3D, esqueleto, texturas PBR, animações
+│   ├── baked_motion.bin          # Gerado pelo Asset Baker: Root Motion em ponto fixo I48F16 (60Hz)
+│   └── moves/*.toml              # Frame data, kind (Melee|Projectile), air_ok, tracking_frames, cápsulas 3D, projétil
+└── scripts/*.wasm | *.wat        # Opcional: hooks stateless (on_tick, on_move_start, on_hit)
 ```
 
 ## Asset Baker & Orçamento de GPU
 - Ao importar `.glb`, o Baker extrai *Root Motion* a 60 Hz para ponto fixo `I48F16` (`baked_motion.bin`), garantindo determinismo absoluto entre máquinas e sistemas operacionais.
 - **Resource Budgets:** Aviso explícito no Baker e no Editor para malhas acima de 30.000 triângulos e limite configurável de ossos para sustentar 60 FPS estáveis no online.
 
-## VFS & Patching
-- Mods carregam em ordem de prioridade (`(priority, id)`). Na Fase 3, um mod pode sobrescrever apenas 1 golpe ou 1 arquivo de outro mod sem duplicar o lutador inteiro.
+## VFS, Patching Granular & Documentação (`mdBook`)
+- Mods carregam em ordem de prioridade `(priority, id)` via `ModVfs` após validar `mod_api = 1` e dependências (com detecção de ciclos e erros estruturados mapeados para chaves i18n).
+- Tabelas TOML são mescladas recursivamente entre camadas: um mod de balanceamento pode sobrescrever apenas 1 golpe (`fighters/kuro/moves/jab.toml`) ou 1 propriedade (`damage = 70`) sem duplicar o lutador inteiro.
+- Guia completo de modding disponível em `docs/book/` e lutador de referência comentado em `mods/template/`.

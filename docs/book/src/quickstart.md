@@ -1,0 +1,44 @@
+# Quickstart: Creating Your First 3D Arena Fighter
+
+Follow these steps to create a playable fighter mod using `/mods/template/` as your starting point.
+
+## 1. Copy the Template
+
+Copy `mods/template/` to `mods/my_fighter/` and update `manifest.toml`:
+
+```toml
+id = "my_fighter"
+name = "My Arena Fighter"
+version = "0.1.0"
+mod_api = 1
+priority = 10
+type = "logic"
+dependencies = ["base"]
+```
+
+## 2. Configure Movement & Resources (`stats.toml`)
+
+Tune `run_speed`, `jump_velocity`, `dash_speed`, `dash_cancel_frame`, `max_stamina`, and `max_guard_gauge`.
+All decimal values must be quoted strings (`"0.098"`).
+
+## 3. Author Moves & Triggers (`moves/*.toml` + `triggers.toml`)
+
+Each `.toml` in `moves/` defines frame data (`startup_frames`, `active_frames`, `recovery_frames`), `kind` (`"Melee"` or `"Projectile"`), `tracking_frames`, 3D hitbox capsules (`hitbox_a`, `hitbox_b`, `hitbox_radius`), and projectile parameters.
+
+Then map inputs in `triggers.toml`:
+
+```toml
+[[triggers]]
+button = "Light"
+context = "Ground"
+move_id = "jab"
+priority = 10
+```
+
+## 4. Add a `.glb` Rig & Bake 60 Hz Root Motion
+
+Place `model.glb` in your fighter directory. On first load (or via `cargo run -p kairos-mod --example bake_base`), the **Asset Baker** enforces GPU budgets (warning > 30,000 triangles, max 128 bones) and generates `baked_motion.bin` in `I48F16` fixed-point.
+
+## 5. Localize (`locales/{en,pt-BR,es}.toml`)
+
+Provide `en.toml` (mandatory fallback), `pt-BR.toml`, and `es.toml` so your fighter, moves, and descriptions appear cleanly in every supported language without affecting the online BLAKE3 logic hash.

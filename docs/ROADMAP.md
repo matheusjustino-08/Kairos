@@ -18,10 +18,11 @@
 - [x] Replays determinísticos (`.krep` em `postcard`) + Replay Player + Replay Takeover + *Desync Report*.
 
 ## Fase 3: Ultra-Modabilidade Completa & Distribuição Inicial
-- [ ] Runtime `wasmi` *stateless* com *fuel metering* + VFS com patching granular.
-- [ ] Core Pack Oficial (2 a 4 lutadores balanceados como régua de ouro).
-- [ ] Documentação completa de modding em `mdBook` integrada ao site + lutador Template comentado.
-- [ ] Distribuição inicial de builds via **itch.io** (Windows + Linux) + CI no GitHub Actions com fuzzing de determinismo.
+- [x] Runtime `wasmi` *stateless* com *fuel metering* + VFS com patching granular (`ModVfs`, `mod_api = 1`, dependências e erros i18n).
+- [x] Core Pack Oficial (2 lutadores balanceados como régua de ouro: `Kuro` All-Rounder/Zoner e `Kaze` Rushdown em `mods/base/fighters/`, com menu de seleção `F10`).
+- [x] Documentação completa de modding em `mdBook` (`docs/book/`) + lutador Template comentado (`/mods/template/`).
+- [x] CI no GitHub Actions (`.github/workflows/ci.yml`) com fuzzing de determinismo cross-OS (`ubuntu-latest` vs `windows-latest`, BLAKE3) e checagem do site.
+- [ ] Distribuição inicial de builds via **itch.io** (Windows + Linux — depende de publicação externa/conta).
 
 ## Fase 4: Ecossistema Completo
 - [ ] Launcher próprio em **Tauri** (perfis de modpack, protocolo `kairos://`, auto-updater).
