@@ -335,3 +335,7 @@ act_guard_break = "Quebra de Guarda"
 act_dodge = "Esquiva / Substituição"
 act_extra1 = "Slot Especial Z"
 act_extra2 = "Slot Especial V"
+
+[diag]
+title = "DIAGNÓSTICO AO VIVO (F12)"
+hint = "Overlay não-interativo — aperte F12 para alternar"

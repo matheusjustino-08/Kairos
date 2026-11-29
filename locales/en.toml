@@ -335,3 +335,7 @@ act_guard_break = "Guard Break"
 act_dodge = "Dodge / Substitution"
 act_extra1 = "Special Slot Z"
 act_extra2 = "Special Slot V"
+
+[diag]
+title = "LIVE DIAGNOSTICS (F12)"
+hint = "Non-interactive telemetry overlay — press F12 to toggle"

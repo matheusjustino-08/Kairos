@@ -83,6 +83,23 @@ impl EguiBridge {
             .memory_mut(|mem| mem.surrender_focus(egui::Id::NULL));
     }
 
+    /// Releases any pointer buttons that were pressed inside `egui` right before entering
+    /// active combat (e.g. clicking "Start Fight" / "Resume") so `wants_pointer_input()`
+    /// never remains stuck `true` when `WindowEvent::MouseInput(Released)` is withheld.
+    pub fn release_all_inputs(&mut self) {
+        self.clear_focus();
+        if let Some(egui_state) = &mut self.state {
+            egui_state
+                .egui_input_mut()
+                .events
+                .extend(synthetic_release_events());
+        }
+    }
+
+    pub fn synthetic_release_events() -> Vec<egui::Event> {
+        synthetic_release_events()
+    }
+
     /// Runs one `egui` pass only when window, winit state, wgpu renderer, and surface are ready.
     pub fn run_frame(
         &mut self,
@@ -126,6 +143,24 @@ impl EguiBridge {
     }
 }
 
+fn synthetic_release_events() -> Vec<egui::Event> {
+    let mut out = Vec::with_capacity(4);
+    for button in [
+        egui::PointerButton::Primary,
+        egui::PointerButton::Secondary,
+        egui::PointerButton::Middle,
+    ] {
+        out.push(egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    out.push(egui::Event::PointerGone);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +186,89 @@ mod tests {
         };
         // Explicit discard and implicit drop must clear TexturesDelta without epaint panic.
         frame.discard();
+    }
+
+    #[test]
+    fn synthetic_release_events_clear_stuck_pointer_pressed_state() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut btn_center = egui::pos2(40.0, 20.0);
+
+        // Pass 1: lay out the interactive button
+        let init_raw = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(0.0),
+            ..Default::default()
+        };
+        let mut out0 = ctx.run_pass(init_raw, |ui_ctx| {
+            egui::Area::new(egui::Id::unique("test_btn_area"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .show(ui_ctx, |ui| {
+                    btn_center = ui.button("START FIGHT").rect.center();
+                });
+        });
+        out0.textures_delta.clear();
+
+        // Pass 2: hover over the button so egui registers pointer-over-widget
+        let mut hover_raw = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(0.016),
+            ..Default::default()
+        };
+        hover_raw.events.push(egui::Event::PointerMoved(btn_center));
+        let mut out_hover = ctx.run_pass(hover_raw, |ui_ctx| {
+            egui::Area::new(egui::Id::unique("test_btn_area"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .show(ui_ctx, |ui| {
+                    let _ = ui.button("START FIGHT");
+                });
+        });
+        out_hover.textures_delta.clear();
+
+        // Pass 3: press Primary on the hovered button and withhold Release
+        let mut press_raw = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(0.032),
+            ..Default::default()
+        };
+        press_raw.events.push(egui::Event::PointerButton {
+            pos: btn_center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut out1 = ctx.run_pass(press_raw, |ui_ctx| {
+            egui::Area::new(egui::Id::unique("test_btn_area"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .show(ui_ctx, |ui| {
+                    let _ = ui.button("START FIGHT");
+                });
+        });
+        out1.textures_delta.clear();
+        assert!(
+            ctx.egui_wants_pointer_input(),
+            "pointer should be claimed while primary button stays pressed without release"
+        );
+
+        // Pass 4: switch to non-interactive HUD and flush synthetic release events
+        ctx.memory_mut(|mem| mem.surrender_focus(egui::Id::NULL));
+        let mut release_raw = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(0.048),
+            ..Default::default()
+        };
+        release_raw.events.extend(synthetic_release_events());
+        let mut out2 = ctx.run_pass(release_raw, |ui_ctx| {
+            egui::Area::new(egui::Id::unique("non_interactive_hud"))
+                .interactable(false)
+                .show(ui_ctx, |ui| {
+                    ui.label("HUD");
+                });
+        });
+        out2.textures_delta.clear();
+        assert!(
+            !ctx.egui_wants_pointer_input(),
+            "synthetic release flush must clear wants_pointer_input immediately on combat entry"
+        );
     }
 }

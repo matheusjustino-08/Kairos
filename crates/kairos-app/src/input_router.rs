@@ -21,6 +21,7 @@ pub enum GlobalShortcut {
     ToggleDummyRecord,
     ToggleDummyPlayback,
     CycleLocale,
+    ToggleDiagnostics,
 }
 
 /// Deterministic UI navigation intents shared between keyboard, mouse, and gamepads.
@@ -51,6 +52,7 @@ pub struct InputRouter {
     pub lock_on_active: bool,
     pub free_cam_yaw_offset_deg: f32,
     pub cam_pitch_offset_deg: f32,
+    pub last_raw_mouse_delta: (f64, f64),
     awaiting_capture: bool,
     captured_binding: Option<InputBinding>,
 }
@@ -71,9 +73,10 @@ impl Default for InputRouter {
             pad_slots,
             stick_menu_dir: [0, 0],
             nav_queue: Vec::new(),
-            lock_on_active: true,
+            lock_on_active: false,
             free_cam_yaw_offset_deg: 0.0,
-            cam_pitch_offset_deg: 0.0,
+            cam_pitch_offset_deg: 12.0,
+            last_raw_mouse_delta: (0.0, 0.0),
             awaiting_capture: false,
             captured_binding: None,
         }
@@ -124,7 +127,7 @@ impl InputRouter {
         self.captured_binding.take()
     }
 
-    /// Quantized camera yaw offset (`-PI..PI` approx radians) for visual `ArenaCamera` orbit.
+    /// Continuous world-space camera yaw (`0..2*PI` radians) for 360° behind-the-shoulder look.
     #[inline]
     pub fn camera_yaw_offset_rad(&self) -> f32 {
         self.free_cam_yaw_offset_deg.to_radians()
@@ -133,6 +136,33 @@ impl InputRouter {
     #[inline]
     pub fn camera_pitch_offset_rad(&self) -> f32 {
         self.cam_pitch_offset_deg.to_radians()
+    }
+
+    #[inline]
+    pub fn camera_yaw_deg(&self) -> f32 {
+        self.free_cam_yaw_offset_deg
+    }
+
+    #[inline]
+    pub fn camera_pitch_deg(&self) -> f32 {
+        self.cam_pitch_offset_deg
+    }
+
+    /// Initializes the world camera angle cleanly behind `local_player_idx` facing the opponent.
+    pub fn reset_camera_for_match(&mut self, state: &kairos_sim::GameState, local_player_idx: usize) {
+        self.free_cam_yaw_offset_deg = lock_dir_yaw_deg(state, local_player_idx);
+        self.cam_pitch_offset_deg = 12.0;
+        self.last_raw_mouse_delta = (0.0, 0.0);
+    }
+
+    /// Returns currently held/latched `[W, A, S, D]` directional states for telemetry HUDs.
+    pub fn held_wasd(&self, controls: &ControlsConfig) -> [bool; 4] {
+        [
+            self.is_bound_pressed(controls, ControlAction::MoveForward),
+            self.is_bound_pressed(controls, ControlAction::MoveLeft),
+            self.is_bound_pressed(controls, ControlAction::MoveBack),
+            self.is_bound_pressed(controls, ControlAction::MoveRight),
+        ]
     }
 
     /// Processes a keyboard event, queuing menu [`NavAction`]s when `menu_mode` is true and
@@ -190,6 +220,7 @@ impl InputRouter {
                     KeyCode::F8 => return Some(GlobalShortcut::ToggleDummyPlayback),
                     KeyCode::F9 => return Some(GlobalShortcut::CycleLocale),
                     KeyCode::F10 => return Some(GlobalShortcut::ToggleFighterSelect),
+                    KeyCode::F12 => return Some(GlobalShortcut::ToggleDiagnostics),
                     _ => {}
                 }
 
@@ -251,37 +282,51 @@ impl InputRouter {
         }
     }
 
-    /// Applies raw mouse deltas to the camera orbit / look offset when cursor grab is active.
+    /// Applies raw mouse deltas to the continuous 360° camera orbit when in active combat.
     pub fn handle_mouse_motion(
         &mut self,
         dx: f64,
         dy: f64,
         controls: &ControlsConfig,
-        cursor_grabbed: bool,
+        camera_active: bool,
     ) {
-        if !cursor_grabbed {
+        if !camera_active {
             return;
         }
+        self.last_raw_mouse_delta = (dx, dy);
         let sens = controls.mouse_sensitivity.clamp(0.1, 3.0);
         let y_sign = if controls.invert_mouse_y { -1.0 } else { 1.0 };
 
-        if self.lock_on_active {
-            self.free_cam_yaw_offset_deg =
-                (self.free_cam_yaw_offset_deg + (dx as f32) * 0.14 * sens).clamp(-45.0, 45.0);
-        } else {
-            self.free_cam_yaw_offset_deg =
-                (self.free_cam_yaw_offset_deg + (dx as f32) * 0.18 * sens).rem_euclid(360.0);
+        if dx.abs() > 2.0 {
+            self.lock_on_active = false;
         }
+        self.free_cam_yaw_offset_deg =
+            (self.free_cam_yaw_offset_deg + (dx as f32) * 0.16 * sens).rem_euclid(360.0);
         self.cam_pitch_offset_deg =
-            (self.cam_pitch_offset_deg + (dy as f32) * 0.10 * sens * y_sign).clamp(-22.0, 28.0);
+            (self.cam_pitch_offset_deg + (dy as f32) * 0.13 * sens * y_sign).clamp(-20.0, 55.0);
     }
 
     fn toggle_or_recenter_lock_on(&mut self) {
         self.lock_on_active = !self.lock_on_active;
-        if self.lock_on_active {
-            self.free_cam_yaw_offset_deg = 0.0;
-            self.cam_pitch_offset_deg = 0.0;
+    }
+
+    /// Gently steers the free-look camera yaw toward the opponent while soft lock-on is active.
+    pub fn apply_lock_on_follow(
+        &mut self,
+        state: &kairos_sim::GameState,
+        local_player_idx: usize,
+        dt_secs: f32,
+    ) {
+        if !self.lock_on_active {
+            return;
         }
+        let target_deg = lock_dir_yaw_deg(state, local_player_idx);
+        let mut diff = (target_deg - self.free_cam_yaw_offset_deg).rem_euclid(360.0);
+        if diff > 180.0 {
+            diff -= 360.0;
+        }
+        let alpha = (1.0 - (-12.0 * dt_secs.clamp(1.0 / 240.0, 0.05)).exp()).clamp(0.0, 1.0);
+        self.free_cam_yaw_offset_deg = (self.free_cam_yaw_offset_deg + diff * alpha).rem_euclid(360.0);
     }
 
     /// Polls `gilrs` events (hot-plug connect/disconnect + menu navigation edges).
@@ -353,6 +398,32 @@ impl InputRouter {
         self.sample_inputs_with_controls(&ControlsConfig::default())
     }
 
+    /// Samples P1/P2 combat inputs aligned to world camera yaw relative to the fighter's `lock_dir`,
+    /// without clearing edge latches (for telemetry inspection).
+    pub fn sample_inputs_for_state(
+        &self,
+        controls: &ControlsConfig,
+        state: &kairos_sim::GameState,
+        local_player_idx: usize,
+    ) -> [RawInput; 2] {
+        let lock_deg = lock_dir_yaw_deg(state, local_player_idx);
+        let rel_deg = (self.free_cam_yaw_offset_deg - lock_deg).rem_euclid(360.0);
+        self.sample_inputs_with_rel_yaw(controls, rel_deg)
+    }
+
+    /// Samples P1/P2 combat inputs aligned to world camera yaw and clears one-tick edge latches.
+    pub fn sample_inputs_for_state_and_consume(
+        &mut self,
+        controls: &ControlsConfig,
+        state: &kairos_sim::GameState,
+        local_player_idx: usize,
+    ) -> [RawInput; 2] {
+        let sampled = self.sample_inputs_for_state(controls, state, local_player_idx);
+        self.latched_keys.clear();
+        self.latched_mouse.clear();
+        sampled
+    }
+
     /// Samples P1/P2 combat inputs and clears one-tick edge latches so rapid clicks/taps
     /// shorter than a 60 Hz frame always register cleanly once.
     pub fn sample_inputs_and_consume(&mut self, controls: &ControlsConfig) -> [RawInput; 2] {
@@ -364,7 +435,15 @@ impl InputRouter {
 
     /// Samples P1 (configured KBM + mouse + P1 gamepad) and P2 (local arrows + P2 gamepad).
     pub fn sample_inputs_with_controls(&self, controls: &ControlsConfig) -> [RawInput; 2] {
-        let mut p1 = self.sample_p1_kbm(controls);
+        self.sample_inputs_with_rel_yaw(controls, self.free_cam_yaw_offset_deg)
+    }
+
+    fn sample_inputs_with_rel_yaw(
+        &self,
+        controls: &ControlsConfig,
+        rel_yaw_deg: f32,
+    ) -> [RawInput; 2] {
+        let mut p1 = self.sample_p1_kbm(controls, rel_yaw_deg);
         let mut p2 = self.sample_p2_keyboard();
 
         if let Some(ref gilrs) = self.gilrs {
@@ -406,7 +485,7 @@ impl InputRouter {
         false
     }
 
-    fn sample_p1_kbm(&self, controls: &ControlsConfig) -> RawInput {
+    fn sample_p1_kbm(&self, controls: &ControlsConfig, rel_yaw_deg: f32) -> RawInput {
         let mut p1 = RawInput::NONE;
         if self.is_bound_pressed(controls, ControlAction::MoveForward) {
             p1.set(RawInput::MOVE_FORWARD, true);
@@ -470,7 +549,7 @@ impl InputRouter {
             p1.set(RawInput::GUARD, true);
         }
 
-        let yaw_step = quantize_yaw_step(self.free_cam_yaw_offset_deg);
+        let yaw_step = quantize_yaw_step(rel_yaw_deg);
         p1.with_yaw_step(yaw_step)
     }
 
@@ -529,6 +608,27 @@ pub fn quantize_yaw_step(yaw_deg: f32) -> u8 {
         return 0;
     }
     ((wrapped / 11.25).round() as u8) & 0x1F
+}
+
+/// Computes the horizontal XZ world angle (degrees) pointing from `local_player_idx` toward the opponent,
+/// matching `kairos-sim`'s `lock_dir` convention (`+X = 0°`, `+Z = 90°`).
+pub fn lock_dir_yaw_deg(state: &kairos_sim::GameState, local_player_idx: usize) -> f32 {
+    let idx = local_player_idx.min(1);
+    let me = &state.fighters[idx];
+    let opp = &state.fighters[1 - idx];
+    let dx = (opp.pos.x - me.pos.x).to_bits() as f32;
+    let dz = (opp.pos.z - me.pos.z).to_bits() as f32;
+    if dx * dx + dz * dz > 16.0 {
+        dz.atan2(dx).to_degrees().rem_euclid(360.0)
+    } else {
+        let fx = me.facing.x.to_bits() as f32;
+        let fz = me.facing.z.to_bits() as f32;
+        if fx * fx + fz * fz > 16.0 {
+            fz.atan2(fx).to_degrees().rem_euclid(360.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 pub fn menu_nav_from_key(code: KeyCode) -> Option<NavAction> {

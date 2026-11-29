@@ -62,6 +62,106 @@ pub enum UiScreenAction {
 }
 
 /// Manages screen state machine, explicit keyboard/gamepad focus indices, and 60 FPS UI animations.
+pub struct DiagnosticsOverlayData<'a> {
+    pub session_mode: SessionMode,
+    pub paused: bool,
+    pub window_focused: bool,
+    pub cursor_grabbed: bool,
+    pub cursor_locked_native: bool,
+    pub egui_wants_pointer: bool,
+    pub egui_wants_kb: bool,
+    pub raw_mouse_delta: (f64, f64),
+    pub camera_yaw_deg: f32,
+    pub camera_pitch_deg: f32,
+    pub held_wasd: [bool; 4],
+    pub p1_raw: kairos_sim::RawInput,
+    pub state: &'a GameState,
+    pub cfg: &'a kairos_sim::SimConfig,
+    pub p1_anim_track: &'a str,
+}
+
+impl DiagnosticsOverlayData<'_> {
+    pub fn lines(&self) -> Vec<String> {
+        let p1 = &self.state.fighters[0];
+        let p2 = &self.state.fighters[1];
+        let clean = self.p1_raw.clean_socd();
+        let active_move = match p1.state {
+            kairos_sim::FighterState::Attack { move_id, .. } => self
+                .cfg
+                .fighter_move(0, move_id)
+                .map(|m| m.anim_name().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("#{move_id}")),
+            _ => "-".to_owned(),
+        };
+        let p2_hitstun = match p2.state {
+            kairos_sim::FighterState::Hitstun { remaining }
+            | kairos_sim::FighterState::Blockstun { remaining }
+            | kairos_sim::FighterState::GuardBreak { remaining } => remaining,
+            _ => 0,
+        };
+        let f2f = |v: kairos_math::Fix| (v.to_bits() as f32) / 65536.0;
+        let wasd_str = format!(
+            "{}{}{}{}",
+            if self.held_wasd[0] { "W" } else { "-" },
+            if self.held_wasd[1] { "A" } else { "-" },
+            if self.held_wasd[2] { "S" } else { "-" },
+            if self.held_wasd[3] { "D" } else { "-" },
+        );
+        vec![
+            format!(
+                "SessionMode={:?} paused={} focus={} grab={} (locked={})",
+                self.session_mode,
+                self.paused,
+                self.window_focused,
+                self.cursor_grabbed,
+                self.cursor_locked_native
+            ),
+            format!(
+                "egui_wants_pointer={} egui_wants_kb={} frame={}",
+                self.egui_wants_pointer, self.egui_wants_kb, self.state.frame
+            ),
+            format!(
+                "raw_mouse_delta=({:.1}, {:.1}) cam_yaw={:.1}° cam_pitch={:.1}°",
+                self.raw_mouse_delta.0,
+                self.raw_mouse_delta.1,
+                self.camera_yaw_deg,
+                self.camera_pitch_deg
+            ),
+            format!(
+                "WASD=[{}] -> move=({:+}, {:+}) yaw_step={} buttons=0x{:04X}",
+                wasd_str,
+                clean.right_axis(),
+                clean.forward_axis(),
+                self.p1_raw.yaw_step(),
+                self.p1_raw.0 & 0x07FF
+            ),
+            format!(
+                "P1 pos=({:.2}, {:.2}, {:.2}) vel=({:.2}, {:.2}, {:.2}) hp={}",
+                f2f(p1.pos.x),
+                f2f(p1.pos.y),
+                f2f(p1.pos.z),
+                f2f(p1.vel.x),
+                f2f(p1.vel.y),
+                f2f(p1.vel.z),
+                p1.hp
+            ),
+            format!(
+                "P1 state={:?} move={} anim={}",
+                p1.state, active_move, self.p1_anim_track
+            ),
+            format!(
+                "P2 pos=({:.2}, {:.2}, {:.2}) hp={} hitstun={}",
+                f2f(p2.pos.x),
+                f2f(p2.pos.y),
+                f2f(p2.pos.z),
+                p2.hp,
+                p2_hitstun
+            ),
+        ]
+    }
+}
+
 pub struct UiFlowState {
     pub screen: AppScreen,
     pub main_cursor: usize,
@@ -185,7 +285,7 @@ impl UiFlowState {
             p1_idx,
             p2_idx,
             p1_ready: false,
-            p2_ready: false,
+            p2_ready: mode == PendingLaunchMode::Training,
             active_slot: 0,
         });
     }
@@ -582,6 +682,61 @@ impl UiFlowState {
                     );
                 });
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_diagnostics_overlay(
+        &self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        diag: &DiagnosticsOverlayData<'_>,
+    ) {
+        let screen = ctx.content_rect();
+        let panel_w = 500.0_f32.min(screen.width() - 28.0);
+        let lines = diag.lines();
+        let line_h = 15.5;
+        let panel_h = 46.0 + (lines.len() as f32) * line_h + 18.0;
+        let panel = Rect::from_min_size(
+            Pos2::new(screen.max.x - panel_w - 14.0, screen.min.y + 88.0),
+            Vec2::new(panel_w, panel_h),
+        );
+
+        fullscreen_overlay_area("kairos_f12_diagnostics", egui::Order::Debug)
+            .interactable(false)
+            .show(ctx, |ui| {
+                let p = ui.painter();
+                draw_chamfered_rect(
+                    p,
+                    panel,
+                    6.0,
+                    Color32::from_rgba_unmultiplied(8, 11, 16, 228),
+                    Stroke::new(1.2, STAMINA_CYAN),
+                );
+                p.text(
+                    Pos2::new(panel.min.x + 12.0, panel.min.y + 12.0),
+                    Align2::LEFT_TOP,
+                    i18n.get(locale, "diag.title"),
+                    font_mono(12.0),
+                    STAMINA_CYAN,
+                );
+                p.text(
+                    Pos2::new(panel.min.x + 12.0, panel.min.y + 28.0),
+                    Align2::LEFT_TOP,
+                    i18n.get(locale, "diag.hint"),
+                    font_mono(9.5),
+                    TEXT_MUTED,
+                );
+                for (idx, line) in lines.iter().enumerate() {
+                    p.text(
+                        Pos2::new(panel.min.x + 12.0, panel.min.y + 46.0 + (idx as f32) * line_h),
+                        Align2::LEFT_TOP,
+                        line,
+                        font_mono(10.5),
+                        TEXT_PRIMARY,
+                    );
+                }
+            });
     }
 
     #[allow(clippy::too_many_arguments)]

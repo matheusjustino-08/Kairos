@@ -43,6 +43,7 @@ pub struct SessionCoordinator {
     pub training: TrainingState,
     pub fighter_select: FighterSelectUi,
     pub ui_flow: UiFlowState,
+    pub diagnostics_open: bool,
     pub pack: BaseModPack,
     pub watcher: Option<ModWatcher>,
     pub pending_reload: Option<(bool, bool, Instant)>,
@@ -68,6 +69,7 @@ impl SessionCoordinator {
             training: TrainingState::new(),
             fighter_select,
             ui_flow: UiFlowState::new(),
+            diagnostics_open: false,
             pack,
             watcher: None,
             pending_reload: None,
@@ -236,6 +238,9 @@ impl SessionCoordinator {
             }
             GlobalShortcut::CycleLocale => {
                 return ShortcutOutcome::CycleLocale;
+            }
+            GlobalShortcut::ToggleDiagnostics => {
+                self.diagnostics_open = !self.diagnostics_open;
             }
             _ => {}
         }
@@ -489,9 +494,13 @@ impl SessionCoordinator {
                     self.editor.open = false;
                     self.replay_ui.open = false;
                     self.net_ui.open = false;
-                    self.training.open = training;
+                    // Entering Training Mode drops straight into active arena combat with Frame Data HUD
+                    // visible; `F2` toggles the interactive Dummy/Save-State configuration panel.
+                    self.training.open = false;
+                    self.training.show_frame_data = training;
                     self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
                     batch.title_dirty = true;
+                    batch.match_started = true;
                 }
                 UiScreenAction::OpenOnlineLobby => {
                     self.training.open = false;
@@ -565,4 +574,5 @@ pub struct UiActionBatch {
     pub title_dirty: bool,
     pub save_settings: bool,
     pub save_controls: bool,
+    pub match_started: bool,
 }

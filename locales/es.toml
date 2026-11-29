@@ -335,3 +335,7 @@ act_guard_break = "Rompeguardia"
 act_dodge = "Esquiva / Sustitución"
 act_extra1 = "Ranura Especial Z"
 act_extra2 = "Ranura Especial V"
+
+[diag]
+title = "DIAGNÓSTICO EN VIVO (F12)"
+hint = "Superposición no interactiva — pulsa F12 para alternar"

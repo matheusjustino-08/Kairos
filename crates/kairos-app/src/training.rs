@@ -66,7 +66,7 @@ impl TrainingState {
     pub fn new() -> Self {
         Self {
             open: false,
-            show_frame_data: true,
+            show_frame_data: false,
             saved_state: None,
             slots: std::array::from_fn(|_| Vec::new()),
             selected_slot: 0,
@@ -258,6 +258,7 @@ impl TrainingState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -265,77 +266,97 @@ impl TrainingState {
         i18n: &I18n,
         state: &GameState,
         cfg: &SimConfig,
+        in_match: bool,
         online_locked: bool,
     ) -> TrainingUiAction {
         let mut action = TrainingUiAction::None;
 
-        if self.show_frame_data && !online_locked {
+        if in_match && self.show_frame_data && !online_locked {
             let hud_title = i18n.get(locale, "training.frame_data_title").to_owned();
-            egui::Window::new(hud_title)
-                .default_pos([16.0, 16.0])
-                .resizable(false)
-                .show(ctx, |ui| {
-                    for p in 0..2 {
-                        let f = &state.fighters[p];
-                        let stats = &cfg.fighters[p];
-                        let p_lbl = i18n.get(
-                            locale,
-                            if p == 0 { "training.p1_label" } else { "training.p2_label" },
-                        );
-                        ui.horizontal(|ui| {
-                            ui.label(format!(
-                                "{p_lbl} {}: {}/{}",
-                                i18n.get(locale, "training.hp_label"),
-                                f.hp,
-                                stats.max_hp
-                            ));
-                            ui.separator();
-                            ui.label(format!(
-                                "{}: {}/{}",
-                                i18n.get(locale, "training.stamina_label"),
-                                f.stamina,
-                                stats.max_stamina
-                            ));
-                            ui.separator();
-                            ui.label(format!(
-                                "{}: {}/{}",
-                                i18n.get(locale, "training.guard_label"),
-                                f.guard_gauge,
-                                stats.max_guard_gauge
-                            ));
-                        });
-                        ui.label(format!(
-                            "{p_lbl} {}: {}",
-                            i18n.get(locale, "training.state_label"),
-                            format_fighter_state(f.state, locale, i18n)
-                        ));
-                    }
-
+            let draw_readout = |ui: &mut egui::Ui| {
+                for p in 0..2 {
+                    let f = &state.fighters[p];
+                    let stats = &cfg.fighters[p];
+                    let p_lbl = i18n.get(
+                        locale,
+                        if p == 0 { "training.p1_label" } else { "training.p2_label" },
+                    );
                     ui.horizontal(|ui| {
-                        ui.label(i18n.get(locale, "training.advantage_label"));
-                        let adv = self.last_frame_advantage_p1;
-                        let color = if adv > 0 {
-                            egui::Color32::from_rgb(90, 220, 120)
-                        } else if adv < 0 {
-                            egui::Color32::from_rgb(240, 100, 100)
-                        } else {
-                            egui::Color32::LIGHT_GRAY
-                        };
-                        ui.colored_label(color, format!("{adv:+}"));
-                    });
-
-                    if let Some(mv) = cfg.fighter_move(0, 0) {
-                        ui.label(i18n.format(
-                            locale,
-                            "training.move_startup_active_rec",
-                            &[
-                                ("s", &mv.startup_frames.to_string()),
-                                ("a", &mv.active_frames.to_string()),
-                                ("r", &mv.recovery_frames.to_string()),
-                            ],
+                        ui.label(format!(
+                            "{p_lbl} {}: {}/{}",
+                            i18n.get(locale, "training.hp_label"),
+                            f.hp,
+                            stats.max_hp
                         ));
-                    }
+                        ui.separator();
+                        ui.label(format!(
+                            "{}: {}/{}",
+                            i18n.get(locale, "training.stamina_label"),
+                            f.stamina,
+                            stats.max_stamina
+                        ));
+                        ui.separator();
+                        ui.label(format!(
+                            "{}: {}/{}",
+                            i18n.get(locale, "training.guard_label"),
+                            f.guard_gauge,
+                            stats.max_guard_gauge
+                        ));
+                    });
+                    ui.label(format!(
+                        "{p_lbl} {}: {}",
+                        i18n.get(locale, "training.state_label"),
+                        format_fighter_state(f.state, locale, i18n)
+                    ));
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label(i18n.get(locale, "training.advantage_label"));
+                    let adv = self.last_frame_advantage_p1;
+                    let color = if adv > 0 {
+                        egui::Color32::from_rgb(90, 220, 120)
+                    } else if adv < 0 {
+                        egui::Color32::from_rgb(240, 100, 100)
+                    } else {
+                        egui::Color32::LIGHT_GRAY
+                    };
+                    ui.colored_label(color, format!("{adv:+}"));
                 });
+
+                if let Some(mv) = cfg.fighter_move(0, 0) {
+                    ui.label(i18n.format(
+                        locale,
+                        "training.move_startup_active_rec",
+                        &[
+                            ("s", &mv.startup_frames.to_string()),
+                            ("a", &mv.active_frames.to_string()),
+                            ("r", &mv.recovery_frames.to_string()),
+                        ],
+                    ));
+                }
+            };
+
+            if self.open {
+                egui::Window::new(hud_title)
+                    .default_pos([24.0, 128.0])
+                    .resizable(false)
+                    .show(ctx, draw_readout);
+            } else {
+                egui::Area::new(egui::Id::unique("kairos_training_frame_data_hud"))
+                    .order(egui::Order::Background)
+                    .fixed_pos(egui::pos2(24.0, 118.0))
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(egui::Color32::from_rgba_unmultiplied(10, 13, 18, 195))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 58, 72)))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.strong(hud_title);
+                                draw_readout(ui);
+                            });
+                    });
+            }
         }
 
         if !self.open || online_locked {

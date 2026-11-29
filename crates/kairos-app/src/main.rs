@@ -13,11 +13,13 @@ use kairos_app::settings::{
     AppSettings, ControlsConfig, DEFAULT_CONTROLS_PATH, DEFAULT_SETTINGS_PATH, WindowMode,
 };
 use kairos_app::training::TrainingUiAction;
+use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData};
 use kairos_mod::BaseModPack;
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
 use kairos_sim::SimConfig;
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
@@ -264,10 +266,19 @@ impl KairosApp {
         !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open()
     }
 
+    #[inline]
+    fn local_player_index(&self) -> usize {
+        if self.session.active_mode() == SessionMode::Online {
+            self.session.online.local_player_index()
+        } else {
+            0
+        }
+    }
+
     fn sync_cursor_grab(&mut self) {
         let active_combat = self.is_in_active_combat();
         if !self.was_in_active_combat && active_combat {
-            self.egui.clear_focus();
+            self.egui.release_all_inputs();
             self.last_cursor_pos = None;
         } else if self.was_in_active_combat && !active_combat {
             self.input.clear_combat();
@@ -343,6 +354,14 @@ impl KairosApp {
             let _ = self
                 .controls
                 .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
+        }
+        if batch.match_started {
+            let local_idx = self.local_player_index();
+            let state = self.session.render_state().clone();
+            self.input.reset_camera_for_match(&state, local_idx);
+            if let Some(renderer) = &mut self.renderer {
+                renderer.camera.snap();
+            }
         }
         if batch.title_dirty && let Some(window) = &self.window {
             window.set_title(&self.window_title());
@@ -420,12 +439,40 @@ impl KairosApp {
             .as_ref()
             .is_some_and(WireframeRenderer::is_surface_ready);
 
+        let local_idx = self.local_player_index();
+        let diag_open = self.session.diagnostics_open;
+        let diag_paused = self.session.ui_flow.is_menu_or_paused();
+        let diag_focus = self.window_focused;
+        let diag_grab = self.cursor_grabbed;
+        let diag_locked = self.cursor_locked_native;
+        let diag_wants_ptr = self.egui.wants_pointer_input();
+        let diag_wants_kb = self.egui.wants_keyboard_input();
+        let diag_raw_delta = self.input.last_raw_mouse_delta;
+        let diag_yaw_deg = self.input.camera_yaw_deg();
+        let diag_pitch_deg = self.input.camera_pitch_deg();
+        let diag_wasd = self.input.held_wasd(&self.controls);
+        let (diag_p1_raw, diag_anim_track) = if diag_open {
+            let st = self.session.render_state();
+            let raw = self
+                .input
+                .sample_inputs_for_state(&self.controls, st, local_idx)[0];
+            let track = if let Some(renderer) = &self.renderer {
+                renderer.active_anim_track(0, &st.fighters[0], &self.session.runner.cfg, st.frame)
+            } else {
+                format!("{:?}", st.fighters[0].state)
+            };
+            (raw, track)
+        } else {
+            (kairos_sim::RawInput::NONE, String::new())
+        };
+
         let mut egui_frame = if let Some(window) = self.window.as_ref() {
             let locale = self.locale;
             let i18n = &self.i18n;
             let session = &mut self.session;
             let active_mode = session.active_mode();
             let tech_open = session.technical_overlay_open();
+            let in_match_now = matches!(session.ui_flow.screen, AppScreen::InMatch { .. });
             let gamepad_count = self.input.connected_gamepad_count();
             let state_snapshot = session.render_state().clone();
             let logic_mods_snapshot = session.online.logic_mods.clone();
@@ -495,8 +542,32 @@ impl KairosApp {
                     i18n,
                     &state_snapshot,
                     cfg_ref,
+                    in_match_now,
                     online_locked,
                 );
+
+                if diag_open {
+                    let diag = DiagnosticsOverlayData {
+                        session_mode: active_mode,
+                        paused: diag_paused,
+                        window_focused: diag_focus,
+                        cursor_grabbed: diag_grab,
+                        cursor_locked_native: diag_locked,
+                        egui_wants_pointer: diag_wants_ptr,
+                        egui_wants_kb: diag_wants_kb,
+                        raw_mouse_delta: diag_raw_delta,
+                        camera_yaw_deg: diag_yaw_deg,
+                        camera_pitch_deg: diag_pitch_deg,
+                        held_wasd: diag_wasd,
+                        p1_raw: diag_p1_raw,
+                        state: &state_snapshot,
+                        cfg: cfg_ref,
+                        p1_anim_track: &diag_anim_track,
+                    };
+                    session
+                        .ui_flow
+                        .draw_diagnostics_overlay(ctx, locale, i18n, &diag);
+                }
             });
 
             if let Some(renderer) = &mut self.renderer {
@@ -514,6 +585,11 @@ impl KairosApp {
         if apply_matchup {
             self.session
                 .apply_fighter_matchup(self.renderer.as_mut(), self.locale, &self.i18n);
+            let st = self.session.render_state().clone();
+            self.input.reset_camera_for_match(&st, local_idx);
+            if let Some(renderer) = &mut self.renderer {
+                renderer.camera.snap();
+            }
             if let Some(window) = &self.window {
                 window.set_title(&self.window_title());
             }
@@ -536,13 +612,9 @@ impl KairosApp {
 
         if let Some(renderer) = &mut self.renderer {
             renderer.set_camera_mode(self.session.camera_mode());
-            if !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open() {
-                renderer.camera.user_yaw_offset_rad = self.input.camera_yaw_offset_rad();
-                renderer.camera.user_pitch_offset_rad = self.input.camera_pitch_offset_rad();
-            } else {
-                renderer.camera.user_yaw_offset_rad = 0.0;
-                renderer.camera.user_pitch_offset_rad = 0.0;
-            }
+            renderer.camera.world_yaw_rad = Some(self.input.camera_yaw_offset_rad());
+            renderer.camera.world_pitch_rad = self.input.camera_pitch_offset_rad();
+            renderer.camera.lock_on_assist = self.input.lock_on_active;
             renderer.camera.shake_scale = self.settings.hud.shake_scale();
             renderer.vfx.density = self.settings.video.quality.vfx_density();
             renderer.visuals = self.session.pack.visuals.clone();
@@ -658,7 +730,19 @@ impl ApplicationHandler for KairosApp {
         event: WindowEvent,
     ) {
         let active_combat_now = self.is_in_active_combat();
+        let is_release_event = matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Released,
+                ..
+            } | WindowEvent::CursorLeft { .. }
+        ) || matches!(
+            &event,
+            WindowEvent::KeyboardInput { event: key_ev, .. }
+                if key_ev.state == winit::event::ElementState::Released
+        );
         let forward_to_egui = !active_combat_now
+            || is_release_event
             || matches!(
                 event,
                 WindowEvent::Resized(_)
@@ -705,14 +789,38 @@ impl ApplicationHandler for KairosApp {
                             true,
                         );
                     }
+                    if self.cursor_grabbed
+                        && let Some(window) = &self.window
+                    {
+                        let size = window.inner_size();
+                        let w = size.width as f64;
+                        let h = size.height as f64;
+                        let margin = 32.0;
+                        if w > 96.0
+                            && h > 96.0
+                            && (position.x < margin
+                                || position.x > w - margin
+                                || position.y < margin
+                                || position.y > h - margin)
+                        {
+                            let (cx, cy) = (w * 0.5, h * 0.5);
+                            if window
+                                .set_cursor_position(PhysicalPosition::new(cx, cy))
+                                .is_ok()
+                            {
+                                self.last_cursor_pos = Some((cx, cy));
+                                return;
+                            }
+                        }
+                    }
                     self.last_cursor_pos = Some((position.x, position.y));
                 } else {
                     self.last_cursor_pos = Some((position.x, position.y));
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let in_active_combat =
-                    active_combat_now && !self.egui.wants_pointer_input();
+                let in_active_combat = !self.session.ui_flow.is_menu_or_paused()
+                    && (!self.session.technical_overlay_open() || !self.egui.wants_pointer_input());
                 if in_active_combat
                     && state == winit::event::ElementState::Pressed
                     && button == winit::event::MouseButton::Left
@@ -835,6 +943,13 @@ impl ApplicationHandler for KairosApp {
         }
         self.sync_cursor_grab();
 
+        let local_idx = self.local_player_index();
+        if self.is_in_active_combat() {
+            let state_snapshot = self.session.render_state().clone();
+            self.input
+                .apply_lock_on_follow(&state_snapshot, local_idx, dt_secs);
+        }
+
         if !self
             .session
             .ui_flow
@@ -845,7 +960,12 @@ impl ApplicationHandler for KairosApp {
             self.accumulator += dt.min(Duration::from_millis(100));
             let mut steps = 0;
             while self.accumulator >= FIXED_DT && steps < 4 {
-                let inputs = self.input.sample_inputs_and_consume(&self.controls);
+                let state_snapshot = self.session.render_state().clone();
+                let inputs = self.input.sample_inputs_for_state_and_consume(
+                    &self.controls,
+                    &state_snapshot,
+                    local_idx,
+                );
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
@@ -872,7 +992,12 @@ impl ApplicationHandler for KairosApp {
             } else if self.session.editor.step_forward_requested {
                 self.session.editor.step_forward_requested = false;
                 self.accumulator = Duration::ZERO;
-                let inputs = self.input.sample_inputs_and_consume(&self.controls);
+                let state_snapshot = self.session.render_state().clone();
+                let inputs = self.input.sample_inputs_for_state_and_consume(
+                    &self.controls,
+                    &state_snapshot,
+                    local_idx,
+                );
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
@@ -885,7 +1010,12 @@ impl ApplicationHandler for KairosApp {
                 self.accumulator += dt.min(Duration::from_millis(100));
                 let mut steps = 0;
                 while self.accumulator >= FIXED_DT && steps < 4 {
-                    let inputs = self.input.sample_inputs_and_consume(&self.controls);
+                    let state_snapshot = self.session.render_state().clone();
+                    let inputs = self.input.sample_inputs_for_state_and_consume(
+                        &self.controls,
+                        &state_snapshot,
+                        local_idx,
+                    );
                     let events = self
                         .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
