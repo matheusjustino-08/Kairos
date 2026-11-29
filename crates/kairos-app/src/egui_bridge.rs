@@ -73,6 +73,16 @@ impl EguiBridge {
         self.ctx.egui_wants_keyboard_input()
     }
 
+    pub fn wants_pointer_input(&self) -> bool {
+        self.ctx.egui_wants_pointer_input()
+    }
+
+    /// Clears any retained widget keyboard/pointer focus inside `egui` when entering combat.
+    pub fn clear_focus(&self) {
+        self.ctx
+            .memory_mut(|mem| mem.surrender_focus(egui::Id::NULL));
+    }
+
     /// Runs one `egui` pass only when window, winit state, wgpu renderer, and surface are ready.
     pub fn run_frame(
         &mut self,

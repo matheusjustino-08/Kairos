@@ -42,6 +42,8 @@ pub enum NavAction {
 pub struct InputRouter {
     pressed_keys: BTreeSet<KeyCode>,
     pressed_mouse: BTreeSet<MouseButton>,
+    latched_keys: BTreeSet<KeyCode>,
+    latched_mouse: BTreeSet<MouseButton>,
     gilrs: Option<Gilrs>,
     pad_slots: Vec<GamepadId>,
     stick_menu_dir: [i8; 2],
@@ -63,6 +65,8 @@ impl Default for InputRouter {
         Self {
             pressed_keys: BTreeSet::new(),
             pressed_mouse: BTreeSet::new(),
+            latched_keys: BTreeSet::new(),
+            latched_mouse: BTreeSet::new(),
             gilrs,
             pad_slots,
             stick_menu_dir: [0, 0],
@@ -81,6 +85,8 @@ impl std::fmt::Debug for InputRouter {
         f.debug_struct("InputRouter")
             .field("pressed_keys", &self.pressed_keys.len())
             .field("pressed_mouse", &self.pressed_mouse.len())
+            .field("latched_keys", &self.latched_keys.len())
+            .field("latched_mouse", &self.latched_mouse.len())
             .field("pad_slots", &self.pad_slots.len())
             .finish()
     }
@@ -92,9 +98,15 @@ impl InputRouter {
     }
 
     pub fn clear(&mut self) {
+        self.clear_combat();
+        self.nav_queue.clear();
+    }
+
+    pub fn clear_combat(&mut self) {
         self.pressed_keys.clear();
         self.pressed_mouse.clear();
-        self.nav_queue.clear();
+        self.latched_keys.clear();
+        self.latched_mouse.clear();
     }
 
     pub fn connected_gamepad_count(&self) -> usize {
@@ -187,10 +199,11 @@ impl InputRouter {
                         return None;
                     }
                 } else if !egui_wants_keyboard {
-                    if code == KeyCode::Tab {
+                    if code == KeyCode::Tab && !self.pressed_keys.contains(&code) {
                         self.toggle_or_recenter_lock_on();
                     }
                     self.pressed_keys.insert(code);
+                    self.latched_keys.insert(code);
                 }
                 None
             }
@@ -225,10 +238,12 @@ impl InputRouter {
                     .binding_for(ControlAction::LockOnToggle)
                     .and_then(InputBinding::as_mouse_button)
                     == Some(button)
+                    && !self.pressed_mouse.contains(&button)
                 {
                     self.toggle_or_recenter_lock_on();
                 }
                 self.pressed_mouse.insert(button);
+                self.latched_mouse.insert(button);
             }
             ElementState::Released => {
                 self.pressed_mouse.remove(&button);
@@ -338,6 +353,15 @@ impl InputRouter {
         self.sample_inputs_with_controls(&ControlsConfig::default())
     }
 
+    /// Samples P1/P2 combat inputs and clears one-tick edge latches so rapid clicks/taps
+    /// shorter than a 60 Hz frame always register cleanly once.
+    pub fn sample_inputs_and_consume(&mut self, controls: &ControlsConfig) -> [RawInput; 2] {
+        let sampled = self.sample_inputs_with_controls(controls);
+        self.latched_keys.clear();
+        self.latched_mouse.clear();
+        sampled
+    }
+
     /// Samples P1 (configured KBM + mouse + P1 gamepad) and P2 (local arrows + P2 gamepad).
     pub fn sample_inputs_with_controls(&self, controls: &ControlsConfig) -> [RawInput; 2] {
         let mut p1 = self.sample_p1_kbm(controls);
@@ -359,15 +383,25 @@ impl InputRouter {
         [p1, p2]
     }
 
+    #[inline]
+    fn is_key_active(&self, code: KeyCode) -> bool {
+        self.pressed_keys.contains(&code) || self.latched_keys.contains(&code)
+    }
+
+    #[inline]
+    fn is_mouse_active(&self, btn: MouseButton) -> bool {
+        self.pressed_mouse.contains(&btn) || self.latched_mouse.contains(&btn)
+    }
+
     fn is_bound_pressed(&self, controls: &ControlsConfig, action: ControlAction) -> bool {
         let Some(binding) = controls.binding_for(action) else {
             return false;
         };
         if let Some(code) = binding.as_key_code() {
-            return self.pressed_keys.contains(&code);
+            return self.is_key_active(code);
         }
         if let Some(btn) = binding.as_mouse_button() {
-            return self.pressed_mouse.contains(&btn);
+            return self.is_mouse_active(btn);
         }
         false
     }
@@ -395,8 +429,7 @@ impl InputRouter {
 
         // Light attack + legacy J fallback (only when J isn't bound elsewhere)
         if self.is_bound_pressed(controls, ControlAction::AttackLight)
-            || (!is_key_claimed(controls, KeyCode::KeyJ)
-                && self.pressed_keys.contains(&KeyCode::KeyJ))
+            || (!is_key_claimed(controls, KeyCode::KeyJ) && self.is_key_active(KeyCode::KeyJ))
         {
             p1.set(RawInput::ATTACK_LIGHT, true);
         }
@@ -412,8 +445,7 @@ impl InputRouter {
         // Projectile skill (`F` / `Z` + legacy `U` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillProjectile)
             || self.is_bound_pressed(controls, ControlAction::SkillExtra1)
-            || (!is_key_claimed(controls, KeyCode::KeyU)
-                && self.pressed_keys.contains(&KeyCode::KeyU))
+            || (!is_key_claimed(controls, KeyCode::KeyU) && self.is_key_active(KeyCode::KeyU))
         {
             p1.set(RawInput::ATTACK_PROJECTILE, true);
         }
@@ -421,22 +453,20 @@ impl InputRouter {
         // Guard-break skill (`X` / `V` + legacy `H` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillGuardBreak)
             || self.is_bound_pressed(controls, ControlAction::SkillExtra2)
-            || (!is_key_claimed(controls, KeyCode::KeyH)
-                && self.pressed_keys.contains(&KeyCode::KeyH))
+            || (!is_key_claimed(controls, KeyCode::KeyH) && self.is_key_active(KeyCode::KeyH))
         {
             p1.set(RawInput::ATTACK_GUARD_BREAK, true);
         }
 
         // Dodge / Substitution skill (`C` + legacy `O` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillDodge)
-            || (!is_key_claimed(controls, KeyCode::KeyO)
-                && self.pressed_keys.contains(&KeyCode::KeyO))
+            || (!is_key_claimed(controls, KeyCode::KeyO) && self.is_key_active(KeyCode::KeyO))
         {
             p1.set(RawInput::DODGE, true);
         }
 
         // Legacy L fallback for Guard
-        if !is_key_claimed(controls, KeyCode::KeyL) && self.pressed_keys.contains(&KeyCode::KeyL) {
+        if !is_key_claimed(controls, KeyCode::KeyL) && self.is_key_active(KeyCode::KeyL) {
             p1.set(RawInput::GUARD, true);
         }
 
@@ -628,5 +658,23 @@ mod tests {
         assert_eq!(quantize_axis(-0.7), -1);
         assert_eq!(quantize_yaw_step(0.0), 0);
         assert_eq!(quantize_yaw_step(90.0), 8);
+    }
+
+    #[test]
+    fn rapid_press_and_release_before_tick_is_latched_for_one_frame() {
+        let mut router = InputRouter::new();
+        let controls = ControlsConfig::default();
+        router.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &controls, true);
+        router.handle_mouse_button(MouseButton::Left, ElementState::Released, &controls, true);
+        router.handle_key_with_mode(KeyCode::Space, ElementState::Pressed, false, false);
+        router.handle_key_with_mode(KeyCode::Space, ElementState::Released, false, false);
+
+        let [first_tick, _] = router.sample_inputs_and_consume(&controls);
+        assert!(first_tick.has(RawInput::ATTACK_LIGHT));
+        assert!(first_tick.has(RawInput::JUMP));
+
+        let [second_tick, _] = router.sample_inputs_and_consume(&controls);
+        assert!(!second_tick.has(RawInput::ATTACK_LIGHT));
+        assert!(!second_tick.has(RawInput::JUMP));
     }
 }

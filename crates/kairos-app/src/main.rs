@@ -90,6 +90,10 @@ fn main() {
         applied_window_mode,
         window_focused: true,
         cursor_grabbed: false,
+        cursor_locked_native: false,
+        raw_mouse_seen: false,
+        last_cursor_pos: None,
+        was_in_active_combat: false,
         i18n,
         locale,
         last_tick: Instant::now(),
@@ -241,6 +245,10 @@ struct KairosApp {
     applied_window_mode: WindowMode,
     window_focused: bool,
     cursor_grabbed: bool,
+    cursor_locked_native: bool,
+    raw_mouse_seen: bool,
+    last_cursor_pos: Option<(f64, f64)>,
+    was_in_active_combat: bool,
     i18n: I18n,
     locale: Locale,
     last_tick: Instant,
@@ -251,30 +259,43 @@ struct KairosApp {
 }
 
 impl KairosApp {
+    #[inline]
+    fn is_in_active_combat(&self) -> bool {
+        !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open()
+    }
+
     fn sync_cursor_grab(&mut self) {
-        let should_grab = self.window_focused
-            && !self.session.ui_flow.is_menu_or_paused()
-            && !self.session.technical_overlay_open();
-        if should_grab == self.cursor_grabbed {
-            return;
+        let active_combat = self.is_in_active_combat();
+        if !self.was_in_active_combat && active_combat {
+            self.egui.clear_focus();
+            self.last_cursor_pos = None;
+        } else if self.was_in_active_combat && !active_combat {
+            self.input.clear_combat();
+            self.last_cursor_pos = None;
         }
+        self.was_in_active_combat = active_combat;
+
+        let should_grab = self.window_focused && active_combat;
         let Some(window) = &self.window else {
             return;
         };
-        if should_grab {
-            let locked = window
-                .set_cursor_grab(CursorGrabMode::Locked)
-                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
-                .is_ok();
-            if locked {
-                window.set_cursor_visible(false);
-                self.cursor_grabbed = true;
+        if !should_grab {
+            if self.cursor_grabbed || !active_combat {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                window.set_cursor_visible(true);
+                self.cursor_locked_native = false;
+                self.cursor_grabbed = false;
             }
-        } else {
-            let _ = window.set_cursor_grab(CursorGrabMode::None);
-            window.set_cursor_visible(true);
-            self.cursor_grabbed = false;
+            return;
         }
+        window.set_cursor_visible(false);
+        if self.cursor_grabbed {
+            return;
+        }
+        let locked = window.set_cursor_grab(CursorGrabMode::Locked).is_ok();
+        let grabbed = locked || window.set_cursor_grab(CursorGrabMode::Confined).is_ok();
+        self.cursor_locked_native = locked;
+        self.cursor_grabbed = grabbed;
     }
 
     fn apply_video_settings(&mut self) {
@@ -623,8 +644,10 @@ impl ApplicationHandler for KairosApp {
         event: DeviceEvent,
     ) {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            self.raw_mouse_seen = true;
+            let camera_active = self.window_focused && self.is_in_active_combat();
             self.input
-                .handle_mouse_motion(dx, dy, &self.controls, self.cursor_grabbed);
+                .handle_mouse_motion(dx, dy, &self.controls, camera_active);
         }
     }
 
@@ -634,7 +657,19 @@ impl ApplicationHandler for KairosApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        if let Some(window) = &self.window {
+        let active_combat_now = self.is_in_active_combat();
+        let forward_to_egui = !active_combat_now
+            || matches!(
+                event,
+                WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::ThemeChanged(_)
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::CloseRequested
+                    | WindowEvent::RedrawRequested
+                    | WindowEvent::ModifiersChanged(_)
+            );
+        if forward_to_egui && let Some(window) = &self.window {
             self.egui.on_window_event(window, &event);
         }
 
@@ -647,6 +682,7 @@ impl ApplicationHandler for KairosApp {
                 self.window_focused = focused;
                 if !focused {
                     self.input.clear();
+                    self.last_cursor_pos = None;
                 }
                 self.sync_cursor_grab();
             }
@@ -655,10 +691,35 @@ impl ApplicationHandler for KairosApp {
                     renderer.resize(size.width, size.height);
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                if self.window_focused
+                    && active_combat_now
+                    && !self.raw_mouse_seen
+                    && !self.cursor_locked_native
+                {
+                    if let Some((lx, ly)) = self.last_cursor_pos {
+                        self.input.handle_mouse_motion(
+                            position.x - lx,
+                            position.y - ly,
+                            &self.controls,
+                            true,
+                        );
+                    }
+                    self.last_cursor_pos = Some((position.x, position.y));
+                } else {
+                    self.last_cursor_pos = Some((position.x, position.y));
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                let in_active_combat = !self.session.ui_flow.is_menu_or_paused()
-                    && !self.session.technical_overlay_open()
-                    && !self.egui.wants_keyboard_input();
+                let in_active_combat =
+                    active_combat_now && !self.egui.wants_pointer_input();
+                if in_active_combat
+                    && state == winit::event::ElementState::Pressed
+                    && button == winit::event::MouseButton::Left
+                    && !self.cursor_grabbed
+                {
+                    self.sync_cursor_grab();
+                }
                 self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
                 self.input
                     .handle_mouse_button(button, state, &self.controls, in_active_combat);
@@ -671,12 +732,17 @@ impl ApplicationHandler for KairosApp {
             WindowEvent::KeyboardInput { event, .. } => {
                 let menu_mode = self.session.ui_flow.is_menu_or_paused()
                     && !self.session.technical_overlay_open();
+                let egui_wants_kb = if active_combat_now {
+                    false
+                } else {
+                    self.egui.wants_keyboard_input()
+                };
                 self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
                 if let PhysicalKey::Code(code) = event.physical_key
                     && let Some(shortcut) = self.input.handle_key_with_mode(
                         code,
                         event.state,
-                        self.egui.wants_keyboard_input(),
+                        egui_wants_kb,
                         menu_mode,
                     )
                 {
@@ -779,7 +845,7 @@ impl ApplicationHandler for KairosApp {
             self.accumulator += dt.min(Duration::from_millis(100));
             let mut steps = 0;
             while self.accumulator >= FIXED_DT && steps < 4 {
-                let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                let inputs = self.input.sample_inputs_and_consume(&self.controls);
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
@@ -806,7 +872,7 @@ impl ApplicationHandler for KairosApp {
             } else if self.session.editor.step_forward_requested {
                 self.session.editor.step_forward_requested = false;
                 self.accumulator = Duration::ZERO;
-                let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                let inputs = self.input.sample_inputs_and_consume(&self.controls);
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
@@ -819,7 +885,7 @@ impl ApplicationHandler for KairosApp {
                 self.accumulator += dt.min(Duration::from_millis(100));
                 let mut steps = 0;
                 while self.accumulator >= FIXED_DT && steps < 4 {
-                    let inputs = self.input.sample_inputs_with_controls(&self.controls);
+                    let inputs = self.input.sample_inputs_and_consume(&self.controls);
                     let events = self
                         .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
