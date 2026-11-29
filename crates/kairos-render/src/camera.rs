@@ -39,6 +39,9 @@ pub struct ArenaCamera {
     pub mode: CameraMode,
     pub user_yaw_offset_rad: f32,
     pub user_pitch_offset_rad: f32,
+    pub world_yaw_rad: Option<f32>,
+    pub world_pitch_rad: f32,
+    pub lock_on_assist: bool,
     pub shake_trauma: f32,
     pub shake_scale: f32,
     smoothed_eye: Option<Vec3>,
@@ -59,6 +62,9 @@ impl ArenaCamera {
             mode: CameraMode::BehindShoulder { player_index: 0 },
             user_yaw_offset_rad: 0.0,
             user_pitch_offset_rad: 0.0,
+            world_yaw_rad: None,
+            world_pitch_rad: 12.0_f32.to_radians(),
+            lock_on_assist: false,
             shake_trauma: 0.0,
             shake_scale: 1.0,
             smoothed_eye: None,
@@ -94,30 +100,63 @@ impl ArenaCamera {
                 let me = vec3_fix_to_glam(state.fighters[idx].pos);
                 let opp = vec3_fix_to_glam(state.fighters[1 - idx].pos);
 
-                let mut lock_dir = Vec3::new(opp.x - me.x, 0.0, opp.z - me.z);
-                if lock_dir.length_squared() < 1e-4 {
-                    let f = vec3_fix_to_glam(state.fighters[idx].facing);
-                    lock_dir = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::X);
+                if let Some(world_yaw) = self.world_yaw_rad {
+                    let (sy, cy) = world_yaw.sin_cos();
+                    let cam_fwd = Vec3::new(cy, 0.0, sy).normalize_or(Vec3::X);
+                    let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
+                    let pitch = self
+                        .world_pitch_rad
+                        .clamp((-20.0_f32).to_radians(), 55.0_f32.to_radians());
+                    let arm_dist = 3.65;
+                    let horiz_dist = arm_dist * pitch.cos();
+                    let pivot = me + Vec3::new(0.0, 1.38, 0.0) + cam_right * 0.55;
+                    let eye_y = (pivot.y + arm_dist * pitch.sin()).max(0.35);
+                    let eye = Vec3::new(
+                        pivot.x - cam_fwd.x * horiz_dist,
+                        eye_y,
+                        pivot.z - cam_fwd.z * horiz_dist,
+                    );
+                    let look_dist = 4.5;
+                    let free_target = pivot
+                        + Vec3::new(
+                            cam_fwd.x * look_dist * pitch.cos(),
+                            -look_dist * pitch.sin() * 0.55,
+                            cam_fwd.z * look_dist * pitch.cos(),
+                        );
+                    let target = if self.lock_on_assist {
+                        let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
+                        free_target.lerp(opp_focus, 0.30)
+                    } else {
+                        free_target
+                    };
+                    (eye, target)
                 } else {
-                    lock_dir = lock_dir.normalize();
-                }
-                let shoulder_right = Vec3::new(-lock_dir.z, 0.0, lock_dir.x);
-                let (sy, cy) = self.user_yaw_offset_rad.sin_cos();
-                let cam_fwd = (lock_dir * cy + shoulder_right * sy).normalize_or(lock_dir);
-                let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
-                let pitch_y = self.user_pitch_offset_rad.sin() * 2.1;
+                    let mut lock_dir = Vec3::new(opp.x - me.x, 0.0, opp.z - me.z);
+                    if lock_dir.length_squared() < 1e-4 {
+                        let f = vec3_fix_to_glam(state.fighters[idx].facing);
+                        lock_dir = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::X);
+                    } else {
+                        lock_dir = lock_dir.normalize();
+                    }
+                    let shoulder_right = Vec3::new(-lock_dir.z, 0.0, lock_dir.x);
+                    let (sy, cy) = self.user_yaw_offset_rad.sin_cos();
+                    let cam_fwd = (lock_dir * cy + shoulder_right * sy).normalize_or(lock_dir);
+                    let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
+                    let pitch_y = self.user_pitch_offset_rad.sin() * 2.1;
 
-                // Behind local fighter's right shoulder, orbited cleanly by mouse look offsets.
-                let eye = me - cam_fwd * 3.45
-                    + cam_right * 0.72
-                    + Vec3::new(0.0, (2.05 + pitch_y).clamp(0.85, 3.6), 0.0);
-                let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
-                let free_focus = me + cam_fwd * 3.4 + Vec3::new(0.0, 1.25 - pitch_y * 0.35, 0.0);
-                let free_weight = (self.user_yaw_offset_rad.abs() / 0.85).clamp(0.0, 1.0);
-                let me_focus = me + Vec3::new(0.0, 1.35, 0.0);
-                let locked_target = me_focus.lerp(opp_focus, 0.62);
-                let target = locked_target.lerp(free_focus, free_weight * 0.65);
-                (eye, target)
+                    // Behind local fighter's right shoulder, orbited cleanly by mouse look offsets.
+                    let eye = me - cam_fwd * 3.45
+                        + cam_right * 0.72
+                        + Vec3::new(0.0, (2.05 + pitch_y).clamp(0.85, 3.6), 0.0);
+                    let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
+                    let free_focus =
+                        me + cam_fwd * 3.4 + Vec3::new(0.0, 1.25 - pitch_y * 0.35, 0.0);
+                    let free_weight = (self.user_yaw_offset_rad.abs() / 0.85).clamp(0.0, 1.0);
+                    let me_focus = me + Vec3::new(0.0, 1.35, 0.0);
+                    let locked_target = me_focus.lerp(opp_focus, 0.62);
+                    let target = locked_target.lerp(free_focus, free_weight * 0.65);
+                    (eye, target)
+                }
             }
             CameraMode::FreeOrbit {
                 yaw_rad,
@@ -192,5 +231,44 @@ impl ArenaCamera {
     pub fn view_proj(state: &GameState, aspect: f32) -> Mat4 {
         let mut temp = Self::new();
         temp.update_and_view_proj(state, aspect).0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_yaw_orbits_smoothly_around_fighter_with_clamped_pitch() {
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let state = GameState::new(&cfg);
+        let mut cam = ArenaCamera::new();
+        let aspect = 16.0 / 9.0;
+
+        cam.world_yaw_rad = Some(0.0);
+        cam.world_pitch_rad = 12.0_f32.to_radians();
+        cam.snap();
+        let (vp0, eye0) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+
+        cam.world_yaw_rad = Some(std::f32::consts::FRAC_PI_2);
+        cam.snap();
+        let (vp90, eye90) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        assert_ne!(vp0, vp90);
+        assert!((eye90 - eye0).length() > 1.0);
+
+        // Extreme negative/positive pitch must remain safely clamped within floor clearance & overhead
+        cam.world_pitch_rad = (-85.0_f32).to_radians();
+        cam.snap();
+        let (_, eye_low) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        assert!(eye_low.y >= 0.35);
+
+        cam.world_pitch_rad = 89.0_f32.to_radians();
+        cam.snap();
+        let (_, eye_high) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        assert!(eye_high.y > eye_low.y + 2.0 && eye_high.y < 5.0);
     }
 }

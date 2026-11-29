@@ -404,7 +404,7 @@ impl SkinnedModelAsset {
             Vec4::from((fwd, 0.0)),
             Vec4::new(0.0, 1.0, 0.0, 0.0),
             Vec4::from((right, 0.0)),
-            Vec4::ZERO,
+            Vec4::W,
         );
         let lean = Mat4::from_rotation_z(-smooth.lean_pitch) * Mat4::from_rotation_x(smooth.bank_roll);
         let model = Mat4::from_translation(pos) * basis * lean;
@@ -418,7 +418,29 @@ impl SkinnedModelAsset {
             (_, _) => [0.94, 0.48, 0.24, 1.0],
         };
 
-        let (clip_name, time_sec, looping) = match fighter.state {
+        let (clip_name, time_sec, looping) =
+            self.resolve_anim_clip(fighter, cfg, sim_frame, player_idx);
+
+        let joints = self.sample_joint_matrices(clip_name, time_sec, looping);
+        let mut uni = SkinUniform {
+            model: model.to_cols_array_2d(),
+            base_color,
+            joints,
+            ..SkinUniform::default()
+        };
+        uni.apply_visuals(&VisualConfig::default());
+        uni
+    }
+
+    /// Resolves `(clip_name, time_sec, looping)` for a fighter's current simulation state.
+    pub fn resolve_anim_clip<'a>(
+        &'a self,
+        fighter: &Fighter,
+        cfg: &'a SimConfig,
+        sim_frame: u32,
+        player_idx: usize,
+    ) -> (&'a str, f32, bool) {
+        match fighter.state {
             FighterState::Idle => ("idle", sim_frame as f32 / 60.0, true),
             FighterState::Run => ("run", sim_frame as f32 / 60.0, true),
             FighterState::Jump => ("jump", sim_frame as f32 / 60.0, true),
@@ -448,17 +470,7 @@ impl SkinnedModelAsset {
             FighterState::Hitstun { remaining } => ("hitstun", remaining as f32 / 60.0, true),
             FighterState::Blockstun { remaining } => ("blockstun", remaining as f32 / 60.0, true),
             FighterState::GuardBreak { remaining } => ("guard_break", remaining as f32 / 60.0, true),
-        };
-
-        let joints = self.sample_joint_matrices(clip_name, time_sec, looping);
-        let mut uni = SkinUniform {
-            model: model.to_cols_array_2d(),
-            base_color,
-            joints,
-            ..SkinUniform::default()
-        };
-        uni.apply_visuals(&VisualConfig::default());
-        uni
+        }
     }
 
     pub fn sample_joint_matrices(
@@ -599,6 +611,34 @@ fn sample_quat(
     }
 }
 
+/// Resolves the expected animation track label even when no skinned model is currently loaded.
+pub fn fallback_anim_track_name(fighter: &Fighter, cfg: &SimConfig, player_idx: usize) -> String {
+    match fighter.state {
+        FighterState::Idle => "idle".to_owned(),
+        FighterState::Run => "run".to_owned(),
+        FighterState::Jump => "jump".to_owned(),
+        FighterState::Dash { .. } => "dash".to_owned(),
+        FighterState::Guard => "guard".to_owned(),
+        FighterState::Dodge { .. } => "dodge".to_owned(),
+        FighterState::Attack { move_id, .. } => cfg
+            .fighter_move(player_idx, move_id)
+            .map(|mv| {
+                let tag = mv.anim_name();
+                if !tag.is_empty() {
+                    tag.to_owned()
+                } else if mv.kind == MoveKind::Projectile {
+                    "energy_blast".to_owned()
+                } else {
+                    "jab".to_owned()
+                }
+            })
+            .unwrap_or_else(|| "jab".to_owned()),
+        FighterState::Hitstun { .. } => "hitstun".to_owned(),
+        FighterState::Blockstun { .. } => "blockstun".to_owned(),
+        FighterState::GuardBreak { .. } => "guard_break".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,5 +703,40 @@ mod tests {
         let fallback_pose = asset.sample_joint_matrices("nonexistent_track", 0.25, true);
         let idle_pose = asset.sample_joint_matrices("idle", 0.25, true);
         assert_eq!(fallback_pose, idle_pose);
+    }
+
+    #[test]
+    fn skin_uniform_model_preserves_translation_and_unit_w_axis() {
+        let bytes = generate_base_humanoid_glb();
+        let asset = SkinnedModelAsset::from_glb_bytes(&bytes).expect("valid skinned GLB");
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let mut fighter = kairos_sim::GameState::new(&cfg).fighters[0].clone();
+        fighter.pos = kairos_math::Vec3Fix::new(
+            kairos_math::Fix::lit("2.5"),
+            kairos_math::Fix::lit("0.75"),
+            kairos_math::Fix::lit("-1.5"),
+        );
+        fighter.facing = kairos_math::Vec3Fix::new(
+            kairos_math::Fix::ZERO,
+            kairos_math::Fix::ZERO,
+            kairos_math::Fix::ONE,
+        );
+
+        let uni = asset.build_skin_uniform(&fighter, &cfg, 12, 0);
+        let model = Mat4::from_cols_array_2d(&uni.model);
+        assert!((model.w_axis.x - 2.5).abs() < 1e-4);
+        assert!((model.w_axis.y - 0.75).abs() < 1e-4);
+        assert!((model.w_axis.z - (-1.5)).abs() < 1e-4);
+        assert!((model.w_axis.w - 1.0).abs() < 1e-5);
+
+        let world_p = model * Vec4::new(1.0, 0.0, 0.0, 1.0);
+        assert!((world_p.x - 2.5).abs() < 1e-4);
+        assert!((world_p.y - 0.75).abs() < 1e-4);
+        assert!((world_p.z - (-0.5)).abs() < 1e-4);
+        assert!((world_p.w - 1.0).abs() < 1e-5);
     }
 }

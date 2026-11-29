@@ -560,6 +560,24 @@ impl WireframeRenderer {
         }
     }
 
+    pub fn active_anim_track(
+        &self,
+        player_idx: usize,
+        fighter: &kairos_sim::Fighter,
+        cfg: &SimConfig,
+        sim_frame: u32,
+    ) -> String {
+        if let Some(skinned) = &self.skinned_models[player_idx.min(1)] {
+            skinned
+                .asset
+                .resolve_anim_clip(fighter, cfg, sim_frame, player_idx)
+                .0
+                .to_owned()
+        } else {
+            skinned::fallback_anim_track_name(fighter, cfg, player_idx)
+        }
+    }
+
     pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
         if events.is_empty() {
             return;
