@@ -169,3 +169,37 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **UI unificada em Online (`F4`) e Replays (`F3`):** O lobby P2P e o player de replay ainda utilizam janelas técnicas compactas em `egui::Window` quando abertos; merecem migração futura para telas completas em `ui_screens.rs` antes do lançamento público.
   - **Pipeline de texturas PBR / `portrait` PNG & MSAA:** Os lutadores usam *vertex/uniform colors* estilizadas com Cel-Shading; carregar `base_color_texture` dos `.glb`, cachear `portrait` PNGs no `profile.toml` e aplicar *multisampling* real na passagem offscreen (`scene_color_view`) elevará ainda mais o visual sem quebrar a arquitetura.
   - **Distribuição externa:** Publicação inicial de binários Windows/Linux no `itch.io` continua pendente de upload/conta externa.
+
+---
+
+## [2026-11-29] — Prompt 9: Auditoria Urgente de Gameplay (Input/Mouse/Câmera) + Pipeline 1-Comando (`import-fighter` & Blender)
+
+### 1. O que foi feito
+- **Correção Completa de Input, Câmera, Mouse e Foco do `egui` (`kairos-app`):**
+  - Adicionados `wants_pointer_input()` e `clear_focus()` em `crates/kairos-app/src/egui_bridge.rs`.
+  - Corrigido o loop de eventos em `crates/kairos-app/src/main.rs`: em partida ativa (`is_in_active_combat()` — `InMatch` despausado e sem painéis técnicos abertos), `egui` deixa de interceptar cliques/movimentos/teclas de combate, `WindowEvent::MouseInput` passa a verificar `!egui.wants_pointer_input()` (corrigindo o check errado em `wants_keyboard_input()`), `DeviceEvent::MouseMotion` gira a câmera sempre que a janela tem foco em combate ativo (com fallback de delta via `CursorMoved` caso `CursorGrabMode::Locked` falhe no SO/driver), clique esquerdo (`LMB`) re-tenta captura do cursor, e transições entre menu/pausa limpam foco residual e teclas presas.
+  - Adicionado *edge-latching* de 1 tick (`latched_keys`, `latched_mouse`, `sample_inputs_and_consume`) em `crates/kairos-app/src/input_router.rs` para impedir que cliques rápidos de mouse (`LMB`/`RMB`) ou toques de teclas mais curtos que `16,67 ms` sejam descartados entre *ticks* de simulação a 60 Hz.
+  - Criados 3 testes de integração ponta a ponta em `crates/kairos-app/tests/input_gameplay.rs` (`WASD` deslocando o lutador em 360°, clique rápido `LMB` disparando ataque via `MoveTrigger` e acertando P2, e `MouseMotion` girando `ArenaCamera` apenas quando despausado).
+- **Script Headless Blender (`tools/mixamo_to_glb.py`):**
+  - Criado script compatível com `blender --background --python tools/mixamo_to_glb.py -- --base ... [--anims ...] --out ...` que limpa a cena, normaliza altura para ~`1,75 m`, posiciona origem nos pés (`Z=0` / `Y=0` glTF), alinha frente `-Y` ao eixo frontal `+X` da engine, empacota animações da pasta `--anims` como *NLA Tracks* descartando malhas duplicadas, aplica `Decimate` mantendo *skinning* acima de 30.000 triângulos e exporta `.glb` único.
+- **CLI `import-fighter` & Mapeamento Inteligente (`kairos-mod`, `kairos-render`, `kairos-net`):**
+  - Criado `crates/kairos-mod/src/anim_map.rs` com catálogo das 24 faixas canônicas (`EXPECTED_KAIROS_ANIMS`), sobrescritas opcionais via `anim_map.toml`, aliases automáticos Mixamo/Quaternius/KayKit (`Standing Idle` → `idle`, `Running` → `run`, `Punch`/`Jab`/`1H_Melee_Attack_Chop` → `jab`, `Block`/`Standing Block Idle` → `guard`, `Hit Reaction` → `hitstun`, etc.) e fallback seguro para a família mais próxima / `idle` sem *panic*.
+  - Integrado ao Asset Baker (`crates/kairos-mod/src/baker.rs`, `kairos-mod/src/lib.rs`) e ao loader de malhas GPU (`crates/kairos-render/src/skinned.rs`), mantendo `model.glb` e `anim_map.toml` excluídos do hash BLAKE3 de Logic Mods em `crates/kairos-net/src/handshake.rs`.
+  - Criado binário `import-fighter` (`crates/kairos-mod/src/bin/import_fighter.rs`) aceitando `.glb` direto ou `.fbx` + `--anims` via Blender (com instrução clara `--blender-path` quando Blender não está no `PATH`) e imprimindo relatório de triângulos, ossos e cobertura das 24 faixas.
+  - Atualizados `README.md`, `docs/MODDING_SPEC.md`, `docs/ROADMAP.md` e `docs/book/` (`quickstart.md`, `SUMMARY.md`, `reference/import_pipeline.md`).
+
+### 2. Resultados medidos
+- **`cargo test -j 2 --workspace`:** **79 testes passaram, 0 falhas, 0 warnings** (`kairos-app`: 18 unit + 2 `ggrs_synctest` + 3 `input_gameplay` + 1 `wasm_rollback`; `kairos-math`: 9; `kairos-mod`: 17; `kairos-net`: 6 unit + 2 `webrtc_loopback`; `kairos-render`: 5; `kairos-signal`: 2; `kairos-sim`: 14).
+- **Smoke test `import-fighter` CLI:** importação `.glb` (`mods/template/model.glb`) validou `108 triangles | 10 bones`, `24/24 expected KAIROS tracks resolved` (`Direct (24)`); teste `.fbx` sem Blender no `PATH` retornou código de saída `1` limpo com instruções claras e zero *panic*.
+- **Determinismo headless (`--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=123, blake3=a23fe721f63127d18eaa31b7de42ae007625a24a776a33473bf2d22e613a063b` (bit-idêntico).
+- **Smoke test GUI (`kairos-app.exe --lang pt-BR`, 2s):** `GUI_ALIVE_2S=True`, zero panics em `stderr`.
+- **Auditoria anti-float (`kairos-math`, `kairos-sim`):** zero ocorrências em código executável de `f32`, `f64`, `HashMap` ou `std::time`.
+- **Site (`site/`):** `tsc --noEmit` (0 erros) e `next build` concluído cleanly (`site/out/`).
+
+### 3. Opinião técnica honesta
+- **O que ficou sólido:**
+  - O diagnóstico do bug de gameplay apontou exatamente para a combinação de *polling* sem *edge-latch* (que descartava cliques `LMB` mais rápidos que `16,67 ms`) + interceptação de eventos/foco pelo `egui` durante transição Menu → Combate + gating rígido de `MouseMotion` atrás de `cursor_grabbed`. A suíte `input_gameplay.rs` garante regressão zero nesse caminho.
+  - Unificar `anim_map.rs` entre `kairos-mod` (Asset Baker) e `kairos-render` (`SkinnedModelAsset`) garante que aliases Mixamo/Quaternius/KayKit e `anim_map.toml` funcionem identicamente na extração determinística de *Root Motion* e na reprodução visual 3D.
+- **Gargalos e dívidas técnicas reais:**
+  - **Execução real com Blender instalado no host:** O ambiente atual não possui `blender` no `PATH` (`BLENDER_IN_PATH=False`), portanto `tools/mixamo_to_glb.py` teve sintaxe validada via `python -m py_compile` e fluxo de fallback/erro da CLI verificado, mas conversão de um `.fbx` Mixamo real ainda depende de execução em máquina com Blender 4.x+ instalado.
+  - **Restam da Fase anterior:** backend de áudio real para os volumes persistidos, carregamento de textura/retrato PNG em `profile.toml`, unificação visual de `F3`/`F4` em `ui_screens.rs` e distribuição externa no `itch.io`.

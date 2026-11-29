@@ -35,9 +35,15 @@ move_id = "jab"
 priority = 10
 ```
 
-## 4. Add a `.glb` Rig & Bake 60 Hz Root Motion
+## 4. Add a `.glb` / `.fbx` Rig & Bake 60 Hz Root Motion
 
-Place `model.glb` in your fighter directory. On first load (or via `cargo run -p kairos-mod --example bake_base`), the **Asset Baker** enforces GPU budgets (warning > 30,000 triangles, max 128 bones) and generates `baked_motion.bin` in `I48F16` fixed-point.
+Import any `.glb` or Mixamo `.fbx` character + animation folder with one command:
+
+```powershell
+cargo run -j 2 -p kairos-mod --bin import-fighter -- --fighter my_fighter --input path/to/character.fbx --anims path/to/anims/
+```
+
+The CLI invokes headless Blender (`tools/mixamo_to_glb.py`) when given `.fbx` or `--anims`, runs GPU budget checks, maps Mixamo/Quaternius/KayKit track aliases or optional `anim_map.toml`, safely falls back to `idle` for missing clips across all 24 slots, and writes `baked_motion.bin` in `I48F16` fixed-point. See [Character Import Pipeline](reference/import_pipeline.md).
 
 ## 5. Profile & Localize (`profile.toml` + `locales/{en,pt-BR,es}.toml`)
 

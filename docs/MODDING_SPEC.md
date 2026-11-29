@@ -10,7 +10,7 @@
 ## Logic Mods vs. Cosmetic Mods (Online Handshake BLAKE3)
 - **`type = "logic"`:** Altera simulação (`stats.toml`, `arena.toml`, `moves/*.toml`, `baked_motion.bin`, `scripts/*.wasm`). Entra obrigatoriamente no hash BLAKE3 verificado entre P1 e P2 antes da partida P2P.
 - **`type = "cosmetic"`:** Altera apenas áudio, texturas ou visuais compatíveis de cliente. É ignorado no hash do handshake BLAKE3 para permitir customização visual online sem causar dessincronização ou incompatibilidade falsa.
-- **Traduções, Apresentação e Configurações Visuais/Locais (`locales/*.toml`, `profile.toml`, `visuals.toml`, `settings.toml`, `controls.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes joguem juntos normalmente e personalizações visuais/controles/shaders (`archetype`, `accent_color`, `cel_bands`, `filter_preset`, sensibilidade de mouse) não afetem o determinismo nem o rollback.
+- **Traduções, Apresentação e Configurações Visuais/Locais (`locales/*.toml`, `profile.toml`, `visuals.toml`, `anim_map.toml`, `settings.toml`, `controls.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes joguem juntos normalmente e personalizações visuais/controles/shaders/aliases (`archetype`, `accent_color`, `cel_bands`, `filter_preset`, `model.glb`, sensibilidade de mouse) não afetem o determinismo nem o rollback (o Root Motion lógico validado entra via `baked_motion.bin`).
 
 ## Anatomia de um Mod
 ```text
@@ -22,6 +22,7 @@ mods/<id_do_mod>/
 ├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
 │   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas
 │   ├── profile.toml              # Opcional: archetype, accent_color, portrait, ratings (1..=5) — somente UI
+│   ├── anim_map.toml             # Opcional: sobrescritas manuais track_glb -> faixa canônica KAIROS
 │   ├── locales/*.toml            # Opcional por lutador: [fighter] (name, title, bio) + [moves.<id>] (name, description)
 │   ├── triggers.toml             # Tabela declarativa de gatilhos (button, context, move_id, from_move, priority)
 │   ├── model.glb                 # Malha 3D, esqueleto, texturas PBR, animações
@@ -30,7 +31,9 @@ mods/<id_do_mod>/
 └── scripts/*.wasm | *.wat        # Opcional: hooks stateless (on_tick, on_move_start, on_hit)
 ```
 
-## Asset Baker & Orçamento de GPU
+## Asset Baker, Pipeline 1-Comando (`import-fighter`) & Orçamento de GPU
+- **Pipeline 1-Comando:** `cargo run -p kairos-mod --bin import-fighter -- --fighter <id> --input <arquivo.fbx|.glb> [--anims <pasta_fbx>]`. Arquivos `.fbx` (ou pastas Mixamo `--anims`) disparam automaticamente `tools/mixamo_to_glb.py` via Blender *headless* (normalizando ~1,75m, pés em `Y=0`, frente em `+X`, empacotando animações em *NLA Tracks* e decimando acima de 30.000 triângulos mantendo o *skinning*).
+- **Mapeamento Inteligente & Fallback:** O Baker e `kairos-render` resolvem aliases Mixamo/Quaternius/KayKit (`Standing Idle` → `idle`, `Running` → `run`, `Punch`/`Jab` → `jab`, `Block` → `guard`, `Hit Reaction` → `hitstun`, etc.) e `anim_map.toml`, fazendo fallback limpo para a família mais próxima / `idle` nas 24 faixas sem *panic*.
 - Ao importar `.glb`, o Baker extrai *Root Motion* a 60 Hz para ponto fixo `I48F16` (`baked_motion.bin`), garantindo determinismo absoluto entre máquinas e sistemas operacionais.
 - **Resource Budgets:** Aviso explícito no Baker e no Editor para malhas acima de 30.000 triângulos e limite configurável de ossos para sustentar 60 FPS estáveis no online.
 

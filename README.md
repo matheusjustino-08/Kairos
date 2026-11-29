@@ -78,9 +78,14 @@ cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lan
 cargo run -j 2 -p kairos-signal
 ```
 
-### Modding & Visual Configuration
+### Modding, 1-Command Character Import & Visual Configuration
 
-- Fighter definitions live under `mods/<mod_id>/fighters/<id>/` (`stats.toml`, `profile.toml`, `triggers.toml`, `moves/*.toml`, `model.glb`, `locales/*.toml`) or at root for single-fighter mods (`/mods/template/`).
+- Import external `.glb` or Mixamo/FBX characters + animation folders with 1 command:
+  ```powershell
+  cargo run -j 2 -p kairos-mod --bin import-fighter -- --fighter kuro --input path/to/character.fbx --anims path/to/anims/
+  ```
+  Powered by [`tools/mixamo_to_glb.py`](tools/mixamo_to_glb.py) (Blender headless normalization, `+X` front alignment, NLA track packing, auto-decimate above `30k` tris) and smart Mixamo/Quaternius/KayKit animation aliasing + optional [`anim_map.toml`](docs/book/src/reference/import_pipeline.md) with safe `idle` fallback across all 24 slots.
+- Fighter definitions live under `mods/<mod_id>/fighters/<id>/` (`stats.toml`, `profile.toml`, `triggers.toml`, `anim_map.toml`, `moves/*.toml`, `model.glb`, `locales/*.toml`) or at root for single-fighter mods (`/mods/template/`).
 - Client-side shaders and post-processing live in `visuals.toml` (Toon outline toggle/thickness/color, Cel-Shading bands/smoothness, Fresnel rim strength, shadow intensity, and post-process presets: `none`, `swiss_brutalist`, `anime_cel`, `comic_halftone`), editable live in the `F1` Editor.
 - Local player settings and bindings are saved in `settings.toml` and `controls.toml`.
 - Complete modding documentation is maintained in [`docs/book/`](docs/book/src/SUMMARY.md) and [`docs/MODDING_SPEC.md`](docs/MODDING_SPEC.md).
