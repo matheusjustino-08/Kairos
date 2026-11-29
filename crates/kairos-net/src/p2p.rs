@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(hash_logic_only, hash_after_locale);
 
         // Editing local/cosmetic config files (visuals.toml, settings.toml, controls.toml)
-        // must never alter the deterministic BLAKE3 logic hash.
+        // or visual meshes/anim_map.toml must never alter the deterministic BLAKE3 logic hash.
         fs::write(
             logic_dir.join("visuals.toml"),
             "outline_thickness = 0.06\ncel_bands = 5\nfilter_preset = \"comic_halftone\"\n",
@@ -497,6 +497,12 @@ mod tests {
         .unwrap();
         fs::write(logic_dir.join("settings.toml"), "quality = \"Low\"\n").unwrap();
         fs::write(logic_dir.join("controls.toml"), "mouse_sensitivity = 2.5\n").unwrap();
+        fs::write(logic_dir.join("model.glb"), b"visual-glb-variant-bytes").unwrap();
+        fs::write(
+            logic_dir.join("anim_map.toml"),
+            "[aliases]\n\"Standing Idle\" = \"idle\"\n",
+        )
+        .unwrap();
         let (hash_after_visuals, _) = compute_logic_mods_hash(&[&logic_dir]).unwrap();
         assert_eq!(hash_logic_only, hash_after_visuals);
 

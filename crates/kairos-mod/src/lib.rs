@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Mod loader, Asset Baker (`.glb` -> 60Hz `I48F16`), Resource Budgets, and hot-reload watcher for KAIROS.
 
+pub mod anim_map;
 pub mod baker;
 pub mod glb_gen;
 pub mod vfs;
@@ -21,9 +22,14 @@ use kairos_sim::{
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
 
+pub use anim_map::{
+    AnimInventoryReport, AnimMapConfig, EXPECTED_KAIROS_ANIMS, canonicalize_anim_name,
+    resolve_anim_inventory,
+};
 pub use baker::{
-    BudgetConfig, BudgetReport, BudgetWarning, bake_glb_to_file, bake_root_motion_60hz,
-    check_budgets, load_baked_motion_bin, save_baked_motion_bin,
+    BudgetConfig, BudgetReport, BudgetWarning, bake_glb_to_file, bake_glb_to_file_with_anim_map,
+    bake_root_motion_60hz, bake_root_motion_60hz_with_anim_map, check_budgets,
+    load_baked_motion_bin, save_baked_motion_bin,
 };
 pub use glb_gen::{HumanoidStyle, generate_base_humanoid_glb, generate_styled_humanoid_glb};
 pub use vfs::{ModLayer, ModVfs};
@@ -785,7 +791,9 @@ impl BaseModPack {
         let fighter_dir = self.fighter_disk_dir(&self.stats.fighter_id);
         let glb_path = fighter_dir.join("model.glb");
         let bin_path = fighter_dir.join("baked_motion.bin");
-        let (report, tracks) = bake_glb_to_file(&glb_path, &bin_path, budget)?;
+        let anim_map = AnimMapConfig::load_optional(&fighter_dir.join("anim_map.toml"))?;
+        let (report, tracks, _) =
+            bake_glb_to_file_with_anim_map(&glb_path, &bin_path, budget, anim_map.as_ref())?;
         self.baked_motion = tracks.clone();
         self.budget_report = Some(report.clone());
         if let Some(fp) = self.fighters.get_mut(&self.stats.fighter_id) {
@@ -1149,6 +1157,13 @@ fn load_fighter_pack_from_vfs(
         }
     }
 
+    let anim_map_rel = join_vfs_rel(prefix, "anim_map.toml");
+    let anim_map = if vfs.resolve_path(&anim_map_rel).is_some() {
+        Some(vfs.read_merged_toml::<AnimMapConfig>(&anim_map_rel)?)
+    } else {
+        None
+    };
+
     let glb_path = vfs.resolve_path(&join_vfs_rel(prefix, "model.glb"));
     let bin_path = vfs.resolve_path(&join_vfs_rel(prefix, "baked_motion.bin"));
     let mut budget_report = None;
@@ -1171,7 +1186,8 @@ fn load_fighter_pack_from_vfs(
             base_root.join(prefix)
         };
         let out_bin = disk_dir.join("baked_motion.bin");
-        let (report, tracks) = bake_glb_to_file(glb, &out_bin, budget)?;
+        let (report, tracks, _) =
+            bake_glb_to_file_with_anim_map(glb, &out_bin, budget, anim_map.as_ref())?;
         budget_report = Some(report);
         tracks
     } else {
@@ -1649,6 +1665,37 @@ mod tests {
         let reloaded = BaseModPack::load_from_dir(&dir).expect("reload saved visuals.toml");
         assert_eq!(reloaded.visuals.filter_preset, PostFilterPreset::ComicHalftone);
         assert_eq!(reloaded.visuals.outline_color, "#FE1020");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn anim_map_toml_overrides_and_falls_back_cleanly_in_asset_baker() {
+        let dir = unique_temp_dir("kairos_anim_map_baker");
+        fs::create_dir_all(&dir).unwrap();
+        let glb_path = dir.join("model.glb");
+        let bin_path = dir.join("baked_motion.bin");
+        let map_path = dir.join("anim_map.toml");
+        fs::write(&glb_path, generate_base_humanoid_glb()).unwrap();
+        fs::write(
+            &map_path,
+            "[aliases]\njab = \"custom_signature_slot\"\n",
+        )
+        .unwrap();
+
+        let anim_map = AnimMapConfig::load_optional(&map_path).unwrap();
+        let (budget, tracks, inv) = bake_glb_to_file_with_anim_map(
+            &glb_path,
+            &bin_path,
+            &BudgetConfig::default(),
+            anim_map.as_ref(),
+        )
+        .expect("bake with anim_map.toml succeeds");
+
+        assert!(budget.bone_count > 0);
+        assert!(inv.resolved_sources.len() >= EXPECTED_KAIROS_ANIMS.len());
+        assert!(tracks.contains_key("custom_signature_slot"));
+        assert!(tracks.contains_key("idle"));
 
         let _ = fs::remove_dir_all(&dir);
     }

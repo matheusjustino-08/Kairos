@@ -7,6 +7,7 @@ use gltf::animation::util::ReadOutputs;
 use kairos_math::{Fix, Vec3Fix};
 
 use crate::ModError;
+use crate::anim_map::{AnimInventoryReport, AnimMapConfig, resolve_anim_inventory};
 
 /// Magic header for serialized 60Hz fixed-point baked root motion binaries (`baked_motion.bin`).
 const BAKED_MAGIC: &[u8; 4] = b"KMB1";
@@ -92,18 +93,30 @@ pub fn check_budgets(gltf: &Gltf, config: &BudgetConfig) -> Result<BudgetReport,
 /// Samples Root Motion translation tracks at 60Hz from all animations inside a `.glb`
 /// and quantizes frame-by-frame deltas to `Fix` (`I48F16`).
 pub fn bake_root_motion_60hz(gltf: &Gltf) -> Result<BTreeMap<String, Vec<Vec3Fix>>, ModError> {
+    let (tracks, _) = bake_root_motion_60hz_with_anim_map(gltf, None)?;
+    Ok(tracks)
+}
+
+/// Samples Root Motion at 60Hz and also populates resolved canonical KAIROS track names
+/// via optional `anim_map.toml`, built-in Mixamo/Quaternius/KayKit aliases, and safe fallback.
+pub fn bake_root_motion_60hz_with_anim_map(
+    gltf: &Gltf,
+    anim_map: Option<&AnimMapConfig>,
+) -> Result<(BTreeMap<String, Vec<Vec3Fix>>, AnimInventoryReport), ModError> {
     let blob = gltf.blob.as_deref().ok_or_else(|| {
         ModError::Validation("model.glb is missing embedded binary BIN chunk".into())
     })?;
 
     let root_node_idx = find_root_motion_node_index(gltf);
     let mut tracks: BTreeMap<String, Vec<Vec3Fix>> = BTreeMap::new();
+    let mut raw_names: Vec<String> = Vec::new();
 
     for anim in gltf.animations() {
         let name = anim
             .name()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("anim_{}", anim.index()));
+        raw_names.push(name.clone());
 
         let mut sampled_times: Option<Vec<f32>> = None;
         let mut sampled_translations: Option<Vec<[f32; 3]>> = None;
@@ -160,7 +173,15 @@ pub fn bake_root_motion_60hz(gltf: &Gltf) -> Result<BTreeMap<String, Vec<Vec3Fix
         tracks.insert(name, deltas);
     }
 
-    Ok(tracks)
+    let report = resolve_anim_inventory(&raw_names, anim_map);
+    for (canonical, source_raw) in &report.resolved_sources {
+        if !tracks.contains_key(canonical) {
+            let src_deltas = tracks.get(source_raw).cloned().unwrap_or_default();
+            tracks.insert(canonical.clone(), src_deltas);
+        }
+    }
+
+    Ok((tracks, report))
 }
 
 /// Runs budget checks + 60Hz Root Motion baking on `glb_path` and writes `out_bin_path`.
@@ -169,6 +190,17 @@ pub fn bake_glb_to_file(
     out_bin_path: &Path,
     budget: &BudgetConfig,
 ) -> Result<(BudgetReport, BTreeMap<String, Vec<Vec3Fix>>), ModError> {
+    let (report, tracks, _) = bake_glb_to_file_with_anim_map(glb_path, out_bin_path, budget, None)?;
+    Ok((report, tracks))
+}
+
+/// Runs budget checks + alias-aware 60Hz Root Motion baking and returns full inventory report.
+pub fn bake_glb_to_file_with_anim_map(
+    glb_path: &Path,
+    out_bin_path: &Path,
+    budget: &BudgetConfig,
+    anim_map: Option<&AnimMapConfig>,
+) -> Result<(BudgetReport, BTreeMap<String, Vec<Vec3Fix>>, AnimInventoryReport), ModError> {
     let glb_bytes = fs::read(glb_path).map_err(|source| ModError::Io {
         path: glb_path.to_path_buf(),
         source,
@@ -177,9 +209,9 @@ pub fn bake_glb_to_file(
         .map_err(|e| ModError::Validation(format!("invalid glTF/GLB {}: {e}", glb_path.display())))?;
 
     let report = check_budgets(&gltf, budget)?;
-    let tracks = bake_root_motion_60hz(&gltf)?;
+    let (tracks, inv) = bake_root_motion_60hz_with_anim_map(&gltf, anim_map)?;
     save_baked_motion_bin(out_bin_path, &tracks)?;
-    Ok((report, tracks))
+    Ok((report, tracks, inv))
 }
 
 /// Writes baked 60Hz fixed-point Root Motion tracks into `baked_motion.bin`.

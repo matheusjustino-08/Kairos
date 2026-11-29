@@ -151,6 +151,7 @@ fn collect_logic_files(
             if file_name.eq_ignore_ascii_case("model.glb")
                 || file_name.eq_ignore_ascii_case("profile.toml")
                 || file_name.eq_ignore_ascii_case("visuals.toml")
+                || file_name.eq_ignore_ascii_case("anim_map.toml")
                 || file_name.eq_ignore_ascii_case("settings.toml")
                 || file_name.eq_ignore_ascii_case("controls.toml")
             {

@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::Gltf;
 use gltf::animation::util::ReadOutputs;
-use kairos_mod::VisualConfig;
+use kairos_mod::{AnimMapConfig, VisualConfig, resolve_anim_inventory};
 use kairos_sim::{Fighter, FighterState, MoveKind, SimConfig};
 
 use crate::RenderError;
@@ -131,10 +131,20 @@ pub struct SkinnedModelAsset {
 impl SkinnedModelAsset {
     pub fn load_from_glb(path: &Path) -> Result<Self, RenderError> {
         let bytes = fs::read(path).map_err(|e| RenderError::ModelLoad(format!("{}: {e}", path.display())))?;
-        Self::from_glb_bytes(&bytes)
+        let anim_map = path
+            .parent()
+            .and_then(|dir| AnimMapConfig::load_optional(&dir.join("anim_map.toml")).ok().flatten());
+        Self::from_glb_bytes_with_anim_map(&bytes, anim_map.as_ref())
     }
 
     pub fn from_glb_bytes(bytes: &[u8]) -> Result<Self, RenderError> {
+        Self::from_glb_bytes_with_anim_map(bytes, None)
+    }
+
+    pub fn from_glb_bytes_with_anim_map(
+        bytes: &[u8],
+        anim_map: Option<&AnimMapConfig>,
+    ) -> Result<Self, RenderError> {
         let gltf = Gltf::from_slice(bytes)
             .map_err(|e| RenderError::ModelLoad(format!("invalid glTF/GLB: {e}")))?;
         let blob = gltf
@@ -241,13 +251,15 @@ impl SkinnedModelAsset {
             ));
         }
 
-        // 4. Parse animations.
+        // 4. Parse animations + resolve Mixamo/Quaternius/KayKit aliases & anim_map.toml.
         let mut animations = BTreeMap::new();
+        let mut raw_names = Vec::new();
         for anim in gltf.animations() {
             let name = anim
                 .name()
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("anim_{}", anim.index()));
+            raw_names.push(name.clone());
             let mut channels = Vec::new();
             let mut duration = 0.0_f32;
 
@@ -288,6 +300,15 @@ impl SkinnedModelAsset {
             }
 
             animations.insert(name, AnimClip { duration, channels });
+        }
+
+        let inv = resolve_anim_inventory(&raw_names, anim_map);
+        for (canonical, src_raw) in inv.resolved_sources {
+            if !animations.contains_key(&canonical)
+                && let Some(src_clip) = animations.get(&src_raw).cloned()
+            {
+                animations.insert(canonical, src_clip);
+            }
         }
 
         Ok(Self {
@@ -451,7 +472,12 @@ impl SkinnedModelAsset {
         let mut local_r: Vec<Quat> = self.nodes.iter().map(|n| n.rotation).collect();
         let mut local_s: Vec<Vec3> = self.nodes.iter().map(|n| n.scale).collect();
 
-        if let Some(clip) = self.animations.get(clip_name).or_else(|| self.animations.get("idle")) {
+        if let Some(clip) = self
+            .animations
+            .get(clip_name)
+            .or_else(|| self.animations.get("idle"))
+            .or_else(|| self.animations.values().next())
+        {
             let t = if looping && clip.duration > 1e-5 {
                 time_sec.rem_euclid(clip.duration)
             } else {
@@ -618,5 +644,24 @@ mod tests {
         visuals.outline_enabled = false;
         uni.apply_visuals(&visuals);
         assert_eq!(uni.outline_params[3], 0.0);
+    }
+
+    #[test]
+    fn anim_map_aliases_and_unknown_track_fallback_never_panic() {
+        let bytes = generate_base_humanoid_glb();
+        let mut custom_map = AnimMapConfig::default();
+        custom_map
+            .aliases
+            .insert("jab".to_owned(), "mixamo_punch_alias".to_owned());
+
+        let asset = SkinnedModelAsset::from_glb_bytes_with_anim_map(&bytes, Some(&custom_map))
+            .expect("loads GLB with anim_map overrides");
+        assert!(asset.animations.contains_key("idle"));
+        assert!(asset.animations.contains_key("mixamo_punch_alias"));
+
+        // Unknown track falls back safely to idle without panicking.
+        let fallback_pose = asset.sample_joint_matrices("nonexistent_track", 0.25, true);
+        let idle_pose = asset.sample_joint_matrices("idle", 0.25, true);
+        assert_eq!(fallback_pose, idle_pose);
     }
 }

@@ -13,3 +13,7 @@ toml.workspace = true
 gltf.workspace = true
 notify.workspace = true
 wasmi.workspace = true
+
+[[bin]]
+name = "import-fighter"
+path = "src/bin/import_fighter.rs"
