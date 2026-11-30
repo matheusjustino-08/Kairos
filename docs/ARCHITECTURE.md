@@ -17,9 +17,12 @@ crates/
   - Base direcional determinística calculada por lutador em ponto fixo (`lock_dir = normalize_xz(oponente - eu)`, `lock_right = (-lock_dir.z, 0, lock_dir.x)`).
   - Corrida livre 360° no plano XZ, pulo e combate aéreo com gravidade e *air drift* determinísticos em `I48F16`.
   - No início de golpes e *dashes*, o lutador alinha para o oponente; o *tracking* é limitado a `tracking_frames` configurável para permitir esquiva lateral real com *timing* (sem *tracking* magnético quebrado).
-- **Dash Direcional, Homing Dash & Recursos Competitivos:**
-  - **Dash Direcional / Homing Dash:** Consome `stamina`; cancelável em janela definida (`dash_cancel_frame`) ou no acerto (`cancel_into_dash_on_hit`).
-  - **Defesa & Guard Gauge:** Defesa ativa em 360° drena `guard_gauge` proporcional a `guard_damage`; ao zerar, aplica `GuardBreak` punível.
+- **Snap-Step, Magnetismo & Lunge por Golpe:**
+  - *Dash* direcional (*Snap-Step*) seco e explosivo de **12–16 frames** (configurável por lutador) com curva de velocidade em duas fases em `I48F16` e parada limpa (sem patinar).
+  - *Per-Hit Lunge* e magnetismo automático dentro do raio de engajamento em cada ataque (incluindo Hit 1 → Hit 2 → Hit 3) para impedir socos no vazio por diferença milimétrica.
+- **Postura (*Stagger*), Perfect Parry & Kairós Cancel Universal:**
+  - **Postura & Perfect Parry (5 frames):** Defender nos primeiros **5 frames** do impacto executa `SimEventKind::PerfectParry` (zero dano/chip/postura/pushback, `+35` barra Kairós e vantagem clara de punição); defesas tardias acumulam `posture` até `GuardBreak`.
+  - **Kairós Cancel (`RawInput::KAIROS_CANCEL`, `Q`):** Cancela qualquer ataque em curso em modo Ofensivo (custo `50`, *reset* de combo com avanço), Defensivo (*Guard Push* em `Blockstun`/`Hitstun`, custo `50`), ou Neutro (*Snap-Step* rápido, custo `25`), emitindo `SimEventKind::KairosCancel`.
   - **Esquiva / Substituição (`Dodge`):** Janela curta de invulnerabilidade (`dodge_invuln_frames`) com recuperação punível; também permite *Substitution Escape* em *hitstun* mediante alto custo de `stamina`.
 - **Projéteis 3D, Triggers Declarativos & Colisões Determinísticas:**
   - Array fixo no `GameState` (`projectiles: [Projectile; 8]`, zero alocações dinâmicas), com detecção contínua *swept capsule* vs. hurtbox, choque entre projéteis e contenção na `Arena2D`.

@@ -237,3 +237,42 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - Os testes antigos validavam apenas `kairos-sim` isolado (`fighter.pos` no CPU) e passavam `in_active_combat = true` diretamente ao `InputRouter`, pulando a construção da matriz GPU `SkinUniform.model` (onde `Vec4::ZERO` destruía a translação visual) e a máquina de estados real de `egui::Context` entre cliques de menu e combate ativo. Os novos testes cobrem exatamente essas fronteiras (`egui` pointer release, matriz GPU coluna 3, e `rel_yaw_deg` ao cruzar o oponente).
 - **Dívidas técnicas remanescentes (fora do escopo deste hotfix):**
   - Integração real de áudio (`kira`/`rodio`), suporte a textura `portrait` PNG e texturas difusas dos `.glb`, conversão real de `.fbx` em host com Blender 4.x+, e unificação visual das janelas técnicas `F3`/`F4` em `ui_screens.rs`.
+
+---
+
+## [2026-11-30] — Prompt 10: Identidade de Combate KAIROS + Áudio Procedural (`cpal`) + `import-fighter` Interativo
+
+### 1. O que foi feito
+
+1. **Identidade de Combate Assinatura KAIROS (`crates/kairos-sim/src/{input,state,sim,lib}.rs`, `mods/base/`, `mods/template/`):**
+   - **Snap-Step (`12–16f`):** Refinado o *Dash* direcional para envoltória explosiva em duas fases (`I48F16`) com parada limpa sem patinar ao encerrar (`dash_duration_frames` ajustado para `14`/`12`/`13`).
+   - **Magnetismo + Per-Hit Lunge:** Alinhamento automático e avanço curto determinístico por golpe (Hit 1 -> Hit 2 -> Hit 3, com novos gatilhos de combo `cross_slash -> guard_crusher` em Kuro e `cyclone_combo -> shatter_palm` em Kaze) dentro de `ENGAGEMENT_RADIUS = 3.25` e `MAX_LUNGE_GAP = 0.90`.
+   - **Postura (*Stagger*) & Perfect Parry (5 frames):** Campos `posture`, `guard_frames` e `kairos_meter` (`0..=100`, hasheados no BLAKE3 de `GameState`); defesa nos primeiros `5` frames dispara `SimEventKind::PerfectParry` com zero dano/chip/postura/pushback, `+35` na barra Kairós e punição limpa; defesas tardias acumulam `posture` até `GuardBreak`.
+   - **Kairós Cancel Universal:** Bit `RawInput::KAIROS_CANCEL = 1 << 11` (subiu `RawInput`/`CleanInput` para `u32` e `InputBuffer` para `7` *slots* preservando GGRS e `.krep`) disparando Cancelamento Ofensivo (`50`), *Guard Push* Defensivo (`50`) ou *Snap-Step* Neutro (`25`) via `SimEventKind::KairosCancel`.
+2. **Apresentação, Câmera Híbrida, Animação & HUD (`crates/kairos-render/`, `crates/kairos-app/`, `locales/`):**
+   - **Câmera Híbrida estilo Armored Core VI (`camera.rs`, `input_router.rs`):** Preserva órbita 360° contínua no mouse sem bloqueio de ponteiro e aplica distância de braço dinâmica (`3.05m..4.75m`) + *soft lock-on* reativado por padrão com recuo suave após `0.30s` de ociosidade do mouse (amortecido abaixo de `1.25m`).
+   - **Crossfade Pose-a-Pose (`skinned.rs`):** Interpolação `Vec3::lerp` / `Quat::slerp` de `0.07s` (`POSE_BLEND_DURATION_SECS`) por junta em transições de clipe.
+   - **VFX em Camadas, Impact Frames & HUD (`vfx.rs`, `post_shader.wgsl`, `ui_screens.rs`, `settings.rs`):** Raios em X + onda diamante para `PerfectParry`, ondas octogonais para `KairosCancel`, fila `impact_frame_queue` (`PostUniform.params.w`) configurável em `Configurações -> Interface`, tecla configurável `ControlAction::KairosCancel` (`Q`), barras de **Postura** e **Kairós** (2 segmentos com marcação de 25%/50%) e badge transiente localizado (`en`/`pt-BR`/`es`).
+3. **Motor de Áudio Procedural Nativo (`crates/kairos-app/src/audio.rs` + `cpal = "0.18.2"`):**
+   - Síntese em memória a `44.1 kHz` de todos os 10 SFX industriais/brutalistas (`sfx_whoosh`, `sfx_hit_light`, `sfx_hit_heavy`, `sfx_block`, `sfx_perfect_parry`, `sfx_guard_break`, `sfx_snap_step`, `sfx_kairos_cancel`, `sfx_ui_hover`, `sfx_ui_confirm`) com mixador polifônico de 16 vozes, limitador `tanh`, suporte a `mute_unfocused`/`AudioChannel::{Sfx, Ui}` e *fallback* silencioso quando não há dispositivo de áudio.
+   - Disparado estritamente pela fila deduplicada de `SimEvent`s + navegação/confirmação de menus.
+4. **Pipeline `import-fighter` Interativo (`crates/kairos-mod/src/bin/import_fighter.rs`):**
+   - Mantém o modo CLI com flags intacto e adiciona assistente interativo no terminal (en/pt-BR/es) ao rodar sem `--fighter`/`--input`, limpando aspas/`& ` de arrastar-e-soltar no PowerShell/Explorer, auto-detectando Blender 4.x no Windows, criando arquivos iniciais de `mods/template` para novos IDs e pausando no ENTER ao final.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **98 testes passaram, 0 falhas, 0 warnings** (`kairos-app`: 22 unit [incl. 2 de síntese/mixer `audio`] + 2 `ggrs_synctest` + 8 `input_gameplay` + 1 `wasm_rollback`; `kairos-math`: 9; `kairos-mod`: 17 lib + 2 bin `import_fighter`; `kairos-net`: 6 unit + 2 `webrtc_loopback`; `kairos-render`: 9 [incl. câmera híbrida e crossfade 70ms]; `kairos-signal`: 2; `kairos-sim`: 18 [incl. 4 novos testes de Snap-Step, Lunge, Postura/Perfect Parry e Kairós Cancel]).
+- **Determinismo headless (`--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=137, blake3=75b2bd5c86b2c71acaae80ebfb506495f76fe7fa0231ceb6b85205d97b2cf235` (100% idêntico).
+- **Auditoria anti-float (`kairos-math`, `kairos-sim`):** zero ocorrências de `f32`, `f64`, `HashMap`, `std::time` ou RNG não-determinístico em código executável.
+- **Smoke tests & Site:**
+  - `import-fighter` interativo via pipe em pasta temporária (`--lang pt-BR` com `& "<glb>"`): importou `ronin`, gerou `baked_motion.bin` + `stats.toml`, resolveu `24/24` faixas e saiu com código `0`.
+  - GUI nativa `kairos-app.exe` (2s): `GUI_ALIVE=True EXIT_CHECK_DONE`, zero panics na inicialização `wgpu`/`egui`/`cpal`.
+  - `npm --prefix site run typecheck` e `npm --prefix site run build`: **SSG verde** (`/en`, `/pt-BR`, `/es` gerados sem erros).
+
+### 3. Opinião técnica honesta
+
+- **Qualidade estrutural:** A separação entre estado determinístico (`kairos-sim`) e apresentação reativa via `SimEvent`s deduplicados manteve 100% do rollback GGRS e WebRTC funcionando mesmo após ampliar `RawInput`/`CleanInput` para `u32` e inserir Postura, Parry e Kairós Cancel. O sintetizador `cpal` em memória eliminou dependências externas binárias (`.wav`/`.ogg`) sem adicionar latência perceptível.
+- **Dívidas técnicas remanescentes antes da Fase 4:**
+  - **Música (BGM) e retratos PNG:** O canal `AudioChannel::Bgm` já regula ganho nas configurações, mas ainda não há sintetizador/loop musical dedicado de arena e menu; retratos `.png` em `profile.toml` e texturas difusas de `.glb` PBR também seguem pendentes.
+  - **Cobertura interativa de UI `F3`/`F4`:** As janelas técnicas `F3` (Replay) e `F4` (Online Lobby) ainda usam widgets `egui::Window` em vez de estilização unificada via `ui.painter()`/`ui_screens.rs`.
+  - **Conversão `.fbx` end-to-end:** Validada com mocks/caminhos e script `tools/mixamo_to_glb.py`, mas este ambiente CI/Windows não possui Blender instalado localmente para executar conversão real `.fbx -> .glb` no teste automático.

@@ -8,8 +8,8 @@
 
 ## Core Architectural Laws
 
-1. **Zero Floating-Point in Simulation:** `kairos-math` and `kairos-sim` contain zero `f32`, `f64`, `std::time`, `HashMap`, or non-deterministic RNG. All movement, acceleration, dashes, air physics, projectiles, and `Capsule3D` swept collisions run in fixed-point `I48F16` at a locked **60 Hz** tick rate.
-2. **Decoupled Render & Hardware Acceleration:** Rendering (`kairos-render`) runs at `60`, `120`, `144`, or `Unlimited` FPS with `VSync` toggle, exponential render-only smoothing, multi-band Cel-Shading, inverted-hull Toon outlines, Bayer proximity dithering, screen-space post-filters, and geometric 3D combat VFX without ever touching `GameState`.
+1. **Zero Floating-Point in Simulation:** `kairos-math` and `kairos-sim` contain zero `f32`, `f64`, `std::time`, `HashMap`, or non-deterministic RNG. All 360° movement, **Snap-Step** dashes (`12–16f`), melee magnetism + **Per-Hit Lunge**, **Posture** (*Stagger*) + 5-frame **Perfect Parry**, universal **Kairós Cancel** (Offensive / Defensive / Neutral), air physics, projectiles, and `Capsule3D` swept collisions run in fixed-point `I48F16` at a locked **60 Hz** tick rate.
+2. **Decoupled Render & Procedural Audio:** Rendering (`kairos-render`) runs at `60`, `120`, `144`, or `Unlimited` FPS with `VSync` toggle, an **Armored Core VI** hybrid camera (continuous 360° mouse orbit + smooth duel framing lock-on), `70ms` skeletal pose-to-pose `slerp` crossfading, multi-band Cel-Shading, inverted-hull Toon outlines, Bayer proximity dithering, **Impact Frames** & geometric 3D VFX (`PerfectParry`, `KairosCancel`), and native procedural SFX synthesis (`cpal`, zero external `.wav`/`.ogg` files) triggered exclusively by deduplicated `SimEvent`s without touching `GameState`.
 3. **Flat Rollback-Safe State:** `GameState` is `Clone`-able without heap pointers; mod runtime state lives inside fixed `custom_data: [u8; 4096]` per fighter.
 4. **Logic Mods vs. Client Presentation:** Only deterministic gameplay mods (`type = "logic"`, excluding `locales/`, `profile.toml`, `visuals.toml`, `settings.toml`, and `controls.toml`) contribute to the pre-match **BLAKE3 handshake** in `kairos-net`.
 5. **Full Internationalization (`en`, `pt-BR`, `es`):** All user-facing text in the engine (`locales/`), mods (`mods/*/locales/`), and landing site (`site/src/locales/`) supports English, Brazilian Portuguese, and Spanish with automatic `en` fallback.
@@ -49,12 +49,13 @@ Two balanced archetypes ship in [`mods/base/`](mods/base) alongside [`mods/templ
 | Guard / Heavy (configurable RMB mode) | **Right Mouse Button (`RMB`)** or `K` | R1 / RB |
 | Lock-On Toggle / Recenter | **Middle Mouse Button (`MMB`)** or `Tab` | — |
 | Jump | `Space` | South / Face Down |
-| Homing / Directional Dash | `Left Shift` | L1 / LB |
+| Homing / Directional Snap-Step Dash | `Left Shift` | L1 / LB |
 | Dodge / Substitution Escape | `E` or `C` | East / Face Right |
+| Kairós Cancel (Offense / Guard Push / Step) | `Q` | L2 / LT |
 | Guard Breaker (`Z`) / Projectile (`X`) / Specials (`V`) | `Z`, `X`, `V` | Triggers / North |
 | Pause / Menus | `Esc` | Start |
 
-Technical overlays (local / offline): `F1` In-Game Editor (moves, stats, 3D capsules, **Visuals & Shaders**), `F2` Training Mode, `F3` Replay Player & Takeover, `F4` Online P2P Lobby, `F10` Fighter Select.
+Technical overlays (local / offline): `F1` In-Game Editor (moves, stats, 3D capsules, **Visuals & Shaders**), `F2` Training Mode, `F3` Replay Player & Takeover, `F4` Online P2P Lobby, `F10` Fighter Select, `F12` Live Telemetry Overlay.
 
 ---
 

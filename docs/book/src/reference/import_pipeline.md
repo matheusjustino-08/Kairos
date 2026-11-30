@@ -2,6 +2,16 @@
 
 KAIROS supports importing external 3D humanoid rigs and animation packs (Mixamo, Quaternius, KayKit, or custom `.glb`/`.fbx` exports) with a single command via `import-fighter` and headless Blender script [`tools/mixamo_to_glb.py`](../../../../tools/mixamo_to_glb.py).
 
+## Interactive Wizard Mode (Recommended on Windows)
+
+Running `import-fighter` without `--fighter` / `--input` (or double-clicking `import-fighter.exe` in Windows Explorer) launches the localized interactive wizard (`en`, `pt-BR`, `es`):
+
+1. Prompts for the target Fighter ID (e.g. `ronin`), automatically scaffolding missing `stats.toml`, `triggers.toml`, `profile.toml`, `moves/`, and `locales/` from [`mods/template/`](../../../../mods/template) if it is a new fighter.
+2. Prompts for the `.glb`, `.gltf`, or `.fbx` path (automatically strips surrounding quotes and PowerShell drag-and-drop `& ` prefixes).
+3. Prompts for an optional extra `.fbx` animation folder (`Enter` to skip).
+4. Auto-detects `blender.exe` on Windows (`BLENDER_BIN`, `PATH`, or `C:\Program Files\Blender Foundation\Blender 4.x`) when `.fbx`/`.gltf`/`--anims` conversion is required.
+5. Prints the full geometry + 24-track animation report and waits for `Enter` before exiting.
+
 ## CLI Usage
 
 ```powershell
