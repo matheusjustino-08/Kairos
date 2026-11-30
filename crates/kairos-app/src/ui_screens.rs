@@ -191,6 +191,7 @@ pub struct UiFlowState {
     pub hud_callout_key: Option<&'static str>,
     pub hud_callout_player: usize,
     pub hud_callout_timer: f32,
+    pub cam_soft_lock: bool,
     pub pending_actions: Vec<UiScreenAction>,
 }
 
@@ -218,6 +219,7 @@ impl Default for UiFlowState {
             hud_callout_key: None,
             hud_callout_player: 0,
             hud_callout_timer: 0.0,
+            cam_soft_lock: true,
             pending_actions: Vec::new(),
         }
     }
@@ -1861,8 +1863,20 @@ impl UiFlowState {
                     );
                 }
 
-                // Subtle bottom pause hint
+                // Subtle bottom pause & camera-mode hints
                 if settings.hud.show_footer_hints {
+                    let cam_key = if self.cam_soft_lock {
+                        "hud.cam_soft_lock"
+                    } else {
+                        "hud.cam_free_360"
+                    };
+                    painter.text(
+                        Pos2::new(screen.max.x - 24.0, screen.max.y - 32.0),
+                        Align2::RIGHT_BOTTOM,
+                        i18n.get(locale, cam_key),
+                        font_mono(10.0),
+                        with_alpha(STAMINA_CYAN, 200),
+                    );
                     painter.text(
                         Pos2::new(screen.max.x - 24.0, screen.max.y - 16.0),
                         Align2::RIGHT_BOTTOM,
@@ -2849,27 +2863,7 @@ impl UiFlowState {
                         controls_dirty = true;
                     }
 
-                    let (d, h) = draw_stepper_row(
-                        ui,
-                        "sc_rmb",
-                        Rect::from_min_size(
-                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top + 40.0),
-                            Vec2::new(half_w, top_h),
-                        ),
-                        i18n.get(locale, "controls.rmb_mode"),
-                        i18n.get(locale, controls.rmb_mode.i18n_key()),
-                        row_cursor == 2,
-                        accent,
-                    );
-                    if h {
-                        row_cursor = 2;
-                    }
-                    if d != 0 {
-                        controls.rmb_mode = controls.rmb_mode.toggle();
-                        controls_dirty = true;
-                    }
-
-                    let bind_top = body_top + 84.0;
+                    let bind_top = body_top + 82.0;
                     let bind_h = 30.0;
                     let bind_step = 34.0;
                     for (idx, act) in ControlAction::ALL.iter().enumerate() {
@@ -2893,11 +2887,11 @@ impl UiFlowState {
                             i18n.get(locale, act.i18n_key()),
                             &lbl,
                             is_await,
-                            row_cursor == idx + 3,
+                            row_cursor == idx + 2,
                             accent,
                         );
                         if h {
-                            row_cursor = idx + 3;
+                            row_cursor = idx + 2;
                         }
                         if c {
                             awaiting_rebind = Some(*act);
@@ -2980,7 +2974,7 @@ const fn settings_tab_row_count(tab: usize) -> usize {
         0 => 5,
         1 => 5,
         2 => 5,
-        _ => 18,
+        _ => 14,
     }
 }
 
@@ -3164,5 +3158,30 @@ mod tests {
         state.fighters[0].hp = 1000;
         flow.update_visuals(1.0 / 60.0, &state, 1000.0, 1000.0);
         assert!((flow.p1_hp_trail - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn all_locales_format_hud_victory_strings_without_unexpanded_placeholders() {
+        let i18n = I18n::load_default().expect("locales");
+        for loc in Locale::ALL {
+            let score = i18n.format(
+                loc,
+                "hud.final_score",
+                &[("p1_rounds", "2"), ("p2_rounds", "1")],
+            );
+            assert!(
+                !score.contains('{') && !score.contains('}'),
+                "unexpanded placeholder in hud.final_score for {:?}: {score}",
+                loc
+            );
+            assert!(score.contains('2') && score.contains('1'));
+
+            let p1w = i18n.format(loc, "hud.p1_wins", &[("fighter_name", "KURO")]);
+            let p2w = i18n.format(loc, "hud.p2_wins", &[("fighter_name", "KAZE")]);
+            let cpuw = i18n.format(loc, "hud.cpu_wins", &[("fighter_name", "KAZE")]);
+            for s in [&p1w, &p2w, &cpuw] {
+                assert!(!s.contains('{') && !s.contains('}'), "unexpanded placeholder: {s}");
+            }
+        }
     }
 }

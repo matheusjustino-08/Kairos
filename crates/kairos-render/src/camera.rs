@@ -14,6 +14,37 @@ pub fn vec3_fix_to_glam(v: Vec3Fix) -> Vec3 {
     Vec3::new(fix_to_f32(v.x), fix_to_f32(v.y), fix_to_f32(v.z))
 }
 
+/// Visual-only sub-frame interpolation payload computed outside `kairos-sim` from
+/// previous and current simulation frames (`alpha = accumulator / FIXED_DT`).
+#[derive(Copy, Clone, Debug)]
+pub struct RenderInterp {
+    pub alpha: f32,
+    pub fighter_pos: [Vec3; 2],
+    pub fighter_yaw: [f32; 2],
+}
+
+impl RenderInterp {
+    pub fn from_state(state: &GameState) -> Self {
+        let yaw_of = |f: &kairos_sim::Fighter| {
+            let fx = fix_to_f32(f.facing.x);
+            let fz = fix_to_f32(f.facing.z);
+            if fx * fx + fz * fz > 1e-6 {
+                fz.atan2(fx)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            alpha: 1.0,
+            fighter_pos: [
+                vec3_fix_to_glam(state.fighters[0].pos),
+                vec3_fix_to_glam(state.fighters[1].pos),
+            ],
+            fighter_yaw: [yaw_of(&state.fighters[0]), yaw_of(&state.fighters[1])],
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum CameraMode {
     /// Local Behind-the-Shoulder 3D Arena Fighter camera (P1 sees behind P1; P2 sees behind P2).
@@ -65,14 +96,14 @@ impl ArenaCamera {
             user_yaw_offset_rad: 0.0,
             user_pitch_offset_rad: 0.0,
             world_yaw_rad: None,
-            world_pitch_rad: 12.0_f32.to_radians(),
-            lock_on_assist: false,
+            world_pitch_rad: 18.0_f32.to_radians(),
+            lock_on_assist: true,
             shake_trauma: 0.0,
             shake_scale: 1.0,
             dramatic_zoom_timer: 0.0,
             smoothed_eye: None,
             smoothed_target: None,
-            smoothed_arm_dist: 3.65,
+            smoothed_arm_dist: 4.5,
             smoothed_fov_deg: 52.0,
             shake_phase: 0.0,
         }
@@ -97,22 +128,40 @@ impl ArenaCamera {
         aspect: f32,
         dt: f32,
     ) -> (Mat4, Vec3) {
+        self.update_and_view_proj_interpolated(
+            state,
+            RenderInterp::from_state(state),
+            aspect,
+            dt,
+        )
+    }
+
+    pub fn update_and_view_proj_interpolated(
+        &mut self,
+        state: &GameState,
+        interp: RenderInterp,
+        aspect: f32,
+        dt: f32,
+    ) -> (Mat4, Vec3) {
         let dt = dt.clamp(1.0 / 240.0, 0.05);
         let (desired_eye, desired_target) = match self.mode {
             CameraMode::BehindShoulder { player_index } => {
                 let idx = player_index.min(1);
-                let me = vec3_fix_to_glam(state.fighters[idx].pos);
-                let opp = vec3_fix_to_glam(state.fighters[1 - idx].pos);
+                let me = interp.fighter_pos[idx];
+                let opp = interp.fighter_pos[1 - idx];
 
                 if let Some(world_yaw) = self.world_yaw_rad {
                     let (sy, cy) = world_yaw.sin_cos();
                     let cam_fwd = Vec3::new(cy, 0.0, sy).normalize_or(Vec3::X);
                     let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
-                    let pitch = self
-                        .world_pitch_rad
-                        .clamp((-20.0_f32).to_radians(), 55.0_f32.to_radians());
-                    let duel_dist = (opp - me).length();
-                    let desired_arm_dist = (2.95 + duel_dist * 0.22).clamp(3.05, 4.75);
+                    let duel_dist = Vec2_dist_xz(me, opp);
+                    let dist_t = ((duel_dist - 1.2) / (7.5 - 1.2)).clamp(0.0, 1.0);
+
+                    let desired_arm_dist = if self.lock_on_assist {
+                        4.2 + dist_t * (6.2 - 4.2)
+                    } else {
+                        (3.6 + dist_t * 1.4).clamp(3.6, 5.0)
+                    };
                     if self.smoothed_eye.is_none() {
                         self.smoothed_arm_dist = desired_arm_dist;
                     } else {
@@ -121,56 +170,66 @@ impl ArenaCamera {
                             (desired_arm_dist - self.smoothed_arm_dist) * dist_alpha;
                     }
                     let arm_dist = self.smoothed_arm_dist;
+
+                    let pitch = if self.lock_on_assist {
+                        let duel_base_deg = 22.0 - dist_t * 8.0; // +22° close melee -> +14° far range
+                        let offset_deg = self.user_pitch_offset_rad.to_degrees().clamp(-12.0, 12.0);
+                        (duel_base_deg + offset_deg)
+                            .clamp(6.0, 38.0)
+                            .to_radians()
+                    } else {
+                        self.world_pitch_rad
+                            .clamp((-20.0_f32).to_radians(), 55.0_f32.to_radians())
+                    };
+
                     let horiz_dist = arm_dist * pitch.cos();
-                    let pivot = me + Vec3::new(0.0, 1.38, 0.0) + cam_right * 0.55;
-                    let eye_y = (pivot.y + arm_dist * pitch.sin()).max(0.35);
+                    let pivot = me + Vec3::new(0.0, 1.38, 0.0) + cam_right * 0.45;
+                    let eye_y = (pivot.y + arm_dist * pitch.sin()).max(0.60);
                     let eye = Vec3::new(
                         pivot.x - cam_fwd.x * horiz_dist,
                         eye_y,
                         pivot.z - cam_fwd.z * horiz_dist,
                     );
-                    let look_dist = 4.5;
-                    let free_target = pivot
-                        + Vec3::new(
-                            cam_fwd.x * look_dist * pitch.cos(),
-                            -look_dist * pitch.sin() * 0.55,
-                            cam_fwd.z * look_dist * pitch.cos(),
-                        );
+
                     let target = if self.lock_on_assist {
-                        let to_opp = Vec3::new(opp.x - me.x, 0.0, opp.z - me.z)
-                            .normalize_or(cam_fwd);
-                        let front_alignment = cam_fwd.dot(to_opp).clamp(0.0, 1.0);
-                        let duel_focus = me.lerp(opp, 0.60) + Vec3::new(0.0, 1.18, 0.0);
-                        free_target.lerp(duel_focus, 0.28 + 0.34 * front_alignment)
+                        me.lerp(opp, 0.62) + Vec3::Y * 1.15
                     } else {
-                        free_target
+                        let look_dist = 4.8;
+                        pivot
+                            + Vec3::new(
+                                cam_fwd.x * look_dist * pitch.cos(),
+                                -look_dist * pitch.sin() * 0.55,
+                                cam_fwd.z * look_dist * pitch.cos(),
+                            )
                     };
                     (eye, target)
                 } else {
                     let mut lock_dir = Vec3::new(opp.x - me.x, 0.0, opp.z - me.z);
                     if lock_dir.length_squared() < 1e-4 {
-                        let f = vec3_fix_to_glam(state.fighters[idx].facing);
-                        lock_dir = Vec3::new(f.x, 0.0, f.z).normalize_or(Vec3::X);
+                        let yaw = interp.fighter_yaw[idx];
+                        lock_dir = Vec3::new(yaw.cos(), 0.0, yaw.sin()).normalize_or(Vec3::X);
                     } else {
                         lock_dir = lock_dir.normalize();
                     }
+                    let duel_dist = Vec2_dist_xz(me, opp);
+                    let dist_t = ((duel_dist - 1.2) / (7.5 - 1.2)).clamp(0.0, 1.0);
+                    let arm_dist = 4.2 + dist_t * (6.2 - 4.2);
+                    let base_pitch = (22.0 - dist_t * 8.0).to_radians();
                     let shoulder_right = Vec3::new(-lock_dir.z, 0.0, lock_dir.x);
                     let (sy, cy) = self.user_yaw_offset_rad.sin_cos();
                     let cam_fwd = (lock_dir * cy + shoulder_right * sy).normalize_or(lock_dir);
                     let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
-                    let pitch_y = self.user_pitch_offset_rad.sin() * 2.1;
+                    let pitch = (base_pitch + self.user_pitch_offset_rad.clamp(-0.21, 0.21))
+                        .clamp(0.10, 0.65);
 
-                    // Behind local fighter's right shoulder, orbited cleanly by mouse look offsets.
-                    let eye = me - cam_fwd * 3.45
-                        + cam_right * 0.72
-                        + Vec3::new(0.0, (2.05 + pitch_y).clamp(0.85, 3.6), 0.0);
-                    let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
-                    let free_focus =
-                        me + cam_fwd * 3.4 + Vec3::new(0.0, 1.25 - pitch_y * 0.35, 0.0);
-                    let free_weight = (self.user_yaw_offset_rad.abs() / 0.85).clamp(0.0, 1.0);
-                    let me_focus = me + Vec3::new(0.0, 1.35, 0.0);
-                    let locked_target = me_focus.lerp(opp_focus, 0.62);
-                    let target = locked_target.lerp(free_focus, free_weight * 0.65);
+                    let pivot = me + Vec3::new(0.0, 1.38, 0.0) + cam_right * 0.45;
+                    let horiz_dist = arm_dist * pitch.cos();
+                    let eye = Vec3::new(
+                        pivot.x - cam_fwd.x * horiz_dist,
+                        (pivot.y + arm_dist * pitch.sin()).max(0.60),
+                        pivot.z - cam_fwd.z * horiz_dist,
+                    );
+                    let target = me.lerp(opp, 0.62) + Vec3::Y * 1.15;
                     (eye, target)
                 }
             }
@@ -179,8 +238,8 @@ impl ArenaCamera {
                 pitch_rad,
                 distance,
             } => {
-                let p1 = vec3_fix_to_glam(state.fighters[0].pos);
-                let p2 = vec3_fix_to_glam(state.fighters[1].pos);
+                let p1 = interp.fighter_pos[0];
+                let p2 = interp.fighter_pos[1];
                 let mid = (p1 + p2) * 0.5 + Vec3::new(0.0, 1.1, 0.0);
                 let dist = distance.clamp(2.5, 16.0);
                 let pitch = pitch_rad.clamp(-1.1, 1.1);
@@ -188,15 +247,15 @@ impl ArenaCamera {
                 let eye = mid
                     + Vec3::new(
                         yaw_rad.cos() * cos_p * dist,
-                        pitch.sin() * dist + 1.2,
+                        (pitch.sin() * dist + 1.2).max(0.60 - mid.y),
                         yaw_rad.sin() * cos_p * dist,
                     );
-                (eye, mid)
+                (Vec3::new(eye.x, eye.y.max(0.60), eye.z), mid)
             }
         };
 
-        let alpha_eye = (1.0 - (-13.5 * dt).exp()).clamp(0.0, 1.0);
-        let alpha_tgt = (1.0 - (-16.0 * dt).exp()).clamp(0.0, 1.0);
+        let alpha_eye = (1.0 - (-14.0 * dt).exp()).clamp(0.0, 1.0);
+        let alpha_tgt = (1.0 - (-16.5 * dt).exp()).clamp(0.0, 1.0);
         let (mut eye, mut target) = match (self.smoothed_eye, self.smoothed_target) {
             (Some(pe), Some(pt)) => (
                 pe.lerp(desired_eye, alpha_eye),
@@ -204,6 +263,7 @@ impl ArenaCamera {
             ),
             _ => (desired_eye, desired_target),
         };
+        eye.y = eye.y.max(0.60);
         self.smoothed_eye = Some(eye);
         self.smoothed_target = Some(target);
 
@@ -238,6 +298,7 @@ impl ArenaCamera {
                 (self.shake_phase * 0.83).cos() * mag,
             );
             eye += offset;
+            eye.y = eye.y.max(0.60);
             target += offset * 0.6;
             self.shake_trauma = (self.shake_trauma - dt * 2.8).max(0.0);
         }
@@ -259,6 +320,14 @@ impl ArenaCamera {
     }
 }
 
+#[inline]
+#[allow(non_snake_case)]
+fn Vec2_dist_xz(a: Vec3, b: Vec3) -> f32 {
+    let dx = a.x - b.x;
+    let dz = a.z - b.z;
+    (dx * dx + dz * dz).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +345,7 @@ mod tests {
 
         cam.world_yaw_rad = Some(0.0);
         cam.world_pitch_rad = 12.0_f32.to_radians();
+        cam.lock_on_assist = false;
         cam.snap();
         let (vp0, eye0) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
 
@@ -289,7 +359,7 @@ mod tests {
         cam.world_pitch_rad = (-85.0_f32).to_radians();
         cam.snap();
         let (_, eye_low) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
-        assert!(eye_low.y >= 0.35);
+        assert!(eye_low.y >= 0.60);
 
         cam.world_pitch_rad = 89.0_f32.to_radians();
         cam.snap();

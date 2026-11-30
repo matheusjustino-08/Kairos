@@ -8,7 +8,9 @@ use crate::wireframe::LineVertex;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum BurstKind {
+    WhiffArc,
     CleanHit,
+    HeavyHit,
     Blocked,
     PerfectParry,
     GuardBreak,
@@ -64,11 +66,22 @@ impl VfxSystem {
         for evt in events {
             let pos = vec3_fix_to_glam(evt.pos);
             match evt.kind {
-                SimEventKind::AttackHit { .. } => self.bursts.push(ImpactBurst {
-                    pos,
-                    kind: BurstKind::CleanHit,
+                SimEventKind::AttackStarted { .. } => self.bursts.push(ImpactBurst {
+                    pos: pos + Vec3::new(0.0, 1.05, 0.0),
+                    kind: BurstKind::WhiffArc,
                     age: 0.0,
-                    lifetime: 0.28,
+                    lifetime: 0.12,
+                    seed: evt.seq,
+                }),
+                SimEventKind::AttackHit { damage, .. } => self.bursts.push(ImpactBurst {
+                    pos,
+                    kind: if damage >= 110 {
+                        BurstKind::HeavyHit
+                    } else {
+                        BurstKind::CleanHit
+                    },
+                    age: 0.0,
+                    lifetime: if damage >= 110 { 0.34 } else { 0.26 },
                     seed: evt.seq,
                 }),
                 SimEventKind::AttackBlocked { .. } => self.bursts.push(ImpactBurst {
@@ -159,12 +172,26 @@ impl VfxSystem {
             let t = (b.age / b.lifetime).clamp(0.0, 1.0);
             let alpha = 1.0 - t;
             match b.kind {
+                BurstKind::WhiffArc => {
+                    let r = 0.28 + t * 0.42;
+                    let col = [0.86, 0.90, 0.96, alpha * 0.55];
+                    push_ring(out, b.pos, r, 6, col);
+                }
                 BurstKind::CleanHit => {
                     let r = 0.22 + t * 0.95;
                     let col = [1.0, 0.82 - t * 0.45, 0.20, alpha];
                     push_ring(out, b.pos, r, 10, col);
                     let rays = ((8.0 * self.density).round() as usize).max(4);
                     push_radial_sparks(out, b.pos, 0.15, 0.35 + t * 0.95, rays, b.seed, col);
+                }
+                BurstKind::HeavyHit => {
+                    let r = 0.28 + t * 1.35;
+                    let col1 = [1.0, 0.26, 0.18, alpha];
+                    let col2 = [1.0, 0.86, 0.32, alpha];
+                    push_ring(out, b.pos, r, 12, col1);
+                    push_ring(out, b.pos + Vec3::Y * 0.06, r * 0.68, 8, col2);
+                    let rays = ((12.0 * self.density).round() as usize).max(6);
+                    push_radial_sparks(out, b.pos, 0.18, 0.45 + t * 1.25, rays, b.seed, col2);
                 }
                 BurstKind::Blocked => {
                     let r = 0.25 + t * 0.65;

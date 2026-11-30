@@ -365,6 +365,8 @@ pub struct Fighter {
     pub guard_frames: u16,
     pub kairos_meter: i32,
     pub grounded: bool,
+    pub air_dashes_used: u8,
+    pub dash_cooldown_frames: u16,
     pub state: FighterState,
     pub tracking_locked: bool,
     pub input_buffer: InputBuffer,
@@ -385,6 +387,8 @@ impl Fighter {
             guard_frames: 0,
             kairos_meter: 0,
             grounded: true,
+            air_dashes_used: 0,
+            dash_cooldown_frames: 0,
             state: FighterState::Idle,
             tracking_locked: false,
             input_buffer: InputBuffer::new(),
@@ -394,10 +398,15 @@ impl Fighter {
 
     #[inline]
     pub fn is_invulnerable(&self, stats: &FighterSimStats) -> bool {
-        matches!(
-            self.state,
-            FighterState::Dodge { elapsed, .. } if elapsed < stats.dodge_invuln_frames
-        )
+        match self.state {
+            FighterState::Dodge { elapsed, .. } => elapsed < stats.dodge_invuln_frames,
+            FighterState::Dash {
+                elapsed,
+                homing: false,
+                ..
+            } => elapsed < 3,
+            _ => false,
+        }
     }
 
     /// Vertical pushbox capsule in 3D space (respects jumping height `self.pos.y`).
@@ -458,7 +467,8 @@ impl Fighter {
         hasher.update(&self.posture.to_le_bytes());
         hasher.update(&self.guard_frames.to_le_bytes());
         hasher.update(&self.kairos_meter.to_le_bytes());
-        hasher.update(&[self.grounded as u8]);
+        hasher.update(&[self.grounded as u8, self.air_dashes_used]);
+        hasher.update(&self.dash_cooldown_frames.to_le_bytes());
         self.state.hash_into(hasher);
         hasher.update(&[self.tracking_locked as u8]);
         self.input_buffer.hash_into(hasher);

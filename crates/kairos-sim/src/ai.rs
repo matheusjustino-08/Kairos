@@ -51,6 +51,18 @@ pub enum CpuFsmState {
     Defense,
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum CpuIntent {
+    #[default]
+    Approach,
+    StrafeLeft,
+    StrafeRight,
+    Retreat,
+    GuardHold,
+    ComboAttempt,
+    Pause,
+}
+
 #[derive(Copy, Clone, Debug)]
 struct DifficultyProfile {
     reaction_delay_frames: u16,
@@ -61,14 +73,18 @@ struct DifficultyProfile {
 }
 
 /// Deterministic finite-state-machine AI opponent operating strictly in integers and fixed-point.
+/// Uses human-like 15–35 frame commitment windows, real reaction delays, breathers, and >=90f
+/// projectile spacing cooldowns.
 #[derive(Clone, Debug)]
 pub struct CpuController {
     pub player_idx: u8,
     pub difficulty: CpuDifficulty,
     pub fsm: CpuFsmState,
-    state_timer: u16,
+    pub intent: CpuIntent,
+    intent_timer: u16,
     threat_seen_frames: u16,
-    strafe_right: bool,
+    projectile_cooldown: u16,
+    was_under_pressure: bool,
     combo_hits_left: u8,
     parry_drop_frame: bool,
     pub prefer_zoner: bool,
@@ -80,9 +96,15 @@ impl CpuController {
             player_idx: player_idx.min(1),
             difficulty,
             fsm: CpuFsmState::Approach,
-            state_timer: 0,
+            intent: if player_idx == 0 {
+                CpuIntent::Approach
+            } else {
+                CpuIntent::StrafeLeft
+            },
+            intent_timer: 0,
             threat_seen_frames: 0,
-            strafe_right: player_idx == 0,
+            projectile_cooldown: 0,
+            was_under_pressure: false,
             combo_hits_left: 0,
             parry_drop_frame: false,
             prefer_zoner,
@@ -91,10 +113,29 @@ impl CpuController {
 
     pub fn reset(&mut self) {
         self.fsm = CpuFsmState::Approach;
-        self.state_timer = 0;
+        self.intent = CpuIntent::Approach;
+        self.intent_timer = 0;
         self.threat_seen_frames = 0;
+        self.projectile_cooldown = 0;
+        self.was_under_pressure = false;
         self.combo_hits_left = 0;
         self.parry_drop_frame = false;
+    }
+
+    fn commit_intent(&mut self, intent: CpuIntent, seed: u64, frame: u32, salt: u64) {
+        self.intent = intent;
+        self.intent_timer = match intent {
+            CpuIntent::Pause => 15 + (det_rand(seed, frame, salt) % 8) as u16,
+            _ => 15 + (det_rand(seed, frame, salt) % 21) as u16,
+        };
+        self.fsm = match intent {
+            CpuIntent::Approach => CpuFsmState::Approach,
+            CpuIntent::StrafeLeft | CpuIntent::StrafeRight | CpuIntent::Retreat | CpuIntent::Pause => {
+                CpuFsmState::Footsies
+            }
+            CpuIntent::GuardHold => CpuFsmState::Defense,
+            CpuIntent::ComboAttempt => CpuFsmState::Offense,
+        };
     }
 
     fn profile(&self) -> DifficultyProfile {
@@ -103,7 +144,7 @@ impl CpuController {
                 reaction_delay_frames: 20,
                 parry_pct: 5,
                 kairos_cancel_pct: 10,
-                aggression_pct: 32,
+                aggression_pct: 34,
                 max_chain: 2,
             },
             CpuDifficulty::Normal => DifficultyProfile {
@@ -139,20 +180,25 @@ impl CpuController {
         let stats = &cfg.fighters[idx];
         let profile = self.profile();
 
+        if self.projectile_cooldown > 0 {
+            self.projectile_cooldown -= 1;
+        }
+        if self.intent_timer > 0 {
+            self.intent_timer -= 1;
+        }
+
         let dx = opp.pos.x - me.pos.x;
         let dz = opp.pos.z - me.pos.z;
         let dist_sq = dx * dx + dz * dz;
         let dist = dist_sq.sqrt();
 
-        let roll = |salt: u64| -> u64 {
-            let mix = state.seed
-                ^ ((state.frame as u64) << 16)
-                ^ ((idx as u64) << 8)
-                ^ ((me.hp as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
-                ^ (dx.to_bits() as u64)
-                ^ ((dz.to_bits() as u64) << 3);
-            det_rand(mix, state.frame, salt) % 100
-        };
+        let mix = state.seed
+            ^ ((state.frame as u64) << 16)
+            ^ ((idx as u64) << 8)
+            ^ ((me.hp as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            ^ (dx.to_bits() as u64)
+            ^ ((dz.to_bits() as u64) << 3);
+        let roll = |salt: u64| -> u64 { det_rand(mix, state.frame, salt) % 100 };
 
         // 1. Check incoming threats (close opponent attacks or approaching enemy projectiles).
         let (opp_attack_dangerous, opp_whiff_recovering, frames_until_active) =
@@ -200,16 +246,26 @@ impl CpuController {
             && (me.posture * 100) >= (max_guard * 60)
             && roll(11) < profile.kairos_cancel_pct
         {
+            self.commit_intent(CpuIntent::Pause, mix, state.frame, 13);
             self.fsm = CpuFsmState::Defense;
-            self.state_timer = 10;
             return RawInput::KAIROS_CANCEL;
         }
 
-        // Enter Defense once reaction delay has elapsed
+        if under_stun {
+            self.was_under_pressure = true;
+        } else if self.was_under_pressure {
+            self.was_under_pressure = false;
+            // Human breather after blocking/getting hit before snapping back to offense
+            self.commit_intent(CpuIntent::Pause, mix, state.frame, 17);
+        }
+
+        // Enter Defense once human reaction delay has elapsed
         if (threat_present && self.threat_seen_frames >= profile.reaction_delay_frames)
             || (matches!(me.state, FighterState::Blockstun { .. }) && threat_present)
         {
             self.fsm = CpuFsmState::Defense;
+            self.intent = CpuIntent::GuardHold;
+            self.intent_timer = self.intent_timer.max(15);
 
             // Attempt calibrated 5-frame Perfect Parry right before attack becomes active
             if self.parry_drop_frame {
@@ -226,35 +282,29 @@ impl CpuController {
                 return 0;
             }
 
-            // If a projectile is far enough, lateral dodge or guard
-            if proj_threat && !opp_attack_dangerous && me.stamina >= 180 && roll(29) < 35 {
-                let lat = if self.strafe_right {
-                    RawInput::MOVE_RIGHT
-                } else {
-                    RawInput::MOVE_LEFT
-                };
-                return lat | RawInput::DODGE;
+            if proj_threat && !opp_attack_dangerous && me.stamina >= stats.dash_stamina_cost && roll(29) < 30 {
+                return RawInput::MOVE_RIGHT | RawInput::DASH;
             }
             return RawInput::GUARD;
         }
 
-        // Whiff punish opening if opponent is recovering close by
-        if opp_whiff_recovering && dist <= Fix::lit("3.2") && roll(37) < (profile.aggression_pct + 15).min(98) {
-            self.fsm = CpuFsmState::Offense;
+        // Whiff punish opening if opponent is recovering close by (respects reaction window)
+        if opp_whiff_recovering
+            && dist <= Fix::lit("3.2")
+            && self.intent != CpuIntent::ComboAttempt
+            && roll(37) < profile.aggression_pct
+        {
+            self.commit_intent(CpuIntent::ComboAttempt, mix, state.frame, 39);
             self.combo_hits_left = profile.max_chain;
-            self.state_timer = 18;
-            if dist > Fix::lit("2.0") && me.stamina >= stats.dash_stamina_cost {
+            if dist > Fix::lit("2.0") && me.stamina >= stats.dash_stamina_cost && me.dash_cooldown_frames == 0 {
                 return RawInput::MOVE_FORWARD | RawInput::DASH;
             }
             return RawInput::ATTACK_LIGHT | RawInput::MOVE_FORWARD;
         }
 
-        if self.state_timer > 0 {
-            self.state_timer -= 1;
-        }
-
-        // Handle active Offense chains + Offensive Kairós Cancel
-        if self.fsm == CpuFsmState::Offense {
+        // Handle active Offense combo continuation
+        if self.intent == CpuIntent::ComboAttempt {
+            self.fsm = CpuFsmState::Offense;
             if let FighterState::Attack {
                 has_connected,
                 elapsed,
@@ -277,13 +327,16 @@ impl CpuController {
                 return RawInput::MOVE_FORWARD;
             }
 
-            if dist <= Fix::lit("2.25") && (self.combo_hits_left > 0 || self.state_timer > 0) {
-                if self.combo_hits_left == 0 {
-                    self.combo_hits_left = profile.max_chain;
-                }
+            if self.combo_hits_left == 0 && self.intent_timer == 0 {
+                // Take a natural human breather after finishing a combo commitment
+                self.commit_intent(CpuIntent::Pause, mix, state.frame, 44);
+                return 0;
+            }
+
+            if dist <= Fix::lit("2.35") && self.combo_hits_left > 0 {
                 self.combo_hits_left = self.combo_hits_left.saturating_sub(1);
                 if matches!(opp.state, FighterState::Guard | FighterState::Blockstun { .. })
-                    && roll(47) < 35
+                    && roll(47) < 38
                 {
                     return RawInput::ATTACK_GUARD_BREAK | RawInput::MOVE_FORWARD;
                 }
@@ -291,77 +344,118 @@ impl CpuController {
             }
         }
 
-        // State selection based on spacing
-        if dist > Fix::lit("4.2") {
-            self.fsm = CpuFsmState::Approach;
-            if self.state_timer == 0 {
-                self.strafe_right = (roll(53) & 1) == 0;
-                self.state_timer = 18;
-            }
-            // Zoner projectile check at range
-            let proj_chance = if self.prefer_zoner { 32 } else { 10 };
-            if me.stamina >= 350 && roll(59) < proj_chance && matches!(me.state, FighterState::Idle | FighterState::Run) {
-                return RawInput::ATTACK_PROJECTILE;
-            }
-            // Snap-Step gap close when stamina permits
-            if me.stamina >= (stats.max_stamina * 40 / 100)
-                && roll(61) < (profile.aggression_pct / 2 + 10)
-                && matches!(me.state, FighterState::Idle | FighterState::Run)
-            {
-                let diag = if self.strafe_right {
-                    RawInput::MOVE_FORWARD | RawInput::MOVE_RIGHT
-                } else {
-                    RawInput::MOVE_FORWARD | RawInput::MOVE_LEFT
-                };
-                return diag | RawInput::DASH;
-            }
-            RawInput::MOVE_FORWARD
-        } else if dist > Fix::lit("2.15") {
-            self.fsm = CpuFsmState::Footsies;
-            if self.state_timer == 0 {
-                self.strafe_right = (roll(67) & 1) == 0;
-                self.state_timer = 16;
-            }
-            let zoner_shot = if self.prefer_zoner { 26 } else { 8 };
-            if me.stamina >= 350 && roll(71) < zoner_shot && matches!(me.state, FighterState::Idle | FighterState::Run) {
-                return RawInput::ATTACK_PROJECTILE;
-            }
-            if roll(73) < (profile.aggression_pct / 2) {
-                self.fsm = CpuFsmState::Offense;
-                self.combo_hits_left = profile.max_chain;
-                self.state_timer = 22;
-                if me.stamina >= stats.dash_stamina_cost && roll(79) < 55 {
+        // Choose next committed 15-35f intent only once current timer expires (no per-frame jitter)
+        if self.intent_timer == 0 {
+            if dist > Fix::lit("4.2") {
+                if self.prefer_zoner && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(59) < 48 {
+                    self.projectile_cooldown = 95 + (roll(57) % 30) as u16;
+                    self.commit_intent(CpuIntent::Approach, mix, state.frame, 60);
+                    return RawInput::ATTACK_PROJECTILE;
+                }
+                self.commit_intent(CpuIntent::Approach, mix, state.frame, 61);
+                if !self.prefer_zoner
+                    && me.stamina >= (stats.max_stamina * 40 / 100)
+                    && me.dash_cooldown_frames == 0
+                    && matches!(me.state, FighterState::Idle | FighterState::Run)
+                    && roll(62) < 65
+                {
                     return RawInput::MOVE_FORWARD | RawInput::DASH;
                 }
-                return RawInput::MOVE_FORWARD | RawInput::ATTACK_LIGHT;
-            }
-            let lat = if self.strafe_right {
-                RawInput::MOVE_RIGHT
-            } else {
-                RawInput::MOVE_LEFT
-            };
-            if me.stamina >= (stats.max_stamina * 45 / 100) && roll(83) < 12 {
-                return lat | RawInput::DASH;
-            }
-            lat | RawInput::MOVE_FORWARD
-        } else {
-            // Inside close combat range
-            if roll(89) < profile.aggression_pct {
-                self.fsm = CpuFsmState::Offense;
-                self.combo_hits_left = profile.max_chain;
-                self.state_timer = 24;
-                if matches!(opp.state, FighterState::Guard | FighterState::Blockstun { .. })
-                    && roll(97) < 42
-                {
-                    return RawInput::ATTACK_GUARD_BREAK | RawInput::MOVE_FORWARD;
+            } else if dist > Fix::lit("2.15") {
+                if self.prefer_zoner && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(71) < 35 {
+                    self.projectile_cooldown = 95 + (roll(72) % 35) as u16;
+                    self.commit_intent(CpuIntent::Pause, mix, state.frame, 73);
+                    return RawInput::ATTACK_PROJECTILE;
                 }
-                return RawInput::ATTACK_LIGHT | RawInput::MOVE_FORWARD;
-            }
-            self.fsm = CpuFsmState::Footsies;
-            if self.strafe_right {
-                RawInput::MOVE_RIGHT
+                let r = roll(74);
+                if r < profile.aggression_pct / 2 {
+                    self.commit_intent(CpuIntent::ComboAttempt, mix, state.frame, 75);
+                    self.combo_hits_left = profile.max_chain;
+                    if !self.prefer_zoner
+                        && me.stamina >= stats.dash_stamina_cost
+                        && me.dash_cooldown_frames == 0
+                        && roll(79) < 65
+                    {
+                        return RawInput::MOVE_FORWARD | RawInput::DASH;
+                    }
+                    return RawInput::MOVE_FORWARD | RawInput::ATTACK_LIGHT;
+                } else if self.prefer_zoner && dist < Fix::lit("2.9") && r < 68 {
+                    self.commit_intent(CpuIntent::Retreat, mix, state.frame, 76);
+                } else if r < 84 {
+                    let s = if (roll(77) & 1) == 0 {
+                        CpuIntent::StrafeRight
+                    } else {
+                        CpuIntent::StrafeLeft
+                    };
+                    self.commit_intent(s, mix, state.frame, 78);
+                } else {
+                    self.commit_intent(CpuIntent::Approach, mix, state.frame, 79);
+                }
             } else {
-                RawInput::MOVE_LEFT
+                // Close range decision
+                let r = roll(89);
+                if r < profile.aggression_pct {
+                    self.commit_intent(CpuIntent::ComboAttempt, mix, state.frame, 90);
+                    self.combo_hits_left = profile.max_chain;
+                    if matches!(opp.state, FighterState::Guard | FighterState::Blockstun { .. })
+                        && roll(97) < 42
+                    {
+                        return RawInput::ATTACK_GUARD_BREAK | RawInput::MOVE_FORWARD;
+                    }
+                    return RawInput::ATTACK_LIGHT | RawInput::MOVE_FORWARD;
+                } else if self.prefer_zoner && roll(91) < 45 {
+                    self.commit_intent(CpuIntent::Retreat, mix, state.frame, 92);
+                } else if roll(93) < 65 {
+                    let s = if (roll(94) & 1) == 0 {
+                        CpuIntent::StrafeRight
+                    } else {
+                        CpuIntent::StrafeLeft
+                    };
+                    self.commit_intent(s, mix, state.frame, 95);
+                } else {
+                    self.commit_intent(CpuIntent::Pause, mix, state.frame, 96);
+                }
+            }
+        }
+
+        // Execute committed intent steadily (zero tick-to-tick direction flipping)
+        match self.intent {
+            CpuIntent::Approach => {
+                self.fsm = CpuFsmState::Approach;
+                if !self.prefer_zoner
+                    && dist > Fix::lit("3.8")
+                    && self.intent_timer == 20
+                    && me.stamina >= stats.dash_stamina_cost
+                    && me.dash_cooldown_frames == 0
+                {
+                    RawInput::MOVE_FORWARD | RawInput::DASH
+                } else {
+                    RawInput::MOVE_FORWARD
+                }
+            }
+            CpuIntent::StrafeLeft => {
+                self.fsm = CpuFsmState::Footsies;
+                RawInput::MOVE_LEFT | RawInput::MOVE_FORWARD
+            }
+            CpuIntent::StrafeRight => {
+                self.fsm = CpuFsmState::Footsies;
+                RawInput::MOVE_RIGHT | RawInput::MOVE_FORWARD
+            }
+            CpuIntent::Retreat => {
+                self.fsm = CpuFsmState::Footsies;
+                RawInput::MOVE_BACK
+            }
+            CpuIntent::GuardHold => {
+                self.fsm = CpuFsmState::Defense;
+                RawInput::GUARD
+            }
+            CpuIntent::ComboAttempt => {
+                self.fsm = CpuFsmState::Offense;
+                RawInput::MOVE_FORWARD
+            }
+            CpuIntent::Pause => {
+                self.fsm = CpuFsmState::Footsies;
+                0
             }
         }
     }

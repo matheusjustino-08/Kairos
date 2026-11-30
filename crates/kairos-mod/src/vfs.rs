@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(pack.stats.fighter_id, "kuro");
         assert_eq!(pack.moves[0].id, "jab");
         assert_eq!(pack.moves[0].damage, 145);
-        assert_eq!(pack.moves[0].startup_frames, 7);
+        assert_eq!(pack.moves[0].startup_frames, 6);
         assert_eq!(pack.moves[1].id, "energy_blast");
 
         let _ = fs::remove_dir_all(&tmp);

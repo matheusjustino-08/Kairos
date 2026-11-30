@@ -18,8 +18,9 @@ use kairos_app::training::TrainingUiAction;
 use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData};
 use kairos_mod::BaseModPack;
 use kairos_render::WireframeRenderer;
-use kairos_render::camera::CameraMode;
-use kairos_sim::SimConfig;
+use kairos_render::camera::{CameraMode, RenderInterp, fix_to_f32, vec3_fix_to_glam};
+use kairos_render::glam;
+use kairos_sim::{GameState, SimConfig};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
@@ -28,8 +29,104 @@ use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 
 const FIXED_DT: Duration = Duration::from_nanos(16_666_667);
+const FIXED_DT_SECS: f32 = 1.0 / 60.0;
+const MAX_FRAME_DT: Duration = Duration::from_millis(50);
+const MAX_SIM_STEPS_PER_FRAME: usize = 2;
 const ROLLBACK_CHECK_DISTANCE: usize = 4;
 const HOT_RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
+
+#[derive(Copy, Clone, Debug, Default)]
+struct VisualFrameSnapshots {
+    prev_pos: [glam::Vec3; 2],
+    curr_pos: [glam::Vec3; 2],
+    prev_yaw: [f32; 2],
+    curr_yaw: [f32; 2],
+    last_frame: Option<u32>,
+}
+
+impl VisualFrameSnapshots {
+    fn from_state(state: &GameState) -> Self {
+        let mut s = Self::default();
+        s.snap_to_state(state);
+        s
+    }
+
+    fn snap_to_state(&mut self, state: &GameState) {
+        let (pos, yaw) = extract_pos_yaw(state);
+        self.prev_pos = pos;
+        self.curr_pos = pos;
+        self.prev_yaw = yaw;
+        self.curr_yaw = yaw;
+        self.last_frame = Some(state.frame);
+    }
+
+    fn push_after_step(&mut self, state: &GameState) {
+        let (pos, yaw) = extract_pos_yaw(state);
+        if self.last_frame == Some(state.frame.saturating_sub(1)) && state.frame > 0 {
+            self.prev_pos = self.curr_pos;
+            self.prev_yaw = self.curr_yaw;
+            self.curr_pos = pos;
+            self.curr_yaw = yaw;
+        } else {
+            self.prev_pos = pos;
+            self.curr_pos = pos;
+            self.prev_yaw = yaw;
+            self.curr_yaw = yaw;
+        }
+        self.last_frame = Some(state.frame);
+    }
+
+    fn sync_or_interpolate(&mut self, state: &GameState, alpha: f32) -> RenderInterp {
+        let (pos, yaw) = extract_pos_yaw(state);
+        if self.last_frame != Some(state.frame) {
+            self.prev_pos = pos;
+            self.curr_pos = pos;
+            self.prev_yaw = yaw;
+            self.curr_yaw = yaw;
+            self.last_frame = Some(state.frame);
+        }
+        let a = alpha.clamp(0.0, 1.0);
+        RenderInterp {
+            alpha: a,
+            fighter_pos: [
+                self.prev_pos[0].lerp(self.curr_pos[0], a),
+                self.prev_pos[1].lerp(self.curr_pos[1], a),
+            ],
+            fighter_yaw: [
+                lerp_angle_rad(self.prev_yaw[0], self.curr_yaw[0], a),
+                lerp_angle_rad(self.prev_yaw[1], self.curr_yaw[1], a),
+            ],
+        }
+    }
+}
+
+fn extract_pos_yaw(state: &GameState) -> ([glam::Vec3; 2], [f32; 2]) {
+    let yaw_of = |idx: usize| {
+        let fx = fix_to_f32(state.fighters[idx].facing.x);
+        let fz = fix_to_f32(state.fighters[idx].facing.z);
+        if fx * fx + fz * fz > 1e-6 {
+            fz.atan2(fx)
+        } else {
+            0.0
+        }
+    };
+    (
+        [
+            vec3_fix_to_glam(state.fighters[0].pos),
+            vec3_fix_to_glam(state.fighters[1].pos),
+        ],
+        [yaw_of(0), yaw_of(1)],
+    )
+}
+
+#[inline]
+fn lerp_angle_rad(a: f32, b: f32, t: f32) -> f32 {
+    let mut diff = (b - a).rem_euclid(std::f32::consts::TAU);
+    if diff > std::f32::consts::PI {
+        diff -= std::f32::consts::TAU;
+    }
+    a + diff * t
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -82,6 +179,7 @@ fn main() {
     });
     event_loop.set_control_flow(ControlFlow::Poll);
 
+    let initial_visual = VisualFrameSnapshots::from_state(session.render_state());
     let applied_window_mode = settings.video.window_mode;
     let mut app = KairosApp {
         window: None,
@@ -90,6 +188,7 @@ fn main() {
         egui: EguiBridge::new(),
         input: InputRouter::new(),
         session,
+        visual_snapshots: initial_visual,
         settings,
         controls,
         applied_window_mode,
@@ -248,6 +347,7 @@ struct KairosApp {
     egui: EguiBridge,
     input: InputRouter,
     session: SessionCoordinator,
+    visual_snapshots: VisualFrameSnapshots,
     settings: AppSettings,
     controls: ControlsConfig,
     applied_window_mode: WindowMode,
@@ -401,8 +501,9 @@ impl KairosApp {
         if batch.match_started {
             self.ko_slowmo_timer = 0.0;
             let local_idx = self.local_player_index();
-            let state = self.session.render_state().clone();
-            self.input.reset_camera_for_match(&state, local_idx);
+            let state = self.session.render_state();
+            self.input.reset_camera_for_match(state, local_idx);
+            self.visual_snapshots.snap_to_state(state);
             if let Some(renderer) = &mut self.renderer {
                 renderer.camera.snap();
             }
@@ -639,8 +740,9 @@ impl KairosApp {
         if apply_matchup {
             self.session
                 .apply_fighter_matchup(self.renderer.as_mut(), self.locale, &self.i18n);
-            let st = self.session.render_state().clone();
-            self.input.reset_camera_for_match(&st, local_idx);
+            let st = self.session.render_state();
+            self.input.reset_camera_for_match(st, local_idx);
+            self.visual_snapshots.snap_to_state(st);
             if let Some(renderer) = &mut self.renderer {
                 renderer.camera.snap();
             }
@@ -668,6 +770,7 @@ impl KairosApp {
             renderer.set_camera_mode(self.session.camera_mode());
             renderer.camera.world_yaw_rad = Some(self.input.camera_yaw_offset_rad());
             renderer.camera.world_pitch_rad = self.input.camera_pitch_offset_rad();
+            renderer.camera.user_pitch_offset_rad = self.input.soft_pitch_offset_deg.to_radians();
             renderer.camera.lock_on_assist = self.input.lock_on_active;
             renderer.camera.shake_scale = self.settings.hud.shake_scale();
             renderer.impact_frames_enabled = self.settings.hud.impact_frames_enabled;
@@ -678,8 +781,22 @@ impl KairosApp {
                 .as_mut()
                 .and_then(|f| self.egui.paint_payload(f, surface_size));
             let render_state = self.session.render_state();
-            if let Err(err) = renderer.render_frame(
+            let sim_running = self
+                .session
+                .ui_flow
+                .should_step_simulation(self.session.active_mode())
+                && !self.session.editor.paused
+                && !self.session.editor.preview_mode
+                && render_state.hitstop_remaining == 0;
+            let alpha = if sim_running {
+                (self.accumulator.as_secs_f32() / FIXED_DT_SECS).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let interp = self.visual_snapshots.sync_or_interpolate(render_state, alpha);
+            if let Err(err) = renderer.render_frame_interpolated(
                 render_state,
+                interp,
                 &self.session.runner.cfg,
                 self.session.preview_hitbox,
                 overlay,
@@ -1026,10 +1143,9 @@ impl ApplicationHandler for KairosApp {
             .fighter_pack(&self.session.fighter_select.p2_id)
             .map(|fp| fp.stats.max_hp as f32)
             .unwrap_or(1000.0);
-        let state_ref = self.session.render_state().clone();
+        self.session.ui_flow.cam_soft_lock = self.input.lock_on_active;
         self.session
-            .ui_flow
-            .update_visuals(dt_secs, &state_ref, p1_max_hp, p2_max_hp);
+            .update_ui_visuals(dt_secs, p1_max_hp, p2_max_hp);
 
         let ui_batch =
             self.session
@@ -1043,9 +1159,11 @@ impl ApplicationHandler for KairosApp {
 
         let local_idx = self.local_player_index();
         if self.is_in_active_combat() {
-            let state_snapshot = self.session.render_state().clone();
-            self.input
-                .apply_lock_on_follow(&state_snapshot, local_idx, dt_secs);
+            self.input.apply_lock_on_follow(
+                self.session.render_state(),
+                local_idx,
+                dt_secs,
+            );
         }
 
         if !self
@@ -1055,18 +1173,19 @@ impl ApplicationHandler for KairosApp {
         {
             self.accumulator = Duration::ZERO;
         } else if self.session.active_mode() == SessionMode::Online {
-            self.accumulator += dt.min(Duration::from_millis(100));
+            self.accumulator += dt.min(MAX_FRAME_DT);
             let mut steps = 0;
-            while self.accumulator >= FIXED_DT && steps < 4 {
-                let state_snapshot = self.session.render_state().clone();
+            while self.accumulator >= FIXED_DT && steps < MAX_SIM_STEPS_PER_FRAME {
                 let inputs = self.input.sample_inputs_for_state_and_consume(
                     &self.controls,
-                    &state_snapshot,
+                    self.session.render_state(),
                     local_idx,
                 );
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                self.visual_snapshots
+                    .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
                 self.audio
                     .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
@@ -1076,11 +1195,16 @@ impl ApplicationHandler for KairosApp {
                 self.accumulator -= FIXED_DT;
                 steps += 1;
             }
+            if steps >= MAX_SIM_STEPS_PER_FRAME && self.accumulator > FIXED_DT {
+                self.accumulator = FIXED_DT;
+            }
         } else {
             if self.session.editor.step_back_requested {
                 self.session.editor.step_back_requested = false;
                 self.session.editor.preview_mode = false;
                 let _ = self.session.runner.step_back_one_frame();
+                self.visual_snapshots
+                    .snap_to_state(self.session.render_state());
             }
 
             self.session.preview_hitbox = self
@@ -1093,15 +1217,16 @@ impl ApplicationHandler for KairosApp {
             } else if self.session.editor.step_forward_requested {
                 self.session.editor.step_forward_requested = false;
                 self.accumulator = Duration::ZERO;
-                let state_snapshot = self.session.render_state().clone();
                 let inputs = self.input.sample_inputs_for_state_and_consume(
                     &self.controls,
-                    &state_snapshot,
+                    self.session.render_state(),
                     local_idx,
                 );
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                self.visual_snapshots
+                    .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
                 self.audio
                     .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
@@ -1113,22 +1238,23 @@ impl ApplicationHandler for KairosApp {
             } else {
                 let effective_dt = if self.ko_slowmo_timer > 0.0 {
                     self.ko_slowmo_timer = (self.ko_slowmo_timer - dt_secs).max(0.0);
-                    dt.min(Duration::from_millis(100)).mul_f32(0.35)
+                    dt.min(MAX_FRAME_DT).mul_f32(0.35)
                 } else {
-                    dt.min(Duration::from_millis(100))
+                    dt.min(MAX_FRAME_DT)
                 };
                 self.accumulator += effective_dt;
                 let mut steps = 0;
-                while self.accumulator >= FIXED_DT && steps < 4 {
-                    let state_snapshot = self.session.render_state().clone();
+                while self.accumulator >= FIXED_DT && steps < MAX_SIM_STEPS_PER_FRAME {
                     let inputs = self.input.sample_inputs_for_state_and_consume(
                         &self.controls,
-                        &state_snapshot,
+                        self.session.render_state(),
                         local_idx,
                     );
                     let events = self
                         .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                    self.visual_snapshots
+                        .push_after_step(self.session.render_state());
                     if events.iter().any(|e| {
                         matches!(
                             e.kind,
@@ -1146,6 +1272,9 @@ impl ApplicationHandler for KairosApp {
                     }
                     self.accumulator -= FIXED_DT;
                     steps += 1;
+                }
+                if steps >= MAX_SIM_STEPS_PER_FRAME && self.accumulator > FIXED_DT {
+                    self.accumulator = FIXED_DT;
                 }
             }
         }

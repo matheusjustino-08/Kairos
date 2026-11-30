@@ -5,7 +5,7 @@ use kairos_sim::RawInput;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
-use crate::settings::{ControlAction, ControlsConfig, InputBinding, RmbMode};
+use crate::settings::{ControlAction, ControlsConfig, InputBinding};
 
 /// High-level shell shortcuts decoupled from simulation bitflags.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub struct InputRouter {
     pub lock_on_active: bool,
     pub free_cam_yaw_offset_deg: f32,
     pub cam_pitch_offset_deg: f32,
+    pub soft_yaw_offset_deg: f32,
+    pub soft_pitch_offset_deg: f32,
     pub last_raw_mouse_delta: (f64, f64),
     mouse_idle_secs: f32,
     awaiting_capture: bool,
@@ -76,9 +78,11 @@ impl Default for InputRouter {
             nav_queue: Vec::new(),
             lock_on_active: true,
             free_cam_yaw_offset_deg: 0.0,
-            cam_pitch_offset_deg: 12.0,
+            cam_pitch_offset_deg: 18.0,
+            soft_yaw_offset_deg: 0.0,
+            soft_pitch_offset_deg: 0.0,
             last_raw_mouse_delta: (0.0, 0.0),
-            mouse_idle_secs: 0.5,
+            mouse_idle_secs: 0.0,
             awaiting_capture: false,
             captured_binding: None,
         }
@@ -129,33 +133,43 @@ impl InputRouter {
         self.captured_binding.take()
     }
 
-    /// Continuous world-space camera yaw (`0..2*PI` radians) for 360° behind-the-shoulder look.
+    /// Continuous world-space camera yaw (`0..2*PI` radians) for behind-the-shoulder look.
     #[inline]
     pub fn camera_yaw_offset_rad(&self) -> f32 {
-        self.free_cam_yaw_offset_deg.to_radians()
+        self.camera_yaw_deg().to_radians()
     }
 
     #[inline]
     pub fn camera_pitch_offset_rad(&self) -> f32 {
-        self.cam_pitch_offset_deg.to_radians()
+        self.camera_pitch_deg().to_radians()
     }
 
     #[inline]
     pub fn camera_yaw_deg(&self) -> f32 {
-        self.free_cam_yaw_offset_deg
+        if self.lock_on_active {
+            (self.free_cam_yaw_offset_deg + self.soft_yaw_offset_deg).rem_euclid(360.0)
+        } else {
+            self.free_cam_yaw_offset_deg
+        }
     }
 
     #[inline]
     pub fn camera_pitch_deg(&self) -> f32 {
-        self.cam_pitch_offset_deg
+        if self.lock_on_active {
+            self.soft_pitch_offset_deg
+        } else {
+            self.cam_pitch_offset_deg
+        }
     }
 
     /// Initializes the world camera angle cleanly behind `local_player_idx` facing the opponent.
     pub fn reset_camera_for_match(&mut self, state: &kairos_sim::GameState, local_player_idx: usize) {
         self.free_cam_yaw_offset_deg = lock_dir_yaw_deg(state, local_player_idx);
-        self.cam_pitch_offset_deg = 12.0;
+        self.cam_pitch_offset_deg = 18.0;
+        self.soft_yaw_offset_deg = 0.0;
+        self.soft_pitch_offset_deg = 0.0;
         self.lock_on_active = true;
-        self.mouse_idle_secs = 0.5;
+        self.mouse_idle_secs = 0.0;
         self.last_raw_mouse_delta = (0.0, 0.0);
     }
 
@@ -286,7 +300,8 @@ impl InputRouter {
         }
     }
 
-    /// Applies raw mouse deltas to the continuous 360° camera orbit when in active combat.
+    /// Applies raw mouse deltas: in Soft Lock-on, applies a bounded angle offset (`±40°` yaw,
+    /// `±12°` pitch); in Free Camera 360°, orbits freely across `0..360°` yaw and `-20°..+55°` pitch.
     pub fn handle_mouse_motion(
         &mut self,
         dx: f64,
@@ -304,21 +319,39 @@ impl InputRouter {
         let sens = controls.mouse_sensitivity.clamp(0.1, 3.0);
         let y_sign = if controls.invert_mouse_y { -1.0 } else { 1.0 };
 
-        self.free_cam_yaw_offset_deg =
-            (self.free_cam_yaw_offset_deg + (dx as f32) * 0.16 * sens).rem_euclid(360.0);
-        self.cam_pitch_offset_deg =
-            (self.cam_pitch_offset_deg + (dy as f32) * 0.13 * sens * y_sign).clamp(-20.0, 55.0);
-    }
-
-    fn toggle_or_recenter_lock_on(&mut self) {
-        self.lock_on_active = !self.lock_on_active;
         if self.lock_on_active {
-            self.mouse_idle_secs = 0.5;
+            self.soft_yaw_offset_deg =
+                (self.soft_yaw_offset_deg + (dx as f32) * 0.14 * sens).clamp(-40.0, 40.0);
+            self.soft_pitch_offset_deg =
+                (self.soft_pitch_offset_deg + (dy as f32) * 0.11 * sens * y_sign)
+                    .clamp(-12.0, 12.0);
+        } else {
+            self.free_cam_yaw_offset_deg =
+                (self.free_cam_yaw_offset_deg + (dx as f32) * 0.16 * sens).rem_euclid(360.0);
+            self.cam_pitch_offset_deg =
+                (self.cam_pitch_offset_deg + (dy as f32) * 0.13 * sens * y_sign)
+                    .clamp(-20.0, 55.0);
         }
     }
 
-    /// Gently steers the free-look camera yaw toward the opponent while soft lock-on is active
-    /// without fighting active mouse movement.
+    pub fn toggle_or_recenter_lock_on(&mut self) {
+        if self.lock_on_active {
+            self.free_cam_yaw_offset_deg = self.camera_yaw_deg();
+            self.cam_pitch_offset_deg = (18.0 + self.soft_pitch_offset_deg).clamp(-20.0, 55.0);
+            self.soft_yaw_offset_deg = 0.0;
+            self.soft_pitch_offset_deg = 0.0;
+            self.lock_on_active = false;
+        } else {
+            self.free_cam_yaw_offset_deg = self.camera_yaw_deg();
+            self.soft_yaw_offset_deg = 0.0;
+            self.soft_pitch_offset_deg = 0.0;
+            self.lock_on_active = true;
+            self.mouse_idle_secs = 0.0;
+        }
+    }
+
+    /// Smoothly tracks the opponent with cross-up damping (`dist < 1.1m`) and exponential
+    /// FPS-independent damping (`1 - exp(-k * dt)`). Soft mouse offsets only decay after `> 1.0s` idle.
     pub fn apply_lock_on_follow(
         &mut self,
         state: &kairos_sim::GameState,
@@ -327,7 +360,7 @@ impl InputRouter {
     ) {
         let dt = dt_secs.clamp(1.0 / 240.0, 0.05);
         self.mouse_idle_secs = (self.mouse_idle_secs + dt).min(10.0);
-        if !self.lock_on_active || self.mouse_idle_secs < 0.30 {
+        if !self.lock_on_active {
             return;
         }
         let idx = local_player_idx.min(1);
@@ -336,17 +369,30 @@ impl InputRouter {
         let dz = ((state.fighters[1 - idx].pos.z - state.fighters[idx].pos.z).to_bits() as f32)
             / 65536.0;
         let dist_m = (dx * dx + dz * dz).sqrt();
-        let close_damp = ((dist_m - 0.85) / 1.15).clamp(0.18, 1.0);
+
+        // Cross-up protection: when distance < 1.1m, strongly damp auto-yaw so camera never whips 180°.
+        let rate = if dist_m < 1.1 {
+            0.45
+        } else {
+            let t = ((dist_m - 1.1) / 0.8).clamp(0.0, 1.0);
+            0.45 + t * (7.5 - 0.45)
+        };
 
         let target_deg = lock_dir_yaw_deg(state, local_player_idx);
         let mut diff = (target_deg - self.free_cam_yaw_offset_deg).rem_euclid(360.0);
         if diff > 180.0 {
             diff -= 360.0;
         }
-        let rate = 5.5 * close_damp;
         let alpha = (1.0 - (-rate * dt).exp()).clamp(0.0, 1.0);
+        let step_deg = (diff * alpha).clamp(-12.0, 12.0);
         self.free_cam_yaw_offset_deg =
-            (self.free_cam_yaw_offset_deg + diff * alpha).rem_euclid(360.0);
+            (self.free_cam_yaw_offset_deg + step_deg).rem_euclid(360.0);
+
+        if self.mouse_idle_secs > 1.0 {
+            let decay = (1.0 - (-2.0 * dt).exp()).clamp(0.0, 1.0);
+            self.soft_yaw_offset_deg += (0.0 - self.soft_yaw_offset_deg) * decay;
+            self.soft_pitch_offset_deg += (0.0 - self.soft_pitch_offset_deg) * decay;
+        }
     }
 
     /// Polls `gilrs` events (hot-plug connect/disconnect + menu navigation edges).
@@ -427,7 +473,7 @@ impl InputRouter {
         local_player_idx: usize,
     ) -> [RawInput; 2] {
         let lock_deg = lock_dir_yaw_deg(state, local_player_idx);
-        let rel_deg = (self.free_cam_yaw_offset_deg - lock_deg).rem_euclid(360.0);
+        let rel_deg = (self.camera_yaw_deg() - lock_deg).rem_euclid(360.0);
         self.sample_inputs_with_rel_yaw(controls, rel_deg)
     }
 
@@ -455,7 +501,7 @@ impl InputRouter {
 
     /// Samples P1 (configured KBM + mouse + P1 gamepad) and P2 (local arrows + P2 gamepad).
     pub fn sample_inputs_with_controls(&self, controls: &ControlsConfig) -> [RawInput; 2] {
-        self.sample_inputs_with_rel_yaw(controls, self.free_cam_yaw_offset_deg)
+        self.sample_inputs_with_rel_yaw(controls, self.camera_yaw_deg())
     }
 
     fn sample_inputs_with_rel_yaw(
@@ -526,52 +572,37 @@ impl InputRouter {
             p1.set(RawInput::DASH, true);
         }
 
-        // Light attack + legacy J fallback (only when J isn't bound elsewhere)
+        // Light attack / auto-combo (`LMB` default + legacy `J` fallback)
         if self.is_bound_pressed(controls, ControlAction::AttackLight)
             || (!is_key_claimed(controls, KeyCode::KeyJ) && self.is_key_active(KeyCode::KeyJ))
         {
             p1.set(RawInput::ATTACK_LIGHT, true);
         }
 
-        // Secondary mouse action (Guard by default, or HeavyAttack when configured)
-        if self.is_bound_pressed(controls, ControlAction::SecondaryMouse) {
-            match controls.rmb_mode {
-                RmbMode::Guard => p1.set(RawInput::GUARD, true),
-                RmbMode::HeavyAttack => p1.set(RawInput::ATTACK_GUARD_BREAK, true),
-            }
+        // Guard & automatic 5f Perfect Parry (`RMB` default + legacy `L` fallback)
+        if self.is_bound_pressed(controls, ControlAction::Guard)
+            || (!is_key_claimed(controls, KeyCode::KeyL) && self.is_key_active(KeyCode::KeyL))
+        {
+            p1.set(RawInput::GUARD, true);
         }
 
-        // Projectile skill (`F` / `Z` + legacy `U` fallback)
+        // Signature Special (`E` default + legacy `U` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillProjectile)
-            || self.is_bound_pressed(controls, ControlAction::SkillExtra1)
             || (!is_key_claimed(controls, KeyCode::KeyU) && self.is_key_active(KeyCode::KeyU))
         {
             p1.set(RawInput::ATTACK_PROJECTILE, true);
         }
 
-        // Guard-break skill (`X` / `V` + legacy `H` fallback)
+        // Heavy / Guard Break (`F` default + legacy `H` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillGuardBreak)
-            || self.is_bound_pressed(controls, ControlAction::SkillExtra2)
             || (!is_key_claimed(controls, KeyCode::KeyH) && self.is_key_active(KeyCode::KeyH))
         {
             p1.set(RawInput::ATTACK_GUARD_BREAK, true);
         }
 
-        // Dodge / Substitution skill (`C` + legacy `O` fallback)
-        if self.is_bound_pressed(controls, ControlAction::SkillDodge)
-            || (!is_key_claimed(controls, KeyCode::KeyO) && self.is_key_active(KeyCode::KeyO))
-        {
-            p1.set(RawInput::DODGE, true);
-        }
-
         // Universal Kairos Cancel (`Q` default)
         if self.is_bound_pressed(controls, ControlAction::KairosCancel) {
             p1.set(RawInput::KAIROS_CANCEL, true);
-        }
-
-        // Legacy L fallback for Guard
-        if !is_key_claimed(controls, KeyCode::KeyL) && self.is_key_active(KeyCode::KeyL) {
-            p1.set(RawInput::GUARD, true);
         }
 
         let yaw_step = quantize_yaw_step(rel_yaw_deg);
@@ -765,17 +796,17 @@ mod tests {
 
         router.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &controls, true);
         router.handle_mouse_button(MouseButton::Right, ElementState::Pressed, &controls, true);
+        router.handle_key_with_mode(KeyCode::KeyE, ElementState::Pressed, false, false);
         router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
-        router.handle_key_with_mode(KeyCode::KeyC, ElementState::Pressed, false, false);
-        router.handle_key_with_mode(KeyCode::KeyX, ElementState::Pressed, false, false);
         router.handle_key_with_mode(KeyCode::KeyQ, ElementState::Pressed, false, false);
+        router.handle_key_with_mode(KeyCode::ShiftLeft, ElementState::Pressed, false, false);
         router.handle_mouse_motion(160.0, 0.0, &controls, true);
 
         let [p1, _] = router.sample_inputs_with_controls(&controls);
         assert!(p1.has(RawInput::ATTACK_LIGHT));
         assert!(p1.has(RawInput::GUARD));
         assert!(p1.has(RawInput::ATTACK_PROJECTILE));
-        assert!(p1.has(RawInput::DODGE));
+        assert!(p1.has(RawInput::DASH));
         assert!(p1.has(RawInput::ATTACK_GUARD_BREAK));
         assert!(p1.has(RawInput::KAIROS_CANCEL));
         assert!(router.lock_on_active, "soft lock-on must remain armed after mouse motion");
@@ -795,25 +826,27 @@ mod tests {
         router.reset_camera_for_match(&state, 0);
         assert!(router.lock_on_active);
 
-        // Panning camera away must immediately keep mouse-chosen yaw without fighting lock-on
+        // Mouse applies a bounded ±40° soft offset in Soft Lock-on without fighting for >1.0s
         router.handle_mouse_motion(320.0, 0.0, &controls, true);
         let yaw_after_mouse = router.camera_yaw_deg();
-        router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
-        assert!(
-            (router.camera_yaw_deg() - yaw_after_mouse).abs() < 1e-4,
-            "lock-on follow must not fight active mouse movement within 0.30s"
-        );
-
-        // Once mouse stays idle past 0.30s, lock-on follow smoothly steers back toward opponent (0 deg)
-        for _ in 0..35 {
+        assert!(router.soft_yaw_offset_deg > 10.0 && router.soft_yaw_offset_deg <= 40.0);
+        for _ in 0..40 {
             router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
         }
-        let target_deg = lock_dir_yaw_deg(&state, 0);
-        let mut diff = (target_deg - router.camera_yaw_deg()).rem_euclid(360.0);
-        if diff > 180.0 {
-            diff -= 360.0;
+        assert!(
+            (router.camera_yaw_deg() - yaw_after_mouse).abs() < 1e-3,
+            "soft mouse offset must hold steady while mouse_idle_secs <= 1.0s"
+        );
+
+        // Once mouse stays idle past 1.0s, soft offset smoothly decays back toward opponent (0 deg)
+        for _ in 0..90 {
+            router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
         }
-        assert!(diff.abs() < 25.0, "expected smooth follow toward opponent, diff={diff}");
+        assert!(
+            router.soft_yaw_offset_deg.abs() < 10.0,
+            "expected soft yaw offset to decay gently after >1.0s idle, got {}",
+            router.soft_yaw_offset_deg
+        );
     }
 
     #[test]

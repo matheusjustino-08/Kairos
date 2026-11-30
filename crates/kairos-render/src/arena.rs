@@ -290,15 +290,34 @@ pub fn build_arena_mesh(cfg: &SimConfig) -> (Vec<ArenaVertex>, Vec<u32>) {
 
 /// Builds radial-gradient ground contact shadows at `y = 0.012` that shrink and fade with height.
 pub fn build_contact_shadows(state: &GameState, cfg: &SimConfig) -> Vec<ArenaVertex> {
-    let mut verts = Vec::with_capacity(12);
-    for p in 0..2 {
-        let fighter = &state.fighters[p];
+    let mut out = [ArenaVertex {
+        pos: [0.0; 3],
+        normal: [0.0; 3],
+        color: [0.0; 4],
+        kind_dist: [0.0; 2],
+    }; 12];
+    let pos = [
+        crate::camera::vec3_fix_to_glam(state.fighters[0].pos),
+        crate::camera::vec3_fix_to_glam(state.fighters[1].pos),
+    ];
+    build_contact_shadows_into(pos, cfg, &mut out);
+    out.to_vec()
+}
+
+/// Zero-allocation contact shadow builder using interpolated visual fighter positions.
+pub fn build_contact_shadows_into(
+    fighter_pos: [Vec3; 2],
+    cfg: &SimConfig,
+    out: &mut [ArenaVertex; 12],
+) {
+    let mut write_idx = 0usize;
+    for (p, &f_pos) in fighter_pos.iter().enumerate() {
         let base_radius = fix_to_f32(cfg.fighters[p].pushbox_radius).max(0.25) * 1.48;
-        let height_y = fix_to_f32(fighter.pos.y).max(0.0);
+        let height_y = f_pos.y.max(0.0);
         let radius = base_radius / (1.0 + height_y * 0.35);
         let alpha = (0.68 / (1.0 + height_y * 0.95)).clamp(0.08, 0.68);
-        let cx = fix_to_f32(fighter.pos.x);
-        let cz = fix_to_f32(fighter.pos.z);
+        let cx = f_pos.x;
+        let cz = f_pos.z;
 
         let corners = [
             ([cx - radius, CONTACT_SHADOW_Y, cz - radius], [-1.0_f32, 0.0, -1.0]),
@@ -309,15 +328,15 @@ pub fn build_contact_shadows(state: &GameState, cfg: &SimConfig) -> Vec<ArenaVer
         let color = [0.02, 0.025, 0.035, alpha];
         for idx in [0usize, 1, 2, 0, 2, 3] {
             let (pos, uv_nrm) = corners[idx];
-            verts.push(ArenaVertex {
+            out[write_idx] = ArenaVertex {
                 pos,
                 normal: uv_nrm,
                 color,
                 kind_dist: [KIND_SHADOW, 0.0],
-            });
+            };
+            write_idx += 1;
         }
     }
-    verts
 }
 
 #[cfg(test)]

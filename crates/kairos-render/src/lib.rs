@@ -6,6 +6,8 @@ pub mod skinned;
 pub mod vfx;
 pub mod wireframe;
 
+pub use glam;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
@@ -20,11 +22,11 @@ use kairos_sim::{FighterState, GameState, SimConfig, SimEvent, SimEventKind};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
-use crate::arena::{ArenaVertex, build_arena_mesh, build_contact_shadows};
-use crate::camera::{ArenaCamera, CameraMode};
+use crate::arena::{ArenaVertex, build_arena_mesh, build_contact_shadows_into};
+use crate::camera::{ArenaCamera, CameraMode, RenderInterp};
 use crate::skinned::{FighterVisualSmoothing, SkinUniform, SkinnedModelAsset, SkinnedVertex};
 use crate::vfx::VfxSystem;
-use crate::wireframe::{LineVertex, build_scene_lines};
+use crate::wireframe::{LineVertex, build_scene_lines_into};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -134,6 +136,8 @@ pub struct WireframeRenderer {
     post_bind_group: wgpu::BindGroup,
     skinned_models: [Option<SkinnedGpuResources>; 2],
     fighter_smoothing: [FighterVisualSmoothing; 2],
+    line_scratch: Vec<LineVertex>,
+    shadow_scratch: [ArenaVertex; 12],
     impact_frame_queue: VecDeque<u8>,
     ko_dramatic_timer: f32,
     last_render_time: Option<Instant>,
@@ -631,6 +635,13 @@ impl WireframeRenderer {
             post_bind_group,
             skinned_models: [None, None],
             fighter_smoothing: [FighterVisualSmoothing::default(), FighterVisualSmoothing::default()],
+            line_scratch: Vec::with_capacity(2048),
+            shadow_scratch: [ArenaVertex {
+                pos: [0.0; 3],
+                normal: [0.0; 3],
+                color: [0.0; 4],
+                kind_dist: [0.0; 2],
+            }; 12],
             impact_frame_queue: VecDeque::with_capacity(8),
             ko_dramatic_timer: 0.0,
             last_render_time: None,
@@ -837,6 +848,23 @@ impl WireframeRenderer {
         state: &GameState,
         cfg: &SimConfig,
         preview_hitbox: Option<Capsule3D>,
+        egui_overlay: Option<EguiPaintPayload<'_>>,
+    ) -> Result<(), RenderError> {
+        self.render_frame_interpolated(
+            state,
+            RenderInterp::from_state(state),
+            cfg,
+            preview_hitbox,
+            egui_overlay,
+        )
+    }
+
+    pub fn render_frame_interpolated(
+        &mut self,
+        state: &GameState,
+        interp: RenderInterp,
+        cfg: &SimConfig,
+        preview_hitbox: Option<Capsule3D>,
         mut egui_overlay: Option<EguiPaintPayload<'_>>,
     ) -> Result<(), RenderError> {
         if let Some(ref mut ui) = egui_overlay {
@@ -889,7 +917,9 @@ impl WireframeRenderer {
         }
 
         let aspect = self.config.width as f32 / self.config.height as f32;
-        let (view_proj, eye) = self.camera.update_and_view_proj_dt(state, aspect, dt);
+        let (view_proj, eye) = self
+            .camera
+            .update_and_view_proj_interpolated(state, interp, aspect, dt);
         let camera_uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             camera_eye: [eye.x, eye.y, eye.z, 1.0],
@@ -906,18 +936,20 @@ impl WireframeRenderer {
                             | FighterState::Blockstun { .. }
                             | FighterState::GuardBreak { .. }
                     ) {
-                    let phase = (state.frame as f32) * 2.1 + (p as f32);
-                    Vec3::new(phase.sin() * 0.045, 0.0, phase.cos() * 0.032)
+                    let phase = (state.frame as f32) * 2.3 + (p as f32) * 1.1;
+                    Vec3::new(phase.sin() * 0.026, 0.0, phase.cos() * 0.018)
                 } else {
                     Vec3::ZERO
                 };
-                let mut skin_uni = skinned.asset.build_skin_uniform_smoothed(
+                let mut skin_uni = skinned.asset.build_skin_uniform_smoothed_at(
                     &state.fighters[p],
                     cfg,
                     state.frame,
                     p,
                     &mut self.fighter_smoothing[p],
                     dt,
+                    interp.fighter_pos[p],
+                    interp.fighter_yaw[p],
                     hit_shake,
                 );
                 skin_uni.apply_visuals(&self.visuals);
@@ -984,26 +1016,28 @@ impl WireframeRenderer {
             self.arena_cached_sig = arena_sig;
         }
 
-        let shadow_verts = build_contact_shadows(state, cfg);
-        if !shadow_verts.is_empty() {
-            self.queue.write_buffer(
-                &self.shadow_vertex_buffer,
-                0,
-                bytemuck::cast_slice(&shadow_verts),
-            );
-        }
+        build_contact_shadows_into(interp.fighter_pos, cfg, &mut self.shadow_scratch);
+        self.queue.write_buffer(
+            &self.shadow_vertex_buffer,
+            0,
+            bytemuck::cast_slice(&self.shadow_scratch),
+        );
 
-        let mut vertices = build_scene_lines(state, cfg, draw_capsules, safe_preview);
+        build_scene_lines_into(state, cfg, draw_capsules, safe_preview, &mut self.line_scratch);
         self.vfx.update(dt, state);
-        self.vfx.build_lines(&mut vertices);
-        if vertices.len() > self.vertex_capacity {
-            self.vertex_capacity = vertices.len().next_power_of_two();
+        self.vfx.build_lines(&mut self.line_scratch);
+        if self.line_scratch.len() > self.vertex_capacity {
+            self.vertex_capacity = self.line_scratch.len().next_power_of_two();
             self.vertex_buffer = create_vertex_buffer(&self.device, self.vertex_capacity);
         }
-        if !vertices.is_empty() {
-            self.queue
-                .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
+        if !self.line_scratch.is_empty() {
+            self.queue.write_buffer(
+                &self.vertex_buffer,
+                0,
+                bytemuck::cast_slice(&self.line_scratch),
+            );
         }
+        let line_vertex_count = self.line_scratch.len() as u32;
 
         let color_view = surface_texture
             .texture
@@ -1054,12 +1088,10 @@ impl WireframeRenderer {
                 pass.draw_indexed(0..self.arena_index_count, 0, 0..1);
             }
 
-            if !shadow_verts.is_empty() {
-                pass.set_pipeline(&self.shadow_pipeline);
-                pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.shadow_vertex_buffer.slice(..));
-                pass.draw(0..shadow_verts.len() as u32, 0..1);
-            }
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.shadow_vertex_buffer.slice(..));
+            pass.draw(0..self.shadow_scratch.len() as u32, 0..1);
 
             let draw_outline =
                 self.visuals.outline_enabled && self.visuals.outline_thickness > 0.0001;
@@ -1081,11 +1113,11 @@ impl WireframeRenderer {
                 }
             }
 
-            if !vertices.is_empty() {
+            if line_vertex_count > 0 {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_bind_group(0, &self.camera_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-                pass.draw(0..vertices.len() as u32, 0..1);
+                pass.draw(0..line_vertex_count, 0..1);
             }
         }
 

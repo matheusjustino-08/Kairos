@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Number of frames retained in the fixed-size input ring-buffer.
 pub const INPUT_BUFFER_CAPACITY: usize = 60;
 /// Input buffer tolerance window in frames for discrete combat actions.
-pub const BUFFER_TOLERANCE_FRAMES: usize = 6;
+pub const BUFFER_TOLERANCE_FRAMES: usize = 9;
 
 const ACTION_SLOTS: usize = 7;
 const SLOT_ATTACK_LIGHT: usize = 0;
@@ -404,9 +404,9 @@ mod tests {
 
         let mut expired = InputBuffer::new();
         expired.push(RawInput(RawInput::ATTACK_LIGHT).clean_socd());
-        for _ in 1..=6 {
+        for _ in 1..=9 {
             expired.push(RawInput::NONE.clean_socd());
         }
-        assert!(!expired.consume_buffered_attack_light(6));
+        assert!(!expired.consume_buffered_attack_light(9));
     }
 }

@@ -11,7 +11,7 @@ pub mod script;
 pub mod sim;
 pub mod state;
 
-pub use ai::{CpuController, CpuDifficulty, CpuFsmState};
+pub use ai::{CpuController, CpuDifficulty, CpuFsmState, CpuIntent};
 pub use arena::{Arena2D, ArenaContact, ArenaError, EdgeProp, MAX_ARENA_VERTS};
 pub use input::{
     BUFFER_TOLERANCE_FRAMES, CleanInput, INPUT_BUFFER_CAPACITY, InputBuffer, RawInput,

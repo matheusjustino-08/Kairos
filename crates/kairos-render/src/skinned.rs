@@ -13,10 +13,12 @@ use crate::RenderError;
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
 
 pub const MAX_JOINTS: usize = 64;
-pub const POSE_BLEND_DURATION_SECS: f32 = 0.07;
+pub const ATTACK_BLEND_DURATION_SECS: f32 = 0.05;
+pub const LOCO_BLEND_DURATION_SECS: f32 = 0.08;
+pub const POSE_BLEND_DURATION_SECS: f32 = LOCO_BLEND_DURATION_SECS;
 
 /// Interpolatable local bone pose (translation, rotation, scale) prior to forward kinematics.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct BoneLocalPose {
     t: Vec<Vec3>,
     r: Vec<Quat>,
@@ -24,22 +26,34 @@ pub struct BoneLocalPose {
 }
 
 impl BoneLocalPose {
-    fn lerp(&self, target: &Self, alpha: f32) -> Self {
+    fn copy_from(&mut self, other: &Self) {
+        self.t.clear();
+        self.t.extend_from_slice(&other.t);
+        self.r.clear();
+        self.r.extend_from_slice(&other.r);
+        self.s.clear();
+        self.s.extend_from_slice(&other.s);
+    }
+
+    fn lerp_into(&self, target: &Self, alpha: f32, out: &mut Self) {
         let n = self.t.len().min(target.t.len());
         let a = alpha.clamp(0.0, 1.0);
-        let mut t = Vec::with_capacity(n);
-        let mut r = Vec::with_capacity(n);
-        let mut s = Vec::with_capacity(n);
+        out.t.clear();
+        out.r.clear();
+        out.s.clear();
+        out.t.reserve(n);
+        out.r.reserve(n);
+        out.s.reserve(n);
         for i in 0..n {
-            t.push(self.t[i].lerp(target.t[i], a));
-            r.push(self.r[i].slerp(target.r[i], a).normalize());
-            s.push(self.s[i].lerp(target.s[i], a));
+            out.t.push(self.t[i].lerp(target.t[i], a));
+            out.r.push(self.r[i].slerp(target.r[i], a).normalize());
+            out.s.push(self.s[i].lerp(target.s[i], a));
         }
-        Self { t, r, s }
     }
 }
 
-/// Render-only rotation, lean & pose-to-pose crossfade state per fighter (never affects `kairos-sim`).
+/// Render-only rotation, lean, scratch buffers & pose-to-pose crossfade state per fighter
+/// (never affects `kairos-sim`).
 #[derive(Clone, Debug, Default)]
 pub struct FighterVisualSmoothing {
     pub yaw_rad: Option<f32>,
@@ -49,6 +63,11 @@ pub struct FighterVisualSmoothing {
     pub last_pose: Option<BoneLocalPose>,
     pub blend_from_pose: Option<BoneLocalPose>,
     pub blend_elapsed: f32,
+    pub blend_duration: f32,
+    target_pose_scratch: BoneLocalPose,
+    blended_pose_scratch: BoneLocalPose,
+    locals_scratch: Vec<Mat4>,
+    globals_scratch: Vec<Option<Mat4>>,
 }
 
 #[repr(C)]
@@ -575,6 +594,18 @@ impl SkinnedModelAsset {
         eval_bounds_with_rig(&self.vertices, &bind_joints, self.rig_correction)
     }
 
+    /// Computes animated pose AABB `(min, max)` at `(clip_name, time_sec)` after `rig_correction`.
+    pub fn animated_pose_world_bounds(&self, clip_name: &str, time_sec: f32) -> (Vec3, Vec3) {
+        let pose = self.sample_local_pose(clip_name, time_sec, true);
+        let raw_joints = self.joint_matrices_from_pose(&pose);
+        let joints: Vec<Mat4> = raw_joints
+            .iter()
+            .take(self.joint_nodes.len().max(1))
+            .map(|cols| Mat4::from_cols_array_2d(cols))
+            .collect();
+        eval_bounds_with_rig(&self.vertices, &joints, self.rig_correction)
+    }
+
     /// Evaluates GPU skinning uniform data for a fighter at `sim_frame`.
     pub fn build_skin_uniform(
         &self,
@@ -608,7 +639,7 @@ impl SkinnedModelAsset {
         dt: f32,
         hit_shake_offset: Vec3,
     ) -> SkinUniform {
-        let pos = vec3_fix_to_glam(fighter.pos) + hit_shake_offset;
+        let pos = vec3_fix_to_glam(fighter.pos);
         let raw_fwd = Vec3::new(
             fix_to_f32(fighter.facing.x),
             0.0,
@@ -616,6 +647,34 @@ impl SkinnedModelAsset {
         )
         .normalize_or(Vec3::X);
         let target_yaw = raw_fwd.z.atan2(raw_fwd.x);
+        self.build_skin_uniform_smoothed_at(
+            fighter,
+            cfg,
+            sim_frame,
+            player_idx,
+            smooth,
+            dt,
+            pos,
+            target_yaw,
+            hit_shake_offset,
+        )
+    }
+
+    /// Zero-allocation GPU skinning evaluation at an interpolated visual position and facing yaw.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_skin_uniform_smoothed_at(
+        &self,
+        fighter: &Fighter,
+        cfg: &SimConfig,
+        sim_frame: u32,
+        player_idx: usize,
+        smooth: &mut FighterVisualSmoothing,
+        dt: f32,
+        interp_pos: Vec3,
+        target_yaw: f32,
+        hit_shake_offset: Vec3,
+    ) -> SkinUniform {
+        let pos = interp_pos + hit_shake_offset;
         let dt_safe = dt.clamp(1.0 / 240.0, 0.25);
         let yaw_alpha = if dt >= 0.99 {
             1.0
@@ -686,30 +745,55 @@ impl SkinnedModelAsset {
             self.resolve_anim_clip(fighter, cfg, sim_frame, player_idx);
 
         if smooth.active_clip != clip_name {
-            if !smooth.active_clip.is_empty() {
-                smooth.blend_from_pose = smooth.last_pose.clone();
+            if !smooth.active_clip.is_empty()
+                && let Some(prev_pose) = smooth.last_pose.as_ref()
+            {
+                let mut blend_buf = smooth.blend_from_pose.take().unwrap_or_default();
+                blend_buf.copy_from(prev_pose);
+                smooth.blend_from_pose = Some(blend_buf);
                 smooth.blend_elapsed = 0.0;
+                smooth.blend_duration = if matches!(fighter.state, FighterState::Attack { .. }) {
+                    ATTACK_BLEND_DURATION_SECS
+                } else {
+                    LOCO_BLEND_DURATION_SECS
+                };
             }
-            smooth.active_clip = clip_name.to_owned();
+            smooth.active_clip.clear();
+            smooth.active_clip.push_str(clip_name);
         } else if smooth.blend_from_pose.is_some() {
             smooth.blend_elapsed += dt_safe;
         }
 
-        let target_pose = self.sample_local_pose(clip_name, time_sec, looping);
-        let final_pose = if let Some(ref prev_pose) = smooth.blend_from_pose {
-            let alpha = (smooth.blend_elapsed / POSE_BLEND_DURATION_SECS).clamp(0.0, 1.0);
+        self.sample_local_pose_into(clip_name, time_sec, looping, &mut smooth.target_pose_scratch);
+        let active_pose = if let Some(ref prev_pose) = smooth.blend_from_pose {
+            let dur = if smooth.blend_duration > 0.005 {
+                smooth.blend_duration
+            } else {
+                LOCO_BLEND_DURATION_SECS
+            };
+            let alpha = (smooth.blend_elapsed / dur).clamp(0.0, 1.0);
             if alpha >= 1.0 {
                 smooth.blend_from_pose = None;
-                target_pose
+                &smooth.target_pose_scratch
             } else {
-                prev_pose.lerp(&target_pose, alpha)
+                prev_pose.lerp_into(
+                    &smooth.target_pose_scratch,
+                    alpha,
+                    &mut smooth.blended_pose_scratch,
+                );
+                &smooth.blended_pose_scratch
             }
         } else {
-            target_pose
+            &smooth.target_pose_scratch
         };
-        smooth.last_pose = Some(final_pose.clone());
-
-        let joints = self.joint_matrices_from_pose(&final_pose);
+        let mut last_buf = smooth.last_pose.take().unwrap_or_default();
+        last_buf.copy_from(active_pose);
+        let joints = self.joint_matrices_from_pose_with_scratch(
+            &last_buf,
+            &mut smooth.locals_scratch,
+            &mut smooth.globals_scratch,
+        );
+        smooth.last_pose = Some(last_buf);
         let mut uni = SkinUniform {
             model: model.to_cols_array_2d(),
             base_color,
@@ -772,9 +856,29 @@ impl SkinnedModelAsset {
     }
 
     pub fn sample_local_pose(&self, clip_name: &str, time_sec: f32, looping: bool) -> BoneLocalPose {
-        let mut local_t: Vec<Vec3> = self.nodes.iter().map(|n| n.translation).collect();
-        let mut local_r: Vec<Quat> = self.nodes.iter().map(|n| n.rotation).collect();
-        let mut local_s: Vec<Vec3> = self.nodes.iter().map(|n| n.scale).collect();
+        let mut out = BoneLocalPose::default();
+        self.sample_local_pose_into(clip_name, time_sec, looping, &mut out);
+        out
+    }
+
+    pub fn sample_local_pose_into(
+        &self,
+        clip_name: &str,
+        time_sec: f32,
+        looping: bool,
+        out: &mut BoneLocalPose,
+    ) {
+        out.t.clear();
+        out.r.clear();
+        out.s.clear();
+        out.t.reserve(self.nodes.len());
+        out.r.reserve(self.nodes.len());
+        out.s.reserve(self.nodes.len());
+        for n in &self.nodes {
+            out.t.push(n.translation);
+            out.r.push(n.rotation);
+            out.s.push(n.scale);
+        }
 
         if let Some(clip) = self
             .animations
@@ -794,13 +898,13 @@ impl SkinnedModelAsset {
                 }
                 match &ch.values {
                     AnimTrackValues::Translation(vals) => {
-                        local_t[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
+                        out.t[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
                     }
                     AnimTrackValues::Rotation(vals) => {
-                        local_r[ch.node_idx] = sample_quat(&ch.times, vals, t, ch.interpolation);
+                        out.r[ch.node_idx] = sample_quat(&ch.times, vals, t, ch.interpolation);
                     }
                     AnimTrackValues::Scale(vals) => {
-                        local_s[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
+                        out.s[ch.node_idx] = sample_vec3(&ch.times, vals, t, ch.interpolation);
                     }
                 }
             }
@@ -809,25 +913,35 @@ impl SkinnedModelAsset {
         // Root Motion horizontal translation is already driven deterministically in `fighter.pos`
         // from `baked_motion.bin`, so zero XZ offset on the root bone to prevent double movement.
         if let Some(root_idx) = self.root_motion_node
-            && root_idx < local_t.len()
+            && root_idx < out.t.len()
         {
-            local_t[root_idx].x = 0.0;
-            local_t[root_idx].z = 0.0;
-        }
-
-        BoneLocalPose {
-            t: local_t,
-            r: local_r,
-            s: local_s,
+            out.t[root_idx].x = 0.0;
+            out.t[root_idx].z = 0.0;
         }
     }
 
     pub fn joint_matrices_from_pose(&self, pose: &BoneLocalPose) -> [[[f32; 4]; 4]; MAX_JOINTS] {
+        let mut locals = Vec::new();
+        let mut globals = Vec::new();
+        self.joint_matrices_from_pose_with_scratch(pose, &mut locals, &mut globals)
+    }
+
+    pub fn joint_matrices_from_pose_with_scratch(
+        &self,
+        pose: &BoneLocalPose,
+        locals: &mut Vec<Mat4>,
+        globals: &mut Vec<Option<Mat4>>,
+    ) -> [[[f32; 4]; 4]; MAX_JOINTS] {
         let mut out = [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS];
-        let locals: Vec<Mat4> = (0..self.nodes.len())
-            .map(|i| Mat4::from_scale_rotation_translation(pose.s[i], pose.r[i], pose.t[i]))
-            .collect();
-        let mut globals: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
+        locals.clear();
+        locals.reserve(self.nodes.len());
+        for i in 0..self.nodes.len() {
+            locals.push(Mat4::from_scale_rotation_translation(
+                pose.s[i], pose.r[i], pose.t[i],
+            ));
+        }
+        globals.clear();
+        globals.resize(self.nodes.len(), None);
 
         fn compute_global(
             idx: usize,
@@ -848,7 +962,7 @@ impl SkinnedModelAsset {
 
         for (slot, &joint_node) in self.joint_nodes.iter().take(MAX_JOINTS).enumerate() {
             if joint_node < self.nodes.len() {
-                let global = compute_global(joint_node, &self.nodes, &locals, &mut globals);
+                let global = compute_global(joint_node, &self.nodes, locals, globals);
                 let ibm = self
                     .inverse_bind_matrices
                     .get(slot)
@@ -1232,14 +1346,14 @@ mod tests {
             .sum();
         assert!(start_diff < 1e-4, "blend start must preserve previous pose, diff={start_diff}");
 
-        // Advance half the blend duration (~0.035s): joint pose must be strictly intermediate
+        // Advance half the attack blend duration (0.025s of 0.05s): joint pose must be strictly intermediate
         let mid = asset.build_skin_uniform_smoothed(
             &fighter,
             &cfg,
             7,
             0,
             &mut smooth,
-            0.035,
+            0.025,
             Vec3::ZERO,
         );
         assert!(smooth.blend_from_pose.is_some());
@@ -1319,6 +1433,41 @@ mod tests {
                 height >= min_h && height <= max_h,
                 "{fighter_id} height {height} out of expected [{min_h}, {max_h}]"
             );
+
+            // Animated idle stance also rests on Y = 0 and faces +X (forward extents balanced).
+            let (idle_min, idle_max) = asset.animated_pose_world_bounds("idle", 0.0);
+            assert!(
+                idle_min.y >= -0.08 && idle_min.y <= 0.08,
+                "{fighter_id} idle feet must rest near y=0, got idle_min_y={}",
+                idle_min.y
+            );
+            assert!(
+                idle_max.x > 0.15 && idle_min.x < -0.10,
+                "{fighter_id} idle silhouette must span +X/-X forward axis: [{}, {}]",
+                idle_min.x,
+                idle_max.x
+            );
+
+            // Primary animations must actively deform joint matrices without locking in T-pose.
+            let bind_pose = asset.joint_matrices_from_pose(&BoneLocalPose {
+                t: asset.nodes.iter().map(|n| n.translation).collect(),
+                r: asset.nodes.iter().map(|n| n.rotation).collect(),
+                s: asset.nodes.iter().map(|n| n.scale).collect(),
+            });
+            for track in ["idle", "run", "jump", "jab", "guard", "hitstun"] {
+                let p0 = asset.sample_joint_matrices(track, 0.0, false);
+                let p1 = asset.sample_joint_matrices(track, 0.18, false);
+                assert!(
+                    p0 != bind_pose || p1 != bind_pose,
+                    "{fighter_id} track `{track}` must deform skeleton away from T-pose"
+                );
+                if matches!(track, "idle" | "run" | "jab") {
+                    assert_ne!(
+                        p0, p1,
+                        "{fighter_id} track `{track}` must animate between t=0.0s and t=0.18s"
+                    );
+                }
+            }
         }
     }
 }

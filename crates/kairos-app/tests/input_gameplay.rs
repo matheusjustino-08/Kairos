@@ -528,6 +528,12 @@ fn continuous_360_mouse_yaw_pitch_clamp_and_escape_pause_flow() {
     let mut camera = ArenaCamera::new();
     let aspect = 16.0 / 9.0;
 
+    // Default Soft Lock-on clamps mouse yaw/pitch offset cleanly; Tab switches to Free 360° orbit
+    assert!(router.lock_on_active);
+    router.handle_key_with_mode(KeyCode::Tab, ElementState::Pressed, false, false);
+    router.handle_key_with_mode(KeyCode::Tab, ElementState::Released, false, false);
+    assert!(!router.lock_on_active, "Tab must toggle to Free Camera 360°");
+
     // Continuous yaw past 45 deg and across 360 wrap without jumping or clamping
     for _ in 0..20 {
         router.handle_mouse_motion(150.0, 0.0, &controls, true);
@@ -542,6 +548,7 @@ fn continuous_360_mouse_yaw_pitch_clamp_and_escape_pause_flow() {
     router.handle_mouse_motion(0.0, -5000.0, &controls, true);
     assert!((router.camera_pitch_deg() - (-20.0)).abs() < 1e-4);
     let (_, eye_up_look) = {
+        camera.lock_on_assist = false;
         camera.world_yaw_rad = Some(router.camera_yaw_offset_rad());
         camera.world_pitch_rad = router.camera_pitch_offset_rad();
         camera.snap();
@@ -551,6 +558,7 @@ fn continuous_360_mouse_yaw_pitch_clamp_and_escape_pause_flow() {
     router.handle_mouse_motion(0.0, 5000.0, &controls, true);
     assert!((router.camera_pitch_deg() - 55.0).abs() < 1e-4);
     let (vp_down, eye_down_look) = {
+        camera.lock_on_assist = false;
         camera.world_yaw_rad = Some(router.camera_yaw_offset_rad());
         camera.world_pitch_rad = router.camera_pitch_offset_rad();
         camera.snap();
@@ -634,7 +642,7 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
     };
     assert_eq!(diag.lines().len(), 7);
 
-    // 2. RMB Guard, Space Jump, Shift Dash, F Projectile, X GuardBreak, C Dodge
+    // 2. RMB Guard, Space Jump, Shift Dash, E Special/Projectile, F GuardBreak, Q KairosCancel
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
     router.clear_combat();
     router.handle_mouse_button(MouseButton::Right, ElementState::Pressed, &controls, true);
@@ -658,8 +666,8 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
     assert!(matches!(session.render_state().fighters[0].state, FighterState::Dash { .. }));
 
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
-    router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
-    router.handle_key_with_mode(KeyCode::KeyF, ElementState::Released, false, false);
+    router.handle_key_with_mode(KeyCode::KeyE, ElementState::Pressed, false, false);
+    router.handle_key_with_mode(KeyCode::KeyE, ElementState::Released, false, false);
     let mut saw_projectile = false;
     for _ in 0..14 {
         let st = session.render_state().clone();
@@ -669,21 +677,20 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
             saw_projectile = true;
         }
     }
-    assert!(saw_projectile, "F key must spawn active projectile");
+    assert!(saw_projectile, "E key must spawn Kuro's active projectile");
 
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
-    router.handle_key_with_mode(KeyCode::KeyX, ElementState::Pressed, false, false);
-    router.handle_key_with_mode(KeyCode::KeyX, ElementState::Released, false, false);
+    router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
+    router.handle_key_with_mode(KeyCode::KeyF, ElementState::Released, false, false);
     let inp_gb = router.sample_inputs_for_state_and_consume(&controls, session.render_state(), 0);
     session.step_simulation_one_frame(inp_gb, Locale::En, &i18n);
     assert!(matches!(session.render_state().fighters[0].state, FighterState::Attack { .. }));
 
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
-    router.handle_key_with_mode(KeyCode::KeyC, ElementState::Pressed, false, false);
-    router.handle_key_with_mode(KeyCode::KeyC, ElementState::Released, false, false);
-    let inp_dodge = router.sample_inputs_for_state_and_consume(&controls, session.render_state(), 0);
-    session.step_simulation_one_frame(inp_dodge, Locale::En, &i18n);
-    assert!(matches!(session.render_state().fighters[0].state, FighterState::Dodge { .. }));
+    router.handle_key_with_mode(KeyCode::KeyQ, ElementState::Pressed, false, false);
+    router.handle_key_with_mode(KeyCode::KeyQ, ElementState::Released, false, false);
+    let inp_q = router.sample_inputs_for_state_and_consume(&controls, session.render_state(), 0);
+    assert!(inp_q[0].has(RawInput::KAIROS_CANCEL));
 
     // 3. GPU Skinned Model matrix translates by fighter.pos with w_axis.w == 1.0
     let asset = SkinnedModelAsset::from_glb_bytes(&generate_base_humanoid_glb()).expect("valid glb");

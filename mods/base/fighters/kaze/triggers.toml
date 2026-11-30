@@ -38,6 +38,12 @@ priority = 10
 
 [[triggers]]
 button = "Projectile"
-context = "Any"
+context = "Ground"
+move_id = "flash_dash_strike"
+priority = 20
+
+[[triggers]]
+button = "Projectile"
+context = "Air"
 move_id = "wind_kunai"
 priority = 10

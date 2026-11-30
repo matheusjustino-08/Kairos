@@ -15,6 +15,7 @@ const MAX_ACTIVE_VOICES: usize = 16;
 pub enum SfxId {
     Whoosh,
     HitLight,
+    HitMedium,
     HitHeavy,
     Block,
     PerfectParry,
@@ -29,9 +30,10 @@ pub enum SfxId {
 }
 
 impl SfxId {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Whoosh,
         Self::HitLight,
+        Self::HitMedium,
         Self::HitHeavy,
         Self::Block,
         Self::PerfectParry,
@@ -49,6 +51,7 @@ impl SfxId {
         match self {
             Self::Whoosh => "sfx_whoosh",
             Self::HitLight => "sfx_hit_light",
+            Self::HitMedium => "sfx_hit_medium",
             Self::HitHeavy => "sfx_hit_heavy",
             Self::Block => "sfx_block",
             Self::PerfectParry => "sfx_perfect_parry",
@@ -67,23 +70,24 @@ impl SfxId {
         match self {
             Self::Whoosh => 0,
             Self::HitLight => 1,
-            Self::HitHeavy => 2,
-            Self::Block => 3,
-            Self::PerfectParry => 4,
-            Self::GuardBreak => 5,
-            Self::SnapStep => 6,
-            Self::KairosCancel => 7,
-            Self::RoundAnnounce => 8,
-            Self::FightSlash => 9,
-            Self::KoBoom => 10,
-            Self::UiHover => 11,
-            Self::UiConfirm => 12,
+            Self::HitMedium => 2,
+            Self::HitHeavy => 3,
+            Self::Block => 4,
+            Self::PerfectParry => 5,
+            Self::GuardBreak => 6,
+            Self::SnapStep => 7,
+            Self::KairosCancel => 8,
+            Self::RoundAnnounce => 9,
+            Self::FightSlash => 10,
+            Self::KoBoom => 11,
+            Self::UiHover => 12,
+            Self::UiConfirm => 13,
         }
     }
 }
 
 struct SfxBank {
-    buffers: [Arc<[f32]>; 13],
+    buffers: [Arc<[f32]>; 14],
 }
 
 impl SfxBank {
@@ -92,6 +96,7 @@ impl SfxBank {
             buffers: [
                 Arc::from(synth_whoosh()),
                 Arc::from(synth_hit_light()),
+                Arc::from(synth_hit_medium()),
                 Arc::from(synth_hit_heavy()),
                 Arc::from(synth_block()),
                 Arc::from(synth_perfect_parry()),
@@ -258,8 +263,10 @@ impl AudioEngine {
                 Some((SfxId::Whoosh, 1.0))
             }
             SimEventKind::AttackHit { damage, .. } => {
-                if *damage >= 100 {
+                if *damage >= 110 {
                     Some((SfxId::HitHeavy, 1.0))
+                } else if *damage >= 85 {
+                    Some((SfxId::HitMedium, 1.0))
                 } else {
                     Some((SfxId::HitLight, 1.0))
                 }
@@ -471,6 +478,26 @@ fn synth_hit_light() -> Vec<f32> {
         out.push((body * 0.9 + snap + click).tanh());
     }
     finish_buffer(out, 0.82)
+}
+
+fn synth_hit_medium() -> Vec<f32> {
+    let n = sample_len(0.145);
+    let sr = SYNTH_SAMPLE_RATE as f32;
+    let mut rng = XorNoise(0x3E4D_5C6B);
+    let mut phase = 0.0_f32;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let sec = (i as f32) / sr;
+        let freq = 46.0 + 135.0 * (-sec * 34.0).exp();
+        phase += TAU * freq / sr;
+        lp += 0.34 * (rng.next_bipolar() - lp);
+        let body = (phase.sin() * 1.35).tanh() * (-sec * 18.0).exp();
+        let crunch = lp * (-sec * 42.0).exp() * 0.72;
+        let transient = if i < 32 { 0.80 * (1.0 - i as f32 / 32.0) } else { 0.0 };
+        out.push((body * 0.92 + crunch + transient).tanh());
+    }
+    finish_buffer(out, 0.87)
 }
 
 fn synth_hit_heavy() -> Vec<f32> {

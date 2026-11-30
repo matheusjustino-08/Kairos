@@ -35,10 +35,23 @@ pub fn build_scene_lines(
     preview_hitbox: Option<Capsule3D>,
 ) -> Vec<LineVertex> {
     let mut verts = Vec::with_capacity(2048);
+    build_scene_lines_into(state, cfg, show_capsules, preview_hitbox, &mut verts);
+    verts
+}
+
+/// Zero-allocation variant filling a caller-owned scratch buffer.
+pub fn build_scene_lines_into(
+    state: &GameState,
+    cfg: &SimConfig,
+    show_capsules: bool,
+    preview_hitbox: Option<Capsule3D>,
+    verts: &mut Vec<LineVertex>,
+) {
+    verts.clear();
 
     if show_capsules {
-        push_ground_grid(&mut verts, 8, 1.0);
-        push_arena_bounds(&mut verts, cfg);
+        push_ground_grid(verts, 8, 1.0);
+        push_arena_bounds(verts, cfg);
     }
 
     if show_capsules {
@@ -52,7 +65,7 @@ pub fn build_scene_lines(
             } else {
                 [0.45, 0.55, 1.00, 1.0]
             };
-            push_capsule(&mut verts, fighter.pushbox_capsule(stats), pushbox_color, 16);
+            push_capsule(verts, fighter.pushbox_capsule(stats), pushbox_color, 16);
 
             let hurtbox_color = match fighter.state {
                 FighterState::Hitstun { .. } => [1.00, 0.45, 0.15, 1.0],
@@ -63,10 +76,10 @@ pub fn build_scene_lines(
                 FighterState::Attack { .. } => [0.85, 0.95, 0.25, 1.0],
                 _ => [0.20, 0.92, 0.42, 1.0],
             };
-            push_capsule(&mut verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);
+            push_capsule(verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);
 
             if let Some(hitbox) = fighter.active_hitbox_capsule(active_moves) {
-                push_capsule(&mut verts, hitbox, [1.0, 0.12, 0.12, 1.0], 16);
+                push_capsule(verts, hitbox, [1.0, 0.12, 0.12, 1.0], 16);
             }
 
             // Facing direction marker on the ground plane
@@ -79,9 +92,9 @@ pub fn build_scene_lines(
             } else {
                 [0.95, 0.95, 0.95, 1.0]
             };
-            push_line(&mut verts, pos, tip, arrow_color);
-            push_line(&mut verts, tip, tip - facing * 0.2 + side, arrow_color);
-            push_line(&mut verts, tip, tip - facing * 0.2 - side, arrow_color);
+            push_line(verts, pos, tip, arrow_color);
+            push_line(verts, tip, tip - facing * 0.2 + side, arrow_color);
+            push_line(verts, tip, tip - facing * 0.2 - side, arrow_color);
         }
     }
 
@@ -93,7 +106,7 @@ pub fn build_scene_lines(
             [1.00, 0.45, 0.20, 1.0]
         };
         push_capsule(
-            &mut verts,
+            verts,
             Capsule3D::new(proj.pos, proj.pos, proj.radius),
             color,
             14,
@@ -101,10 +114,8 @@ pub fn build_scene_lines(
     }
 
     if let Some(preview) = preview_hitbox {
-        push_capsule(&mut verts, preview, [1.0, 0.25, 0.75, 1.0], 16);
+        push_capsule(verts, preview, [1.0, 0.25, 0.75, 1.0], 16);
     }
-
-    verts
 }
 
 #[inline]

@@ -20,7 +20,6 @@ struct StrikePayload {
     damage: i32,
     chip_damage: i32,
     guard_damage: i32,
-    hitstop_frames: u16,
     hitstun_frames: u16,
     blockstun_frames: u16,
     pushback_on_hit: Fix,
@@ -608,6 +607,10 @@ impl GameState {
             let inp = f.input_buffer.latest();
             let wish = wish_direction(inp, lock_dir, lock_right);
 
+            if !matches!(f.state, FighterState::Dash { .. }) {
+                f.dash_cooldown_frames = f.dash_cooldown_frames.saturating_sub(1);
+            }
+
             if !matches!(
                 f.state,
                 FighterState::Guard | FighterState::Blockstun { .. }
@@ -640,8 +643,11 @@ impl GameState {
                     has_connected,
                 } => {
                     let mv = &moves[move_id as usize];
-                    // Hit-confirm combo routes via declarative trigger table
+                    // Hit-confirm combo routes via declarative trigger table (active + early recovery window)
+                    let cancel_window_end = mv.startup_frames + mv.active_frames + 8;
                     if has_connected
+                        && elapsed >= mv.startup_frames
+                        && elapsed <= cancel_window_end
                         && let Some(next_move_id) = choose_triggered_attack(
                             f,
                             moveset,
@@ -664,6 +670,8 @@ impl GameState {
                     // Dash-cancel on connect (cancelable melee routes)
                     if has_connected
                         && mv.cancel_into_dash_on_hit
+                        && f.dash_cooldown_frames == 0
+                        && (f.grounded || f.air_dashes_used == 0)
                         && f.stamina >= stats.dash_stamina_cost
                         && f.input_buffer.consume_buffered_dash(active_tick)
                     {
@@ -881,9 +889,13 @@ impl GameState {
                             f.vel.x = Fix::ZERO;
                             f.vel.z = Fix::ZERO;
                         } else {
-                            let carry = stats.run_speed * Fix::lit("0.60");
+                            let carry = stats.run_speed * Fix::lit("0.55");
                             f.vel.x = wish.x * carry;
                             f.vel.z = wish.z * carry;
+                        }
+                        f.dash_cooldown_frames = 12;
+                        if !f.grounded {
+                            step_air_gravity_only(f, &stats);
                         }
                         f.state = if f.grounded {
                             FighterState::Idle
@@ -906,6 +918,25 @@ impl GameState {
                         f.vel.z = dir.z * step_speed;
                         f.pos.x += f.vel.x;
                         f.pos.z += f.vel.z;
+                        if !f.grounded {
+                            // Air Snap-Step is strictly horizontal: zero positive Y gain, mild hover for <=5f, then full gravity.
+                            if f.vel.y > Fix::ZERO {
+                                f.vel.y = Fix::ZERO;
+                            }
+                            if elapsed < 5 {
+                                f.vel.y = (f.vel.y - stats.gravity * Fix::lit("0.20"))
+                                    .max(-stats.jump_velocity);
+                                f.pos.y += f.vel.y;
+                                if f.pos.y <= Fix::ZERO {
+                                    f.pos.y = Fix::ZERO;
+                                    f.vel = Vec3Fix::ZERO;
+                                    f.grounded = true;
+                                    f.air_dashes_used = 0;
+                                }
+                            } else {
+                                step_air_gravity_only(f, &stats);
+                            }
+                        }
                         f.state = FighterState::Dash {
                             dir,
                             elapsed: elapsed + 1,
@@ -1006,8 +1037,10 @@ impl GameState {
                 return;
             }
 
-            // Buffered Directional / Homing Dash
+            // Buffered Directional / Homing Dash (max 1 air Snap-Step per jump + ground cooldown)
             if stamina >= stats.dash_stamina_cost
+                && f.dash_cooldown_frames == 0
+                && (grounded || f.air_dashes_used == 0)
                 && f.input_buffer.consume_buffered_dash(active_tick)
             {
                 self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
@@ -1144,6 +1177,7 @@ impl GameState {
                 f.kairos_meter -= KAIROS_CANCEL_COST_STEP;
                 f.vel.x = Fix::ZERO;
                 f.vel.z = Fix::ZERO;
+                f.dash_cooldown_frames = 12;
                 f.facing = lock_dir;
                 f.state = if f.grounded {
                     FighterState::Idle
@@ -1185,6 +1219,12 @@ impl GameState {
             (lock_dir, true)
         };
         f.stamina -= stats.dash_stamina_cost;
+        if !f.grounded {
+            f.air_dashes_used = f.air_dashes_used.saturating_add(1).min(1);
+            if f.vel.y > Fix::ZERO {
+                f.vel.y = Fix::ZERO;
+            }
+        }
         if dir.dot(lock_dir) > Fix::lit("0.35") {
             f.kairos_meter = (f.kairos_meter + 4).min(MAX_KAIROS_METER);
         }
@@ -1430,7 +1470,6 @@ impl GameState {
                     damage: mv.damage,
                     chip_damage: mv.chip_damage,
                     guard_damage: mv.guard_damage,
-                    hitstop_frames: mv.hitstop_frames,
                     hitstun_frames: mv.hitstun_frames,
                     blockstun_frames: mv.blockstun_frames,
                     pushback_on_hit: mv.pushback_on_hit,
@@ -1545,7 +1584,6 @@ impl GameState {
                         damage: pr.damage,
                         chip_damage: pr.chip_damage,
                         guard_damage: pr.guard_damage,
-                        hitstop_frames: pr.hitstop_frames,
                         hitstun_frames: pr.hitstun_frames,
                         blockstun_frames: pr.blockstun_frames,
                         pushback_on_hit: pr.pushback_on_hit,
@@ -1587,7 +1625,7 @@ impl GameState {
                 *elapsed = (*elapsed).max(mv.startup_frames + mv.active_frames);
                 *has_connected = false;
             }
-            self.hitstop_remaining = self.hitstop_remaining.max(8);
+            self.hitstop_remaining = self.hitstop_remaining.max(10);
             self.match_stats[def_idx].perfect_parries =
                 self.match_stats[def_idx].perfect_parries.saturating_add(1);
             self.events.push(
@@ -1684,6 +1722,9 @@ impl GameState {
         };
 
         self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
+        if self.fighters[def_idx].hp <= 0 {
+            self.hitstop_remaining = self.hitstop_remaining.max(12);
+        }
     }
 
     /// Applies horizontal pushback to the defender along `(def.pos - atk.pos)` and transfers
@@ -1837,7 +1878,12 @@ fn step_ground_360_movement(
     if wish != Vec3Fix::ZERO {
         let target = Vec2Fix::new(wish.x * stats.run_speed, wish.z * stats.run_speed);
         let delta = target - horiz;
-        let max_accel = stats.run_speed * Fix::lit("0.60");
+        let reversing = horiz.dot(target) < Fix::ZERO;
+        let max_accel = if reversing {
+            stats.run_speed * Fix::lit("0.60")
+        } else {
+            stats.run_speed * Fix::lit("0.34")
+        };
         let mut next = if delta.length() <= max_accel {
             target
         } else {
@@ -1854,7 +1900,7 @@ fn step_ground_360_movement(
         f.facing = wish;
         f.state = FighterState::Run;
     } else {
-        decay_ground_slide(f, stats.run_speed * Fix::lit("0.55"));
+        decay_ground_slide(f, stats.run_speed * Fix::lit("0.52"));
         f.facing = lock_dir;
         f.state = FighterState::Idle;
     }
@@ -1901,6 +1947,7 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
         f.pos.y = Fix::ZERO;
         f.vel = Vec3Fix::ZERO;
         f.grounded = true;
+        f.air_dashes_used = 0;
         if matches!(f.state, FighterState::Jump) {
             f.state = FighterState::Idle;
         }
@@ -1931,17 +1978,26 @@ fn can_block(def: &Fighter) -> bool {
 #[inline]
 fn compute_impact_hitstop(strike: &StrikePayload, is_blocking: bool, guard_broken: bool) -> u16 {
     if guard_broken {
-        return strike.hitstop_frames.max(10);
-    }
-    if is_blocking {
-        return ((strike.hitstop_frames.max(3) * 3) / 4).max(3);
+        return 11;
     }
     let is_heavy = strike.damage >= 110
-        || strike.guard_damage >= 220
+        || strike.guard_damage >= 240
         || strike.launch_vel_y > Fix::ZERO;
+    let is_medium = !is_heavy && strike.damage >= 85;
+    if is_blocking {
+        return if is_heavy {
+            5
+        } else if is_medium {
+            4
+        } else {
+            2
+        };
+    }
     if is_heavy {
-        strike.hitstop_frames.clamp(7, 12)
+        7
+    } else if is_medium {
+        5
     } else {
-        strike.hitstop_frames.max(3)
+        3
     }
 }

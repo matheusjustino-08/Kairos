@@ -288,29 +288,6 @@ impl AppSettings {
     }
 }
 
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RmbMode {
-    #[default]
-    Guard,
-    HeavyAttack,
-}
-
-impl RmbMode {
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::Guard => Self::HeavyAttack,
-            Self::HeavyAttack => Self::Guard,
-        }
-    }
-
-    pub fn i18n_key(self) -> &'static str {
-        match self {
-            Self::Guard => "controls.rmb_guard",
-            Self::HeavyAttack => "controls.rmb_heavy",
-        }
-    }
-}
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ControlAction {
     MoveForward,
@@ -320,18 +297,15 @@ pub enum ControlAction {
     Jump,
     Dash,
     AttackLight,
-    SecondaryMouse,
-    LockOnToggle,
-    SkillProjectile,
+    Guard,
     SkillGuardBreak,
-    SkillDodge,
+    SkillProjectile,
     KairosCancel,
-    SkillExtra1,
-    SkillExtra2,
+    LockOnToggle,
 }
 
 impl ControlAction {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 12] = [
         Self::MoveForward,
         Self::MoveBack,
         Self::MoveLeft,
@@ -339,14 +313,11 @@ impl ControlAction {
         Self::Jump,
         Self::Dash,
         Self::AttackLight,
-        Self::SecondaryMouse,
-        Self::LockOnToggle,
-        Self::SkillProjectile,
+        Self::Guard,
         Self::SkillGuardBreak,
-        Self::SkillDodge,
+        Self::SkillProjectile,
         Self::KairosCancel,
-        Self::SkillExtra1,
-        Self::SkillExtra2,
+        Self::LockOnToggle,
     ];
 
     pub fn i18n_key(self) -> &'static str {
@@ -358,14 +329,29 @@ impl ControlAction {
             Self::Jump => "controls.act_jump",
             Self::Dash => "controls.act_dash",
             Self::AttackLight => "controls.act_light",
-            Self::SecondaryMouse => "controls.act_secondary",
-            Self::LockOnToggle => "controls.act_lock_on",
-            Self::SkillProjectile => "controls.act_projectile",
+            Self::Guard => "controls.act_guard",
             Self::SkillGuardBreak => "controls.act_guard_break",
-            Self::SkillDodge => "controls.act_dodge",
+            Self::SkillProjectile => "controls.act_projectile",
             Self::KairosCancel => "controls.act_kairos_cancel",
-            Self::SkillExtra1 => "controls.act_extra1",
-            Self::SkillExtra2 => "controls.act_extra2",
+            Self::LockOnToggle => "controls.act_lock_on",
+        }
+    }
+
+    fn from_legacy_str(key: &str) -> Option<Self> {
+        match key {
+            "MoveForward" => Some(Self::MoveForward),
+            "MoveBack" => Some(Self::MoveBack),
+            "MoveLeft" => Some(Self::MoveLeft),
+            "MoveRight" => Some(Self::MoveRight),
+            "Jump" => Some(Self::Jump),
+            "Dash" => Some(Self::Dash),
+            "AttackLight" => Some(Self::AttackLight),
+            "Guard" | "SecondaryMouse" => Some(Self::Guard),
+            "SkillGuardBreak" => Some(Self::SkillGuardBreak),
+            "SkillProjectile" => Some(Self::SkillProjectile),
+            "KairosCancel" => Some(Self::KairosCancel),
+            "LockOnToggle" => Some(Self::LockOnToggle),
+            _ => None,
         }
     }
 }
@@ -433,15 +419,32 @@ impl InputBinding {
     }
 }
 
+fn deserialize_bindings_lenient<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<ControlAction, InputBinding>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: BTreeMap<String, InputBinding> = BTreeMap::deserialize(deserializer)?;
+    let mut out = BTreeMap::new();
+    for (k, v) in raw {
+        if let Some(act) = ControlAction::from_legacy_str(&k) {
+            out.insert(act, v);
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ControlsConfig {
     #[serde(default = "default_mouse_sens")]
     pub mouse_sensitivity: f32,
     #[serde(default)]
     pub invert_mouse_y: bool,
-    #[serde(default)]
-    pub rmb_mode: RmbMode,
-    #[serde(default = "default_bindings")]
+    #[serde(
+        default = "default_bindings",
+        deserialize_with = "deserialize_bindings_lenient"
+    )]
     pub bindings: BTreeMap<ControlAction, InputBinding>,
 }
 
@@ -450,7 +453,6 @@ impl Default for ControlsConfig {
         Self {
             mouse_sensitivity: default_mouse_sens(),
             invert_mouse_y: false,
-            rmb_mode: RmbMode::Guard,
             bindings: default_bindings(),
         }
     }
@@ -498,14 +500,11 @@ fn default_bindings() -> BTreeMap<ControlAction, InputBinding> {
     m.insert(ControlAction::Jump, InputBinding::Key("Space".into()));
     m.insert(ControlAction::Dash, InputBinding::Key("ShiftLeft".into()));
     m.insert(ControlAction::AttackLight, InputBinding::Mouse("Left".into()));
-    m.insert(ControlAction::SecondaryMouse, InputBinding::Mouse("Right".into()));
-    m.insert(ControlAction::LockOnToggle, InputBinding::Mouse("Middle".into()));
-    m.insert(ControlAction::SkillProjectile, InputBinding::Key("KeyF".into()));
-    m.insert(ControlAction::SkillGuardBreak, InputBinding::Key("KeyX".into()));
-    m.insert(ControlAction::SkillDodge, InputBinding::Key("KeyC".into()));
+    m.insert(ControlAction::Guard, InputBinding::Mouse("Right".into()));
+    m.insert(ControlAction::SkillGuardBreak, InputBinding::Key("KeyF".into()));
+    m.insert(ControlAction::SkillProjectile, InputBinding::Key("KeyE".into()));
     m.insert(ControlAction::KairosCancel, InputBinding::Key("KeyQ".into()));
-    m.insert(ControlAction::SkillExtra1, InputBinding::Key("KeyZ".into()));
-    m.insert(ControlAction::SkillExtra2, InputBinding::Key("KeyV".into()));
+    m.insert(ControlAction::LockOnToggle, InputBinding::Key("Tab".into()));
     m
 }
 
@@ -674,12 +673,12 @@ mod tests {
             controls.binding_for(ControlAction::AttackLight),
             Some(&InputBinding::Mouse("Left".into()))
         );
-        controls.set_binding(ControlAction::SkillExtra1, InputBinding::Key("KeyQ".into()));
+        controls.set_binding(ControlAction::SkillProjectile, InputBinding::Key("KeyR".into()));
         controls.save_to_path(&controls_path).expect("save controls");
         let loaded_ctrl = ControlsConfig::load_or_default(&controls_path);
         assert_eq!(
-            loaded_ctrl.binding_for(ControlAction::SkillExtra1),
-            Some(&InputBinding::Key("KeyQ".into()))
+            loaded_ctrl.binding_for(ControlAction::SkillProjectile),
+            Some(&InputBinding::Key("KeyR".into()))
         );
 
         let _ = fs::remove_dir_all(&dir);

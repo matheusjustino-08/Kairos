@@ -134,6 +134,17 @@ impl SessionCoordinator {
         }
     }
 
+    pub fn update_ui_visuals(&mut self, dt_secs: f32, p1_max_hp: f32, p2_max_hp: f32) {
+        let state = if self.online.is_active() {
+            &self.online.state
+        } else if let Some(ref p) = self.replay_ui.player {
+            &p.current_state
+        } else {
+            &self.runner.state
+        };
+        self.ui_flow.update_visuals(dt_secs, state, p1_max_hp, p2_max_hp);
+    }
+
     pub fn technical_overlay_open(&self) -> bool {
         self.editor.open
             || self.training.open
