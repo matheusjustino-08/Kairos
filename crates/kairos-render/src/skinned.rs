@@ -13,13 +13,42 @@ use crate::RenderError;
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
 
 pub const MAX_JOINTS: usize = 64;
+pub const POSE_BLEND_DURATION_SECS: f32 = 0.07;
 
-/// Render-only rotation & lean smoothing state per fighter (never affects `kairos-sim`).
+/// Interpolatable local bone pose (translation, rotation, scale) prior to forward kinematics.
+#[derive(Clone, Debug)]
+pub struct BoneLocalPose {
+    t: Vec<Vec3>,
+    r: Vec<Quat>,
+    s: Vec<Vec3>,
+}
+
+impl BoneLocalPose {
+    fn lerp(&self, target: &Self, alpha: f32) -> Self {
+        let n = self.t.len().min(target.t.len());
+        let a = alpha.clamp(0.0, 1.0);
+        let mut t = Vec::with_capacity(n);
+        let mut r = Vec::with_capacity(n);
+        let mut s = Vec::with_capacity(n);
+        for i in 0..n {
+            t.push(self.t[i].lerp(target.t[i], a));
+            r.push(self.r[i].slerp(target.r[i], a).normalize());
+            s.push(self.s[i].lerp(target.s[i], a));
+        }
+        Self { t, r, s }
+    }
+}
+
+/// Render-only rotation, lean & pose-to-pose crossfade state per fighter (never affects `kairos-sim`).
 #[derive(Clone, Debug, Default)]
 pub struct FighterVisualSmoothing {
     pub yaw_rad: Option<f32>,
     pub lean_pitch: f32,
     pub bank_roll: f32,
+    pub active_clip: String,
+    pub last_pose: Option<BoneLocalPose>,
+    pub blend_from_pose: Option<BoneLocalPose>,
+    pub blend_elapsed: f32,
 }
 
 #[repr(C)]
@@ -421,7 +450,31 @@ impl SkinnedModelAsset {
         let (clip_name, time_sec, looping) =
             self.resolve_anim_clip(fighter, cfg, sim_frame, player_idx);
 
-        let joints = self.sample_joint_matrices(clip_name, time_sec, looping);
+        if smooth.active_clip != clip_name {
+            if !smooth.active_clip.is_empty() {
+                smooth.blend_from_pose = smooth.last_pose.clone();
+                smooth.blend_elapsed = 0.0;
+            }
+            smooth.active_clip = clip_name.to_owned();
+        } else if smooth.blend_from_pose.is_some() {
+            smooth.blend_elapsed += dt_safe;
+        }
+
+        let target_pose = self.sample_local_pose(clip_name, time_sec, looping);
+        let final_pose = if let Some(ref prev_pose) = smooth.blend_from_pose {
+            let alpha = (smooth.blend_elapsed / POSE_BLEND_DURATION_SECS).clamp(0.0, 1.0);
+            if alpha >= 1.0 {
+                smooth.blend_from_pose = None;
+                target_pose
+            } else {
+                prev_pose.lerp(&target_pose, alpha)
+            }
+        } else {
+            target_pose
+        };
+        smooth.last_pose = Some(final_pose.clone());
+
+        let joints = self.joint_matrices_from_pose(&final_pose);
         let mut uni = SkinUniform {
             model: model.to_cols_array_2d(),
             base_color,
@@ -479,7 +532,11 @@ impl SkinnedModelAsset {
         time_sec: f32,
         looping: bool,
     ) -> [[[f32; 4]; 4]; MAX_JOINTS] {
-        let mut out = [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS];
+        let pose = self.sample_local_pose(clip_name, time_sec, looping);
+        self.joint_matrices_from_pose(&pose)
+    }
+
+    pub fn sample_local_pose(&self, clip_name: &str, time_sec: f32, looping: bool) -> BoneLocalPose {
         let mut local_t: Vec<Vec3> = self.nodes.iter().map(|n| n.translation).collect();
         let mut local_r: Vec<Quat> = self.nodes.iter().map(|n| n.rotation).collect();
         let mut local_s: Vec<Vec3> = self.nodes.iter().map(|n| n.scale).collect();
@@ -523,8 +580,17 @@ impl SkinnedModelAsset {
             local_t[root_idx].z = 0.0;
         }
 
+        BoneLocalPose {
+            t: local_t,
+            r: local_r,
+            s: local_s,
+        }
+    }
+
+    pub fn joint_matrices_from_pose(&self, pose: &BoneLocalPose) -> [[[f32; 4]; 4]; MAX_JOINTS] {
+        let mut out = [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS];
         let locals: Vec<Mat4> = (0..self.nodes.len())
-            .map(|i| Mat4::from_scale_rotation_translation(local_s[i], local_r[i], local_t[i]))
+            .map(|i| Mat4::from_scale_rotation_translation(pose.s[i], pose.r[i], pose.t[i]))
             .collect();
         let mut globals: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
 
@@ -738,5 +804,108 @@ mod tests {
         assert!((world_p.y - 0.75).abs() < 1e-4);
         assert!((world_p.z - (-0.5)).abs() < 1e-4);
         assert!((world_p.w - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pose_to_pose_blending_interpolates_joint_transitions_within_70ms() {
+        let bytes = generate_base_humanoid_glb();
+        let asset = SkinnedModelAsset::from_glb_bytes(&bytes).expect("valid skinned GLB");
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let mut fighter = kairos_sim::GameState::new(&cfg).fighters[0].clone();
+        let mut smooth = FighterVisualSmoothing::default();
+
+        // Start in idle for a couple frames so last_pose is populated
+        let idle_uni = asset.build_skin_uniform_smoothed(
+            &fighter,
+            &cfg,
+            6,
+            0,
+            &mut smooth,
+            1.0 / 60.0,
+            Vec3::ZERO,
+        );
+        assert_eq!(smooth.active_clip, "idle");
+
+        // Switch immediately to attack: first transition frame starts blend at alpha = 0 (near idle)
+        fighter.state = FighterState::Attack {
+            move_id: 0,
+            elapsed: 4,
+            has_connected: false,
+        };
+        let target_only = asset.sample_joint_matrices("jab", 4.0 / 60.0, false);
+        let t0 = asset.build_skin_uniform_smoothed(
+            &fighter,
+            &cfg,
+            7,
+            0,
+            &mut smooth,
+            1.0 / 60.0,
+            Vec3::ZERO,
+        );
+        assert!(smooth.blend_from_pose.is_some());
+        let start_diff: f32 = t0
+            .joints
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(idle_uni.joints.iter().flatten().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(start_diff < 1e-4, "blend start must preserve previous pose, diff={start_diff}");
+
+        // Advance half the blend duration (~0.035s): joint pose must be strictly intermediate
+        let mid = asset.build_skin_uniform_smoothed(
+            &fighter,
+            &cfg,
+            7,
+            0,
+            &mut smooth,
+            0.035,
+            Vec3::ZERO,
+        );
+        assert!(smooth.blend_from_pose.is_some());
+        let diff_mid_from_idle: f32 = mid
+            .joints
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(idle_uni.joints.iter().flatten().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        let diff_mid_from_target: f32 = mid
+            .joints
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(target_only.iter().flatten().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(diff_mid_from_idle > 0.01);
+        assert!(diff_mid_from_target > 0.01);
+
+        // Finish past POSE_BLEND_DURATION_SECS (0.07s): blend completes smoothly to exact target pose
+        let done = asset.build_skin_uniform_smoothed(
+            &fighter,
+            &cfg,
+            7,
+            0,
+            &mut smooth,
+            0.05,
+            Vec3::ZERO,
+        );
+        assert!(smooth.blend_from_pose.is_none());
+        let residual: f32 = done
+            .joints
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(target_only.iter().flatten().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(residual < 1e-3);
     }
 }

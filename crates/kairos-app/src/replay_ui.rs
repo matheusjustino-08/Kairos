@@ -86,7 +86,7 @@ impl ReplayUiState {
         sim_cfg: &SimConfig,
         active_seed: u64,
         active_frame: u32,
-        active_inputs: &[[u16; 2]],
+        active_inputs: &[[u32; 2]],
         logic_mods: &[LogicModEntry],
     ) {
         if !self.open {
@@ -119,7 +119,7 @@ impl ReplayUiState {
                         }
                     }
                     if ui.button(i18n.get(locale, "replay.export_desync")).clicked() {
-                        let (seed, frame, inputs, mods): (u64, u32, &[[u16; 2]], &[LogicModEntry]) =
+                        let (seed, frame, inputs, mods): (u64, u32, &[[u32; 2]], &[LogicModEntry]) =
                             if let Some(ref p) = self.player {
                                 (
                                     p.replay.seed,
@@ -277,7 +277,7 @@ pub fn auto_save_replay_file(
     replays_dir: &Path,
     seed: u64,
     logic_mods: Vec<LogicModEntry>,
-    inputs: Vec<[u16; 2]>,
+    inputs: Vec<[u32; 2]>,
 ) -> Option<PathBuf> {
     if inputs.is_empty() {
         return None;

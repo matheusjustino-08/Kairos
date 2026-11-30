@@ -225,6 +225,8 @@ pub struct HudSettings {
     pub show_footer_hints: bool,
     #[serde(default = "default_vol_85")]
     pub camera_shake_intensity: u8,
+    #[serde(default = "default_true")]
+    pub impact_frames_enabled: bool,
 }
 
 impl Default for HudSettings {
@@ -234,6 +236,7 @@ impl Default for HudSettings {
             hud_scale: 1.0,
             show_footer_hints: true,
             camera_shake_intensity: 85,
+            impact_frames_enabled: true,
         }
     }
 }
@@ -322,12 +325,13 @@ pub enum ControlAction {
     SkillProjectile,
     SkillGuardBreak,
     SkillDodge,
+    KairosCancel,
     SkillExtra1,
     SkillExtra2,
 }
 
 impl ControlAction {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::MoveForward,
         Self::MoveBack,
         Self::MoveLeft,
@@ -340,6 +344,7 @@ impl ControlAction {
         Self::SkillProjectile,
         Self::SkillGuardBreak,
         Self::SkillDodge,
+        Self::KairosCancel,
         Self::SkillExtra1,
         Self::SkillExtra2,
     ];
@@ -358,6 +363,7 @@ impl ControlAction {
             Self::SkillProjectile => "controls.act_projectile",
             Self::SkillGuardBreak => "controls.act_guard_break",
             Self::SkillDodge => "controls.act_dodge",
+            Self::KairosCancel => "controls.act_kairos_cancel",
             Self::SkillExtra1 => "controls.act_extra1",
             Self::SkillExtra2 => "controls.act_extra2",
         }
@@ -497,6 +503,7 @@ fn default_bindings() -> BTreeMap<ControlAction, InputBinding> {
     m.insert(ControlAction::SkillProjectile, InputBinding::Key("KeyF".into()));
     m.insert(ControlAction::SkillGuardBreak, InputBinding::Key("KeyX".into()));
     m.insert(ControlAction::SkillDodge, InputBinding::Key("KeyC".into()));
+    m.insert(ControlAction::KairosCancel, InputBinding::Key("KeyQ".into()));
     m.insert(ControlAction::SkillExtra1, InputBinding::Key("KeyZ".into()));
     m.insert(ControlAction::SkillExtra2, InputBinding::Key("KeyV".into()));
     m

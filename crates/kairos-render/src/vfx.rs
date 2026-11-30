@@ -1,7 +1,7 @@
 use std::f32::consts::PI;
 
 use glam::Vec3;
-use kairos_sim::{FighterState, GameState, SimEvent, SimEventKind};
+use kairos_sim::{FighterState, GameState, KairosCancelKind, SimEvent, SimEventKind};
 
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
 use crate::wireframe::LineVertex;
@@ -10,7 +10,9 @@ use crate::wireframe::LineVertex;
 enum BurstKind {
     CleanHit,
     Blocked,
+    PerfectParry,
     GuardBreak,
+    KairosCancel(KairosCancelKind),
     ProjClash,
 }
 
@@ -76,11 +78,25 @@ impl VfxSystem {
                     lifetime: 0.22,
                     seed: evt.seq,
                 }),
+                SimEventKind::PerfectParry { .. } => self.bursts.push(ImpactBurst {
+                    pos: pos + Vec3::new(0.0, 1.05, 0.0),
+                    kind: BurstKind::PerfectParry,
+                    age: 0.0,
+                    lifetime: 0.34,
+                    seed: evt.seq,
+                }),
                 SimEventKind::GuardBroken { .. } => self.bursts.push(ImpactBurst {
                     pos: pos + Vec3::new(0.0, 1.0, 0.0),
                     kind: BurstKind::GuardBreak,
                     age: 0.0,
                     lifetime: 0.45,
+                    seed: evt.seq,
+                }),
+                SimEventKind::KairosCancel { kind, .. } => self.bursts.push(ImpactBurst {
+                    pos: pos + Vec3::new(0.0, 0.95, 0.0),
+                    kind: BurstKind::KairosCancel(kind),
+                    age: 0.0,
+                    lifetime: 0.38,
                     seed: evt.seq,
                 }),
                 SimEventKind::ProjectileClash { .. } => self.bursts.push(ImpactBurst {
@@ -156,6 +172,21 @@ impl VfxSystem {
                     push_ring(out, b.pos, r, 6, col);
                     push_ring(out, b.pos + Vec3::Y * 0.04, r * 0.72, 6, [0.98, 0.72, 0.20, alpha]);
                 }
+                BurstKind::PerfectParry => {
+                    let r = 0.28 + t * 1.15;
+                    let slash_len = 0.55 + t * 0.85;
+                    let col_white = [1.0, 1.0, 1.0, alpha];
+                    let col_cyan = [0.0, 0.94, 0.88, alpha];
+                    push_ring(out, b.pos, r, 4, col_white);
+                    push_ring(out, b.pos, r * 0.72, 8, col_cyan);
+                    for (ax, az) in [(1.0_f32, 0.35_f32), (-1.0_f32, -0.35_f32)] {
+                        let d = Vec3::new(ax * 0.7, 0.7, az).normalize() * slash_len;
+                        out.push(LineVertex { pos: (b.pos - d).to_array(), color: col_white });
+                        out.push(LineVertex { pos: (b.pos + d).to_array(), color: col_white });
+                    }
+                    let rays = ((10.0 * self.density).round() as usize).max(6);
+                    push_radial_sparks(out, b.pos, 0.12, 0.45 + t * 1.15, rays, b.seed, col_cyan);
+                }
                 BurstKind::GuardBreak => {
                     let r1 = 0.30 + t * 1.65;
                     let r2 = 0.18 + t * 1.10;
@@ -165,6 +196,18 @@ impl VfxSystem {
                     push_ring(out, b.pos, r2, 8, col2);
                     let rays = ((12.0 * self.density).round() as usize).max(6);
                     push_radial_sparks(out, b.pos, 0.25, 0.55 + t * 1.35, rays, b.seed, col1);
+                }
+                BurstKind::KairosCancel(kind) => {
+                    let primary = match kind {
+                        KairosCancelKind::Offensive => [1.0, 0.26, 0.38, alpha],
+                        KairosCancelKind::Defensive => [1.0, 0.80, 0.24, alpha],
+                        KairosCancelKind::Neutral => [0.0, 0.92, 0.84, alpha],
+                    };
+                    let ring_r = 0.32 + t * 1.55;
+                    push_ring(out, b.pos, ring_r, 8, primary);
+                    push_ring(out, b.pos + Vec3::Y * (t * 0.35), ring_r * 0.65, 8, [0.96, 0.98, 1.0, alpha]);
+                    let rays = ((10.0 * self.density).round() as usize).max(6);
+                    push_radial_sparks(out, b.pos, 0.18, 0.50 + t * 1.25, rays, b.seed, primary);
                 }
                 BurstKind::ProjClash => {
                     let r = 0.20 + t * 0.85;
@@ -261,6 +304,25 @@ mod tests {
                 frame: 11,
                 seq: 2,
                 kind: SimEventKind::GuardBroken { player: 1 },
+                pos: Vec3Fix::ZERO,
+            },
+            SimEvent {
+                frame: 12,
+                seq: 3,
+                kind: SimEventKind::PerfectParry {
+                    defender: 0,
+                    attacker: 1,
+                    move_id: 0,
+                },
+                pos: Vec3Fix::new(Fix::ZERO, Fix::ONE, Fix::ZERO),
+            },
+            SimEvent {
+                frame: 13,
+                seq: 4,
+                kind: SimEventKind::KairosCancel {
+                    player: 0,
+                    kind: KairosCancelKind::Offensive,
+                },
                 pos: Vec3Fix::ZERO,
             },
         ]);

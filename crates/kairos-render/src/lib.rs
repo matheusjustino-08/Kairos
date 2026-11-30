@@ -5,6 +5,7 @@ pub mod skinned;
 pub mod vfx;
 pub mod wireframe;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -122,10 +123,12 @@ pub struct WireframeRenderer {
     post_bind_group: wgpu::BindGroup,
     skinned_models: [Option<SkinnedGpuResources>; 2],
     fighter_smoothing: [FighterVisualSmoothing; 2],
+    impact_frame_queue: VecDeque<u8>,
     last_render_time: Option<Instant>,
     pub camera: ArenaCamera,
     pub vfx: VfxSystem,
     pub visuals: VisualConfig,
+    pub impact_frames_enabled: bool,
     pub show_debug_capsules: bool,
     pub online_visual_lock: bool,
 }
@@ -519,10 +522,12 @@ impl WireframeRenderer {
             post_bind_group,
             skinned_models: [None, None],
             fighter_smoothing: [FighterVisualSmoothing::default(), FighterVisualSmoothing::default()],
+            impact_frame_queue: VecDeque::with_capacity(8),
             last_render_time: None,
             camera: ArenaCamera::new(),
             vfx: VfxSystem::new(),
             visuals,
+            impact_frames_enabled: true,
             show_debug_capsules: true,
             online_visual_lock: false,
         })
@@ -579,6 +584,9 @@ impl WireframeRenderer {
     }
 
     pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
+        if !self.impact_frames_enabled {
+            self.impact_frame_queue.clear();
+        }
         if events.is_empty() {
             return;
         }
@@ -586,11 +594,31 @@ impl WireframeRenderer {
         for evt in events {
             match evt.kind {
                 SimEventKind::AttackHit { damage, .. } => {
-                    let trauma = if damage >= 110 { 0.55 } else { 0.34 };
-                    self.camera.add_trauma(trauma);
+                    let heavy = damage >= 100;
+                    self.camera.add_trauma(if heavy { 0.55 } else { 0.34 });
+                    if heavy && self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                        self.impact_frame_queue.extend([1, 2, 2]);
+                    }
                 }
                 SimEventKind::AttackBlocked { .. } => self.camera.add_trauma(0.18),
-                SimEventKind::GuardBroken { .. } => self.camera.add_trauma(0.82),
+                SimEventKind::PerfectParry { .. } => {
+                    self.camera.add_trauma(0.30);
+                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                        self.impact_frame_queue.extend([1, 3]);
+                    }
+                }
+                SimEventKind::GuardBroken { .. } => {
+                    self.camera.add_trauma(0.82);
+                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                        self.impact_frame_queue.extend([1, 2, 2]);
+                    }
+                }
+                SimEventKind::KairosCancel { .. } => {
+                    self.camera.add_trauma(0.38);
+                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                        self.impact_frame_queue.extend([1, 3, 3]);
+                    }
+                }
                 SimEventKind::ProjectileClash { .. } => self.camera.add_trauma(0.28),
                 _ => {}
             }
@@ -775,12 +803,18 @@ impl WireframeRenderer {
             }
         }
 
+        let impact_mode = if self.impact_frames_enabled {
+            self.impact_frame_queue.pop_front().unwrap_or(0) as f32
+        } else {
+            self.impact_frame_queue.clear();
+            0.0
+        };
         let post_uniform = PostUniform {
             params: [
                 self.visuals.filter_preset.as_u32() as f32,
                 1.0 / (self.config.width.max(1) as f32),
                 1.0 / (self.config.height.max(1) as f32),
-                0.0,
+                impact_mode,
             ],
         };
         self.queue

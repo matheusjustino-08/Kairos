@@ -29,7 +29,7 @@ pub struct SyncTestRunner {
     seen_events: VecDeque<(u32, u32, SimEventKind)>,
     state_history: VecDeque<GameState>,
     script_host: Box<dyn SimScriptHost>,
-    pub recorded_inputs: Vec<[u16; 2]>,
+    pub recorded_inputs: Vec<[u32; 2]>,
     pub total_unique_events: u64,
     pub total_rollbacks: u64,
 }
@@ -211,7 +211,7 @@ pub fn fuzzed_combat_inputs(seed: u64, frame: u32) -> [RawInput; 2] {
     }
 
     fn gen_player(word: u64) -> RawInput {
-        let mut bits = 0u16;
+        let mut bits = 0u32;
         // Pick deterministic 360° movement direction from low 4 bits
         match word & 0xF {
             0..=2 => bits |= RawInput::MOVE_FORWARD,
@@ -233,6 +233,7 @@ pub fn fuzzed_combat_inputs(seed: u64, frame: u32) -> [RawInput; 2] {
             9..=11 => bits |= RawInput::GUARD,
             12 => bits |= RawInput::DODGE,
             13 => bits |= RawInput::JUMP,
+            14 => bits |= RawInput::KAIROS_CANCEL,
             _ => {}
         }
 

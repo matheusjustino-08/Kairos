@@ -1,7 +1,7 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use kairos_mod::{BaseModPack, TriggerButton, TriggerContext};
 use kairos_render::camera::CameraMode;
-use kairos_sim::GameState;
+use kairos_sim::{GameState, SimEvent, SimEventKind};
 
 use crate::i18n::{I18n, Locale};
 use crate::input_router::NavAction;
@@ -134,7 +134,7 @@ impl DiagnosticsOverlayData<'_> {
                 clean.right_axis(),
                 clean.forward_axis(),
                 self.p1_raw.yaw_step(),
-                self.p1_raw.0 & 0x07FF
+                self.p1_raw.0 & 0x0FFF
             ),
             format!(
                 "P1 pos=({:.2}, {:.2}, {:.2}) vel=({:.2}, {:.2}, {:.2}) hp={}",
@@ -173,6 +173,9 @@ pub struct UiFlowState {
     pub pause_hover_anim: [f32; 7],
     pub p1_hp_trail: f32,
     pub p2_hp_trail: f32,
+    pub hud_callout_key: Option<&'static str>,
+    pub hud_callout_player: usize,
+    pub hud_callout_timer: f32,
     pub pending_actions: Vec<UiScreenAction>,
 }
 
@@ -189,6 +192,9 @@ impl Default for UiFlowState {
             pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             p1_hp_trail: 1.0,
             p2_hp_trail: 1.0,
+            hud_callout_key: None,
+            hud_callout_player: 0,
+            hud_callout_timer: 0.0,
             pending_actions: Vec::new(),
         }
     }
@@ -290,10 +296,34 @@ impl UiFlowState {
         });
     }
 
+    pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
+        for evt in events {
+            match evt.kind {
+                SimEventKind::PerfectParry { defender, .. } => {
+                    self.hud_callout_key = Some("hud.perfect_parry");
+                    self.hud_callout_player = (defender as usize).min(1);
+                    self.hud_callout_timer = 0.95;
+                }
+                SimEventKind::KairosCancel { player, .. } => {
+                    self.hud_callout_key = Some("hud.kairos_cancel");
+                    self.hud_callout_player = (player as usize).min(1);
+                    self.hud_callout_timer = 0.95;
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn update_visuals(&mut self, dt: f32, state: &GameState, p1_max_hp: f32, p2_max_hp: f32) {
         self.screen_enter_t = (self.screen_enter_t + dt * 4.2).min(1.0);
         self.stat_bar_anim = (self.stat_bar_anim + dt * 3.6).min(1.0);
         self.orbit_yaw = (self.orbit_yaw + dt * 0.14) % std::f32::consts::TAU;
+        if self.hud_callout_timer > 0.0 {
+            self.hud_callout_timer = (self.hud_callout_timer - dt).max(0.0);
+            if self.hud_callout_timer <= 0.0 {
+                self.hud_callout_key = None;
+            }
+        }
 
         for i in 0..7 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
@@ -1376,6 +1406,33 @@ impl UiFlowState {
                     Some(i18n.get(locale, "hud.guard_label")),
                     false,
                 );
+                let p1_pos_ratio = ((state.fighters[0].posture as f32) / p1_max_grd.max(1.0)).clamp(0.0, 1.0);
+                let p1_pos_col = if p1_pos_ratio >= 0.70 {
+                    DANGER_RED
+                } else {
+                    Color32::from_rgb(240, 118, 52)
+                };
+                draw_resource_bar(
+                    painter,
+                    Rect::from_min_size(
+                        Pos2::new(p1_x, top_y + 68.0 * hud_scale),
+                        Vec2::new(bar_w * 0.44, 11.0 * hud_scale),
+                    ),
+                    p1_pos_ratio,
+                    p1_pos_col,
+                    Some(i18n.get(locale, "hud.posture_label")),
+                    false,
+                );
+                draw_kairos_meter_bar(
+                    painter,
+                    Rect::from_min_size(
+                        Pos2::new(p1_x + bar_w * 0.46, top_y + 68.0 * hud_scale),
+                        Vec2::new(bar_w * 0.54, 11.0 * hud_scale),
+                    ),
+                    state.fighters[0].kairos_meter,
+                    i18n.get(locale, "hud.kairos_label"),
+                    false,
+                );
 
                 // P2 right side
                 let p2_x = center_x + clock_w * 0.5 + 16.0;
@@ -1419,6 +1476,70 @@ impl UiFlowState {
                     Some(i18n.get(locale, "hud.stamina_label")),
                     true,
                 );
+                let p2_pos_ratio = ((state.fighters[1].posture as f32) / p2_max_grd.max(1.0)).clamp(0.0, 1.0);
+                let p2_pos_col = if p2_pos_ratio >= 0.70 {
+                    DANGER_RED
+                } else {
+                    Color32::from_rgb(240, 118, 52)
+                };
+                draw_kairos_meter_bar(
+                    painter,
+                    Rect::from_min_size(
+                        Pos2::new(p2_x, top_y + 68.0 * hud_scale),
+                        Vec2::new(bar_w * 0.54, 11.0 * hud_scale),
+                    ),
+                    state.fighters[1].kairos_meter,
+                    i18n.get(locale, "hud.kairos_label"),
+                    true,
+                );
+                draw_resource_bar(
+                    painter,
+                    Rect::from_min_size(
+                        Pos2::new(p2_x + bar_w * 0.56, top_y + 68.0 * hud_scale),
+                        Vec2::new(bar_w * 0.44, 11.0 * hud_scale),
+                    ),
+                    p2_pos_ratio,
+                    p2_pos_col,
+                    Some(i18n.get(locale, "hud.posture_label")),
+                    true,
+                );
+
+                // Transient Perfect Parry / Kairos Cancel Swiss-Brutalist callout
+                if let Some(key) = self.hud_callout_key
+                    && self.hud_callout_timer > 0.0
+                {
+                    let fade = (self.hud_callout_timer / 0.25).clamp(0.0, 1.0);
+                    let call_accent = if key == "hud.perfect_parry" {
+                        Color32::from_rgb(245, 250, 255)
+                    } else if self.hud_callout_player == 0 {
+                        STAMINA_CYAN
+                    } else {
+                        P2_DEFAULT_ACCENT
+                    };
+                    let badge_x = if self.hud_callout_player == 0 {
+                        p1_x + bar_w * 0.48
+                    } else {
+                        p2_x + bar_w * 0.52
+                    };
+                    let badge_rect = Rect::from_center_size(
+                        Pos2::new(badge_x, top_y + 104.0 * hud_scale),
+                        Vec2::new(196.0 * hud_scale, 28.0 * hud_scale),
+                    );
+                    draw_chamfered_rect(
+                        painter,
+                        badge_rect,
+                        6.0,
+                        with_alpha(BG_PANEL_ELEVATED, (235.0 * fade) as u8),
+                        Stroke::new(1.5, with_alpha(call_accent, (255.0 * fade) as u8)),
+                    );
+                    painter.text(
+                        badge_rect.center(),
+                        Align2::CENTER_CENTER,
+                        i18n.get(locale, key),
+                        font_display(13.0 * hud_scale),
+                        with_alpha(call_accent, (255.0 * fade) as u8),
+                    );
+                }
 
                 // Subtle bottom pause hint
                 if settings.hud.show_footer_hints {
@@ -2149,6 +2270,25 @@ impl UiFlowState {
                         settings.hud.camera_shake_intensity = (v * 100.0).round() as u8;
                         settings_dirty = true;
                     }
+
+                    let (t, h) = draw_toggle_row(
+                        ui,
+                        "si_impact_frames",
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + step * 4.0), Vec2::new(row_w, row_h)),
+                        i18n.get(locale, "settings.impact_frames"),
+                        settings.hud.impact_frames_enabled,
+                        on_lbl,
+                        off_lbl,
+                        row_cursor == 4,
+                        accent,
+                    );
+                    if h {
+                        row_cursor = 4;
+                    }
+                    if t {
+                        settings.hud.impact_frames_enabled = !settings.hud.impact_frames_enabled;
+                        settings_dirty = true;
+                    }
                 }
                 _ => {
                     let top_h = 34.0;
@@ -2321,9 +2461,86 @@ const fn settings_tab_row_count(tab: usize) -> usize {
     match tab {
         0 => 5,
         1 => 5,
-        2 => 4,
-        _ => 17,
+        2 => 5,
+        _ => 18,
     }
+}
+
+fn draw_kairos_meter_bar(
+    painter: &egui::Painter,
+    rect: Rect,
+    meter: i32,
+    label: &str,
+    right_aligned: bool,
+) {
+    let meter = meter.clamp(0, 100) as u16;
+    let step_ready = meter >= 25;
+    let cancel_ready = meter >= 50;
+    let frame_col = if cancel_ready {
+        STAMINA_CYAN
+    } else if step_ready {
+        with_alpha(STAMINA_CYAN, 190)
+    } else {
+        HAIRLINE
+    };
+    painter.rect_filled(rect, 2.0, Color32::from_rgb(10, 14, 20));
+    let seg_gap = 4.0;
+    let seg_w = ((rect.width() - seg_gap) * 0.5).max(4.0);
+    let seg_rects = if right_aligned {
+        [
+            Rect::from_min_size(Pos2::new(rect.max.x - seg_w, rect.min.y), Vec2::new(seg_w, rect.height())),
+            Rect::from_min_size(rect.min, Vec2::new(seg_w, rect.height())),
+        ]
+    } else {
+        [
+            Rect::from_min_size(rect.min, Vec2::new(seg_w, rect.height())),
+            Rect::from_min_size(Pos2::new(rect.min.x + seg_w + seg_gap, rect.min.y), Vec2::new(seg_w, rect.height())),
+        ]
+    };
+    for (idx, seg_r) in seg_rects.iter().enumerate() {
+        let low = (idx as u16) * 50;
+        let frac = ((meter.saturating_sub(low)) as f32 / 50.0).clamp(0.0, 1.0);
+        if frac > 0.0 {
+            let fill_w = seg_r.width() * frac;
+            let fill_rect = if right_aligned {
+                Rect::from_min_size(Pos2::new(seg_r.max.x - fill_w, seg_r.min.y), Vec2::new(fill_w, seg_r.height()))
+            } else {
+                Rect::from_min_size(seg_r.min, Vec2::new(fill_w, seg_r.height()))
+            };
+            let seg_col = if idx == 0 && meter >= 50 {
+                Color32::from_rgb(245, 250, 255)
+            } else if idx == 1 && meter >= 100 {
+                GUARD_AMBER
+            } else {
+                STAMINA_CYAN
+            };
+            painter.rect_filled(fill_rect, 1.0, seg_col);
+        }
+        painter.rect_stroke(*seg_r, 1.0, Stroke::new(1.0, frame_col), egui::StrokeKind::Inside);
+    }
+    // 25% Snap-Step threshold notch inside segment 0
+    let notch_x = seg_rects[0].center().x;
+    painter.line_segment(
+        [Pos2::new(notch_x, rect.min.y), Pos2::new(notch_x, rect.max.y)],
+        Stroke::new(1.0, with_alpha(TEXT_PRIMARY, 160)),
+    );
+    let align = if right_aligned {
+        Align2::RIGHT_CENTER
+    } else {
+        Align2::LEFT_CENTER
+    };
+    let text_pos = if right_aligned {
+        Pos2::new(rect.max.x - 6.0, rect.center().y)
+    } else {
+        Pos2::new(rect.min.x + 6.0, rect.center().y)
+    };
+    painter.text(
+        text_pos,
+        align,
+        format!("{label} {meter}%"),
+        font_mono(9.0),
+        if cancel_ready { TEXT_DARK } else { TEXT_PRIMARY },
+    );
 }
 
 #[cfg(test)]

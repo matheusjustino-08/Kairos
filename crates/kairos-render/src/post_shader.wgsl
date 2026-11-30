@@ -1,6 +1,7 @@
 struct PostUniform {
     // x = preset (0=None, 1=SwissBrutalist, 2=AnimeCel, 3=ComicHalftone)
-    // y = texel_x (1.0 / width), z = texel_y (1.0 / height), w = reserved
+    // y = texel_x (1.0 / width), z = texel_y (1.0 / height)
+    // w = impact_frame_mode (0=None, 1=DarkSilhouette, 2=BrutalistFlash, 3=KairosFlash)
     params: vec4<f32>,
 };
 
@@ -72,6 +73,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         rgb = mix(rgb * 1.06, rgb * 0.76, dot_mask * 0.65);
         let ink = smoothstep(0.12, 0.32, edge) * 0.85;
         rgb = mix(rgb, vec3<f32>(0.02, 0.02, 0.03), ink);
+    }
+
+    let impact_mode = i32(u_post.params.w + 0.5);
+    if (impact_mode == 1) {
+        // Dark ink silhouette flash (Swiss Brutalist hitstop invert)
+        let lum = luma(rgb);
+        let blk = step(0.58, lum);
+        let inv_col = mix(vec3<f32>(0.02, 0.02, 0.04), vec3<f32>(0.92, 0.94, 0.98), blk * 0.25);
+        let rim_edge = smoothstep(0.08, 0.28, edge);
+        rgb = mix(inv_col, vec3<f32>(1.0, 1.0, 1.0), rim_edge * 0.85);
+    } else if (impact_mode == 2) {
+        // High-contrast brutalist impact frame (stark white/black/crimson flash)
+        let lum = luma(rgb);
+        let flash = step(0.32, lum);
+        rgb = mix(vec3<f32>(0.03, 0.03, 0.05), vec3<f32>(0.97, 0.97, 0.95), flash);
+        let slash_edge = smoothstep(0.10, 0.30, edge);
+        rgb = mix(rgb, vec3<f32>(0.92, 0.16, 0.24), slash_edge * 0.72);
+    } else if (impact_mode == 3) {
+        // Kairos cyan/white high-contrast flash
+        let lum = luma(rgb);
+        let flash = step(0.34, lum);
+        rgb = mix(vec3<f32>(0.02, 0.08, 0.14), vec3<f32>(0.88, 0.98, 1.0), flash);
+        let arc_edge = smoothstep(0.10, 0.30, edge);
+        rgb = mix(rgb, vec3<f32>(0.0, 0.88, 0.82), arc_edge * 0.75);
     }
 
     return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);

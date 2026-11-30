@@ -53,6 +53,7 @@ pub struct InputRouter {
     pub free_cam_yaw_offset_deg: f32,
     pub cam_pitch_offset_deg: f32,
     pub last_raw_mouse_delta: (f64, f64),
+    mouse_idle_secs: f32,
     awaiting_capture: bool,
     captured_binding: Option<InputBinding>,
 }
@@ -73,10 +74,11 @@ impl Default for InputRouter {
             pad_slots,
             stick_menu_dir: [0, 0],
             nav_queue: Vec::new(),
-            lock_on_active: false,
+            lock_on_active: true,
             free_cam_yaw_offset_deg: 0.0,
             cam_pitch_offset_deg: 12.0,
             last_raw_mouse_delta: (0.0, 0.0),
+            mouse_idle_secs: 0.5,
             awaiting_capture: false,
             captured_binding: None,
         }
@@ -152,6 +154,8 @@ impl InputRouter {
     pub fn reset_camera_for_match(&mut self, state: &kairos_sim::GameState, local_player_idx: usize) {
         self.free_cam_yaw_offset_deg = lock_dir_yaw_deg(state, local_player_idx);
         self.cam_pitch_offset_deg = 12.0;
+        self.lock_on_active = true;
+        self.mouse_idle_secs = 0.5;
         self.last_raw_mouse_delta = (0.0, 0.0);
     }
 
@@ -294,12 +298,12 @@ impl InputRouter {
             return;
         }
         self.last_raw_mouse_delta = (dx, dy);
+        if dx.abs() + dy.abs() > 0.25 {
+            self.mouse_idle_secs = 0.0;
+        }
         let sens = controls.mouse_sensitivity.clamp(0.1, 3.0);
         let y_sign = if controls.invert_mouse_y { -1.0 } else { 1.0 };
 
-        if dx.abs() > 2.0 {
-            self.lock_on_active = false;
-        }
         self.free_cam_yaw_offset_deg =
             (self.free_cam_yaw_offset_deg + (dx as f32) * 0.16 * sens).rem_euclid(360.0);
         self.cam_pitch_offset_deg =
@@ -308,25 +312,41 @@ impl InputRouter {
 
     fn toggle_or_recenter_lock_on(&mut self) {
         self.lock_on_active = !self.lock_on_active;
+        if self.lock_on_active {
+            self.mouse_idle_secs = 0.5;
+        }
     }
 
-    /// Gently steers the free-look camera yaw toward the opponent while soft lock-on is active.
+    /// Gently steers the free-look camera yaw toward the opponent while soft lock-on is active
+    /// without fighting active mouse movement.
     pub fn apply_lock_on_follow(
         &mut self,
         state: &kairos_sim::GameState,
         local_player_idx: usize,
         dt_secs: f32,
     ) {
-        if !self.lock_on_active {
+        let dt = dt_secs.clamp(1.0 / 240.0, 0.05);
+        self.mouse_idle_secs = (self.mouse_idle_secs + dt).min(10.0);
+        if !self.lock_on_active || self.mouse_idle_secs < 0.30 {
             return;
         }
+        let idx = local_player_idx.min(1);
+        let dx = ((state.fighters[1 - idx].pos.x - state.fighters[idx].pos.x).to_bits() as f32)
+            / 65536.0;
+        let dz = ((state.fighters[1 - idx].pos.z - state.fighters[idx].pos.z).to_bits() as f32)
+            / 65536.0;
+        let dist_m = (dx * dx + dz * dz).sqrt();
+        let close_damp = ((dist_m - 0.85) / 1.15).clamp(0.18, 1.0);
+
         let target_deg = lock_dir_yaw_deg(state, local_player_idx);
         let mut diff = (target_deg - self.free_cam_yaw_offset_deg).rem_euclid(360.0);
         if diff > 180.0 {
             diff -= 360.0;
         }
-        let alpha = (1.0 - (-12.0 * dt_secs.clamp(1.0 / 240.0, 0.05)).exp()).clamp(0.0, 1.0);
-        self.free_cam_yaw_offset_deg = (self.free_cam_yaw_offset_deg + diff * alpha).rem_euclid(360.0);
+        let rate = 5.5 * close_damp;
+        let alpha = (1.0 - (-rate * dt).exp()).clamp(0.0, 1.0);
+        self.free_cam_yaw_offset_deg =
+            (self.free_cam_yaw_offset_deg + diff * alpha).rem_euclid(360.0);
     }
 
     /// Polls `gilrs` events (hot-plug connect/disconnect + menu navigation edges).
@@ -544,6 +564,11 @@ impl InputRouter {
             p1.set(RawInput::DODGE, true);
         }
 
+        // Universal Kairos Cancel (`Q` default)
+        if self.is_bound_pressed(controls, ControlAction::KairosCancel) {
+            p1.set(RawInput::KAIROS_CANCEL, true);
+        }
+
         // Legacy L fallback for Guard
         if !is_key_claimed(controls, KeyCode::KeyL) && self.is_key_active(KeyCode::KeyL) {
             p1.set(RawInput::GUARD, true);
@@ -589,6 +614,9 @@ impl InputRouter {
         }
         if self.pressed_keys.contains(&KeyCode::KeyP) {
             p2.set(RawInput::DODGE, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::ControlRight) {
+            p2.set(RawInput::KAIROS_CANCEL, true);
         }
         p2
     }
@@ -700,7 +728,10 @@ fn sample_gamepad_raw(pad: gilrs::Gamepad<'_>) -> RawInput {
     if pad.is_pressed(Button::RightTrigger2) {
         raw.set(RawInput::DASH, true);
     }
-    if pad.is_pressed(Button::LeftTrigger) || pad.is_pressed(Button::LeftTrigger2) {
+    if pad.is_pressed(Button::LeftTrigger) {
+        raw.set(RawInput::KAIROS_CANCEL, true);
+    }
+    if pad.is_pressed(Button::LeftTrigger2) {
         raw.set(RawInput::GUARD, true);
     }
     if pad.is_pressed(Button::East) {
@@ -737,6 +768,7 @@ mod tests {
         router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
         router.handle_key_with_mode(KeyCode::KeyC, ElementState::Pressed, false, false);
         router.handle_key_with_mode(KeyCode::KeyX, ElementState::Pressed, false, false);
+        router.handle_key_with_mode(KeyCode::KeyQ, ElementState::Pressed, false, false);
         router.handle_mouse_motion(160.0, 0.0, &controls, true);
 
         let [p1, _] = router.sample_inputs_with_controls(&controls);
@@ -745,7 +777,43 @@ mod tests {
         assert!(p1.has(RawInput::ATTACK_PROJECTILE));
         assert!(p1.has(RawInput::DODGE));
         assert!(p1.has(RawInput::ATTACK_GUARD_BREAK));
+        assert!(p1.has(RawInput::KAIROS_CANCEL));
+        assert!(router.lock_on_active, "soft lock-on must remain armed after mouse motion");
         assert_ne!(p1.yaw_step(), 0);
+    }
+
+    #[test]
+    fn hybrid_soft_lock_on_waits_for_mouse_idle_before_steering_yaw() {
+        let pack = kairos_mod::BaseModPack::load_default().expect("mods/base");
+        let cfg = pack.to_sim_config().expect("cfg");
+        let mut state = kairos_sim::GameState::new(&cfg);
+        state.fighters[0].pos.x = kairos_math::Fix::lit("-3.0");
+        state.fighters[1].pos.x = kairos_math::Fix::lit("3.0");
+
+        let mut router = InputRouter::new();
+        let controls = ControlsConfig::default();
+        router.reset_camera_for_match(&state, 0);
+        assert!(router.lock_on_active);
+
+        // Panning camera away must immediately keep mouse-chosen yaw without fighting lock-on
+        router.handle_mouse_motion(320.0, 0.0, &controls, true);
+        let yaw_after_mouse = router.camera_yaw_deg();
+        router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
+        assert!(
+            (router.camera_yaw_deg() - yaw_after_mouse).abs() < 1e-4,
+            "lock-on follow must not fight active mouse movement within 0.30s"
+        );
+
+        // Once mouse stays idle past 0.30s, lock-on follow smoothly steers back toward opponent (0 deg)
+        for _ in 0..35 {
+            router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
+        }
+        let target_deg = lock_dir_yaw_deg(&state, 0);
+        let mut diff = (target_deg - router.camera_yaw_deg()).rem_euclid(360.0);
+        if diff > 180.0 {
+            diff -= 360.0;
+        }
+        assert!(diff.abs() < 25.0, "expected smooth follow toward opponent, diff={diff}");
     }
 
     #[test]

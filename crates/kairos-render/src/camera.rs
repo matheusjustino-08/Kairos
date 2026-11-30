@@ -46,6 +46,7 @@ pub struct ArenaCamera {
     pub shake_scale: f32,
     smoothed_eye: Option<Vec3>,
     smoothed_target: Option<Vec3>,
+    smoothed_arm_dist: f32,
     smoothed_fov_deg: f32,
     shake_phase: f32,
 }
@@ -69,6 +70,7 @@ impl ArenaCamera {
             shake_scale: 1.0,
             smoothed_eye: None,
             smoothed_target: None,
+            smoothed_arm_dist: 3.65,
             smoothed_fov_deg: 52.0,
             shake_phase: 0.0,
         }
@@ -107,7 +109,16 @@ impl ArenaCamera {
                     let pitch = self
                         .world_pitch_rad
                         .clamp((-20.0_f32).to_radians(), 55.0_f32.to_radians());
-                    let arm_dist = 3.65;
+                    let duel_dist = (opp - me).length();
+                    let desired_arm_dist = (2.95 + duel_dist * 0.22).clamp(3.05, 4.75);
+                    if self.smoothed_eye.is_none() {
+                        self.smoothed_arm_dist = desired_arm_dist;
+                    } else {
+                        let dist_alpha = (1.0 - (-8.5 * dt).exp()).clamp(0.0, 1.0);
+                        self.smoothed_arm_dist +=
+                            (desired_arm_dist - self.smoothed_arm_dist) * dist_alpha;
+                    }
+                    let arm_dist = self.smoothed_arm_dist;
                     let horiz_dist = arm_dist * pitch.cos();
                     let pivot = me + Vec3::new(0.0, 1.38, 0.0) + cam_right * 0.55;
                     let eye_y = (pivot.y + arm_dist * pitch.sin()).max(0.35);
@@ -124,8 +135,11 @@ impl ArenaCamera {
                             cam_fwd.z * look_dist * pitch.cos(),
                         );
                     let target = if self.lock_on_assist {
-                        let opp_focus = opp + Vec3::new(0.0, 1.15, 0.0);
-                        free_target.lerp(opp_focus, 0.30)
+                        let to_opp = Vec3::new(opp.x - me.x, 0.0, opp.z - me.z)
+                            .normalize_or(cam_fwd);
+                        let front_alignment = cam_fwd.dot(to_opp).clamp(0.0, 1.0);
+                        let duel_focus = me.lerp(opp, 0.60) + Vec3::new(0.0, 1.18, 0.0);
+                        free_target.lerp(duel_focus, 0.28 + 0.34 * front_alignment)
                     } else {
                         free_target
                     };
@@ -270,5 +284,42 @@ mod tests {
         cam.snap();
         let (_, eye_high) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
         assert!(eye_high.y > eye_low.y + 2.0 && eye_high.y < 5.0);
+    }
+
+    #[test]
+    fn hybrid_camera_scales_distance_and_frames_duel_with_lock_on() {
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let mut state = GameState::new(&cfg);
+        let mut cam = ArenaCamera::new();
+        let aspect = 16.0 / 9.0;
+
+        // Close duel range vs wide duel range must scale smoothed_arm_dist dynamically
+        state.fighters[0].pos.x = kairos_math::Fix::lit("-0.8");
+        state.fighters[1].pos.x = kairos_math::Fix::lit("0.8");
+        cam.world_yaw_rad = Some(0.0);
+        cam.lock_on_assist = true;
+        cam.snap();
+        let (vp_close, eye_close) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        let arm_close = cam.smoothed_arm_dist;
+
+        state.fighters[0].pos.x = kairos_math::Fix::lit("-4.0");
+        state.fighters[1].pos.x = kairos_math::Fix::lit("4.0");
+        cam.snap();
+        let (vp_wide, eye_wide) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        let arm_wide = cam.smoothed_arm_dist;
+
+        assert!(arm_wide > arm_close + 0.5);
+        assert_ne!(vp_close, vp_wide);
+        assert!((eye_wide - eye_close).length() > 1.0);
+
+        // Toggle lock-on assist shifts target framing toward duel midpoint while keeping mouse orbit
+        cam.lock_on_assist = false;
+        cam.snap();
+        let (vp_free, _) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
+        assert_ne!(vp_free, vp_wide);
     }
 }
