@@ -2,15 +2,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kairos_app::audio::{AudioEngine, SfxId};
 use kairos_app::egui_bridge::EguiBridge;
 use kairos_app::i18n::{I18n, Locale};
-use kairos_app::input_router::InputRouter;
+use kairos_app::input_router::{InputRouter, NavAction};
 use kairos_app::mode::{SessionCoordinator, SessionMode, ShortcutOutcome, UiActionBatch};
 use kairos_app::session::{
     SyncTestRunner, fuzzed_combat_inputs, scripted_combat_inputs,
 };
 use kairos_app::settings::{
-    AppSettings, ControlsConfig, DEFAULT_CONTROLS_PATH, DEFAULT_SETTINGS_PATH, WindowMode,
+    AppSettings, AudioChannel, ControlsConfig, DEFAULT_CONTROLS_PATH, DEFAULT_SETTINGS_PATH,
+    WindowMode,
 };
 use kairos_app::training::TrainingUiAction;
 use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData};
@@ -84,6 +86,7 @@ fn main() {
     let mut app = KairosApp {
         window: None,
         renderer: None,
+        audio: AudioEngine::new(),
         egui: EguiBridge::new(),
         input: InputRouter::new(),
         session,
@@ -96,6 +99,7 @@ fn main() {
         raw_mouse_seen: false,
         last_cursor_pos: None,
         was_in_active_combat: false,
+        last_ui_focus_sig: (0, 0, 0),
         i18n,
         locale,
         last_tick: Instant::now(),
@@ -239,6 +243,7 @@ fn run_headless_check(
 struct KairosApp {
     window: Option<Arc<Window>>,
     renderer: Option<WireframeRenderer>,
+    audio: AudioEngine,
     egui: EguiBridge,
     input: InputRouter,
     session: SessionCoordinator,
@@ -251,6 +256,7 @@ struct KairosApp {
     raw_mouse_seen: bool,
     last_cursor_pos: Option<(f64, f64)>,
     was_in_active_combat: bool,
+    last_ui_focus_sig: (u8, usize, usize),
     i18n: I18n,
     locale: Locale,
     last_tick: Instant,
@@ -261,6 +267,31 @@ struct KairosApp {
 }
 
 impl KairosApp {
+    fn ui_focus_signature(&self) -> (u8, usize, usize) {
+        match self.session.ui_flow.screen {
+            AppScreen::MainMenu => (1, self.session.ui_flow.main_cursor, 0),
+            AppScreen::CharacterSelect {
+                p1_idx,
+                p2_idx,
+                active_slot,
+                ..
+            } => (2, p1_idx * 100 + p2_idx, active_slot),
+            AppScreen::Settings {
+                tab, row_cursor, ..
+            } => (3, tab, row_cursor),
+            AppScreen::InMatch {
+                paused: true,
+                pause_cursor,
+                move_list_player,
+                show_move_list,
+            } => (
+                4,
+                pause_cursor + if show_move_list { 100 } else { 0 },
+                move_list_player,
+            ),
+            AppScreen::InMatch { paused: false, .. } => (0, 0, 0),
+        }
+    }
     #[inline]
     fn is_in_active_combat(&self) -> bool {
         !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open()
@@ -334,12 +365,14 @@ impl KairosApp {
     }
 
     fn handle_ui_batch(&mut self, batch: UiActionBatch) {
+        let mut played_confirm = false;
         match batch.outcome {
             ShortcutOutcome::CycleLocale => {
                 self.set_locale(self.locale.next());
                 let _ = self
                     .settings
                     .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+                played_confirm = true;
             }
             ShortcutOutcome::Exit => self.should_exit = true,
             ShortcutOutcome::None => {}
@@ -349,11 +382,13 @@ impl KairosApp {
             let _ = self
                 .settings
                 .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+            played_confirm = true;
         }
         if batch.save_controls {
             let _ = self
                 .controls
                 .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
+            played_confirm = true;
         }
         if batch.match_started {
             let local_idx = self.local_player_index();
@@ -362,6 +397,16 @@ impl KairosApp {
             if let Some(renderer) = &mut self.renderer {
                 renderer.camera.snap();
             }
+            played_confirm = true;
+        }
+        if played_confirm {
+            self.audio.play_sfx(
+                SfxId::UiConfirm,
+                AudioChannel::Ui,
+                &self.settings.audio,
+                self.window_focused,
+                1.0,
+            );
         }
         if batch.title_dirty && let Some(window) = &self.window {
             window.set_title(&self.window_title());
@@ -616,6 +661,7 @@ impl KairosApp {
             renderer.camera.world_pitch_rad = self.input.camera_pitch_offset_rad();
             renderer.camera.lock_on_assist = self.input.lock_on_active;
             renderer.camera.shake_scale = self.settings.hud.shake_scale();
+            renderer.impact_frames_enabled = self.settings.hud.impact_frames_enabled;
             renderer.vfx.density = self.settings.video.quality.vfx_density();
             renderer.visuals = self.session.pack.visuals.clone();
             let surface_size = renderer.surface_size();
@@ -909,11 +955,54 @@ impl ApplicationHandler for KairosApp {
         self.input.poll_gamepads(menu_mode);
         let nav_actions = self.input.drain_nav_actions();
         if !nav_actions.is_empty() {
+            if nav_actions.iter().any(|a| matches!(a, NavAction::Confirm)) {
+                self.audio.play_sfx(
+                    SfxId::UiConfirm,
+                    AudioChannel::Ui,
+                    &self.settings.audio,
+                    self.window_focused,
+                    1.0,
+                );
+            } else if nav_actions.iter().any(|a| {
+                matches!(
+                    a,
+                    NavAction::Up
+                        | NavAction::Down
+                        | NavAction::Left
+                        | NavAction::Right
+                        | NavAction::Secondary
+                        | NavAction::Back
+                        | NavAction::Pause
+                )
+            }) {
+                self.audio.play_sfx(
+                    SfxId::UiHover,
+                    AudioChannel::Ui,
+                    &self.settings.audio,
+                    self.window_focused,
+                    1.0,
+                );
+            }
             let p1_id = self.session.fighter_select.p1_id.clone();
             let p2_id = self.session.fighter_select.p2_id.clone();
             self.session
                 .ui_flow
                 .apply_nav_actions(&nav_actions, &self.session.pack, &p1_id, &p2_id);
+        }
+
+        let focus_sig = self.ui_focus_signature();
+        if focus_sig != self.last_ui_focus_sig {
+            if focus_sig.0 != 0 && self.last_ui_focus_sig.0 == focus_sig.0 && nav_actions.is_empty()
+            {
+                self.audio.play_sfx(
+                    SfxId::UiHover,
+                    AudioChannel::Ui,
+                    &self.settings.audio,
+                    self.window_focused,
+                    1.0,
+                );
+            }
+            self.last_ui_focus_sig = focus_sig;
         }
 
         let p1_max_hp = self
@@ -969,6 +1058,9 @@ impl ApplicationHandler for KairosApp {
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                self.session.ui_flow.ingest_sim_events(&events);
+                self.audio
+                    .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
                 if let Some(renderer) = &mut self.renderer {
                     renderer.ingest_sim_events(&events);
                 }
@@ -1001,6 +1093,9 @@ impl ApplicationHandler for KairosApp {
                 let events = self
                     .session
                     .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                self.session.ui_flow.ingest_sim_events(&events);
+                self.audio
+                    .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
                 if let Some(renderer) = &mut self.renderer {
                     renderer.ingest_sim_events(&events);
                 }
@@ -1019,6 +1114,9 @@ impl ApplicationHandler for KairosApp {
                     let events = self
                         .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                    self.session.ui_flow.ingest_sim_events(&events);
+                    self.audio
+                        .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
                     if let Some(renderer) = &mut self.renderer {
                         renderer.ingest_sim_events(&events);
                     }

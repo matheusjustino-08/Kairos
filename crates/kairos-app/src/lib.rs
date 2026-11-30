@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod editor;
 pub mod egui_bridge;
 pub mod fighter_select;
