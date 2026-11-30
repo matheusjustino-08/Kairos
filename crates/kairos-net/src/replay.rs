@@ -17,7 +17,7 @@ pub struct ReplayFile {
     pub mod_api_version: u16,
     pub seed: u64,
     pub logic_mods: Vec<LogicModEntry>,
-    pub inputs: Vec<[u16; 2]>,
+    pub inputs: Vec<[u32; 2]>,
 }
 
 impl ReplayFile {
@@ -277,7 +277,7 @@ mod tests {
         let cfg = pack.to_sim_config().expect("valid config");
         let seed = 0x1234_5678_9ABC_DEF0u64;
 
-        let inputs: Vec<[u16; 2]> = (0..360u32)
+        let inputs: Vec<[u32; 2]> = (0..360u32)
             .map(|f| {
                 let p = scripted_600f_inputs(f);
                 [p[0].0, p[1].0]

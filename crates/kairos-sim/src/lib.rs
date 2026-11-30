@@ -18,9 +18,10 @@ pub use input::{
 pub use script::{NoopScriptHost, SimHook, SimScriptHost};
 pub use state::{
     CUSTOM_DATA_BYTES, Fighter, FighterMoveSet, FighterSimStats, FighterState, GameState,
+    KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KairosCancelKind, MAX_KAIROS_METER,
     MAX_MOVE_FRAMES, MAX_MOVE_TRIGGERS, MAX_PROJECTILES, MAX_SIM_MOVES, MOVE_TAG_LEN, MoveKind,
-    MoveTrigger, Projectile, SIM_EVENT_CAPACITY, SimEvent, SimEventKind, SimEventQueue,
-    SimMoveData, TriggerContext,
+    MoveTrigger, PERFECT_PARRY_WINDOW_FRAMES, Projectile, SIM_EVENT_CAPACITY, SimEvent,
+    SimEventKind, SimEventQueue, SimMoveData, TriggerContext,
 };
 
 /// Immutable match configuration constructed from mod data before running simulation frames.
@@ -617,5 +618,213 @@ mod tests {
             gb_hit.hitstop_remaining >= 9,
             "guard break should trigger >=10f dramatic freeze"
         );
+    }
+
+    #[test]
+    fn per_hit_lunge_and_snap_step_close_gap_deterministically_without_skating() {
+        let cfg = fixture_config();
+
+        // 1. Snap-Step executes 12-16 frames with clean neutral stop (zero skating velocity)
+        let mut step_st = GameState::new(&cfg);
+        step_st.advance_frame(&cfg, [RawInput(RawInput::DASH), RawInput::NONE]);
+        assert!(matches!(step_st.fighters[0].state, FighterState::Dash { .. }));
+        let step_len = cfg.fighters[0].dash_duration_frames.clamp(12, 16);
+        for _ in 0..step_len {
+            step_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(step_st.fighters[0].state, FighterState::Idle);
+        assert_eq!(step_st.fighters[0].vel.x, Fix::ZERO);
+        assert_eq!(step_st.fighters[0].vel.z, Fix::ZERO);
+
+        // 2. Per-Hit Lunge: P1 at -1.00 and P2 at +1.10 (dist=2.10m > eff_reach 1.48m, <= 3.25m)
+        // Lunge closes gap during startup so jab still connects cleanly without whiffing air.
+        let mut lunge_st = GameState::new(&cfg);
+        lunge_st.fighters[0].pos.x = Fix::lit("-1.00");
+        lunge_st.fighters[1].pos.x = Fix::lit("1.10");
+        lunge_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..10 {
+            lunge_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(
+            lunge_st.fighters[1].hp < cfg.fighters[1].max_hp,
+            "magnetic lunge inside engagement radius must close gap and land jab"
+        );
+
+        // 3. Outside engagement radius (>3.25m), attack must NOT magnet-teleport across arena
+        let mut far_st = GameState::new(&cfg);
+        far_st.fighters[0].pos.x = Fix::lit("-2.50");
+        far_st.fighters[1].pos.x = Fix::lit("2.50");
+        far_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..10 {
+            far_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(far_st.fighters[1].hp, cfg.fighters[1].max_hp);
+    }
+
+    #[test]
+    fn perfect_parry_within_5_frames_negates_posture_chip_pushback_and_grants_advantage() {
+        let cfg = fixture_config();
+        let mut state = GameState::new(&cfg);
+        state.fighters[0].pos.x = Fix::lit("-0.35");
+        state.fighters[1].pos.x = Fix::lit("0.55");
+        let p2_start_x = state.fighters[1].pos.x;
+
+        // Frame 0: P1 starts jab (startup = 7). P2 stays idle until frame 5 (2f before impact!).
+        state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..4 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        // Frames 5..7: P2 presses GUARD inside the 5-frame Perfect Parry window.
+        for _ in 0..3 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+
+        assert_eq!(state.fighters[1].hp, cfg.fighters[1].max_hp, "zero chip damage on Perfect Parry");
+        assert_eq!(state.fighters[1].posture, 0, "zero posture accumulation on Perfect Parry");
+        assert_eq!(state.fighters[1].pos.x, p2_start_x, "zero pushback on Perfect Parry");
+        assert_eq!(state.fighters[1].state, FighterState::Idle, "defender is immediately actionable");
+        assert!(state.fighters[1].kairos_meter >= 35, "Perfect Parry awards Kairós meter");
+        assert!(
+            state
+                .events
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::PerfectParry { attacker: 0, defender: 1, .. })),
+            "SimEventKind::PerfectParry must fire cleanly"
+        );
+        // After hitstop drains, P2 punishes P1 during recovery with huge frame advantage
+        while state.hitstop_remaining > 0 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::ATTACK_LIGHT)]);
+        }
+        state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::ATTACK_LIGHT)]);
+        assert!(matches!(state.fighters[1].state, FighterState::Attack { .. }));
+        assert!(matches!(state.fighters[0].state, FighterState::Attack { .. }));
+    }
+
+    #[test]
+    fn posture_accumulation_triggers_guard_break_and_regenerates_outside_pressure() {
+        let cfg = fixture_config();
+        let mut state = GameState::new(&cfg);
+        state.fighters[0].pos.x = Fix::lit("-0.35");
+        state.fighters[1].pos.x = Fix::lit("0.55");
+
+        // Pre-block 8 frames so guard_frames > 5 (normal block, NOT Perfect Parry).
+        state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        for _ in 0..6 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::GUARD)]);
+        for _ in 0..10 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+
+        assert!(
+            state.fighters[1].posture > 0 && state.fighters[1].posture < cfg.fighters[1].max_guard_gauge,
+            "normal block must build posture meter: posture={}",
+            state.fighters[1].posture
+        );
+        let built_posture = state.fighters[1].posture;
+
+        // Release guard outside pressure -> posture regenerates downward cleanly
+        for _ in 0..20 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(
+            state.fighters[1].posture < built_posture,
+            "posture must decay outside pressure ({} < {})",
+            state.fighters[1].posture,
+            built_posture
+        );
+
+        // High posture + blocked hit overflows posture and triggers GuardBreak
+        state.fighters[1].posture = cfg.fighters[1].max_guard_gauge - 100;
+        state.fighters[1].guard_gauge = 100;
+        state.fighters[0].pos.x = Fix::lit("-0.35");
+        state.fighters[1].pos.x = Fix::lit("0.55");
+        for _ in 0..6 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::GUARD)]);
+        for _ in 0..10 {
+            state.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        assert!(matches!(state.fighters[1].state, FighterState::GuardBreak { .. }));
+        assert_eq!(state.fighters[1].posture, cfg.fighters[1].max_guard_gauge);
+    }
+
+    #[test]
+    fn kairos_cancel_dispatches_offensive_defensive_and_neutral_snap_step_modes() {
+        let cfg = fixture_config();
+
+        // 1. Neutral Snap-Step Cancel (25 meter)
+        let mut neutral_st = GameState::new(&cfg);
+        neutral_st.fighters[0].kairos_meter = 50;
+        neutral_st.advance_frame(&cfg, [RawInput(RawInput::DASH), RawInput::NONE]);
+        neutral_st.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL), RawInput::NONE]);
+        assert_eq!(neutral_st.fighters[0].state, FighterState::Idle);
+        // Forward Snap-Step awards +4 meter (50 -> 54) and Neutral Kairós Cancel spends 25 (54 -> 29).
+        assert_eq!(neutral_st.fighters[0].kairos_meter, 29);
+        assert_eq!(neutral_st.fighters[0].vel.x, Fix::ZERO);
+        assert!(neutral_st.events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::KairosCancel {
+                player: 0,
+                kind: KairosCancelKind::Neutral
+            }
+        )));
+
+        // 2. Offensive Kairós Cancel during hit/hitstop (50 meter)
+        let mut off_st = GameState::new(&cfg);
+        off_st.fighters[0].pos.x = Fix::lit("-0.35");
+        off_st.fighters[1].pos.x = Fix::lit("0.55");
+        off_st.fighters[0].kairos_meter = 60;
+        off_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..8 {
+            off_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if off_st.hitstop_remaining > 0 {
+                break;
+            }
+        }
+        off_st.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL), RawInput::NONE]);
+        assert_eq!(off_st.fighters[0].state, FighterState::Idle);
+        assert!(off_st.fighters[0].kairos_meter < 60);
+        assert!(off_st.events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::KairosCancel {
+                player: 0,
+                kind: KairosCancelKind::Offensive
+            }
+        )));
+
+        // 3. Defensive Guard Push Cancel out of Blockstun (50 meter)
+        let mut def_st = GameState::new(&cfg);
+        def_st.fighters[0].pos.x = Fix::lit("-0.35");
+        def_st.fighters[1].pos.x = Fix::lit("0.55");
+        def_st.fighters[1].kairos_meter = 60;
+        let atk_start_x = def_st.fighters[0].pos.x;
+        for _ in 0..6 {
+            def_st.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        def_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::GUARD)]);
+        for _ in 0..8 {
+            def_st.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+            if matches!(def_st.fighters[1].state, FighterState::Blockstun { .. }) {
+                break;
+            }
+        }
+        assert!(matches!(def_st.fighters[1].state, FighterState::Blockstun { .. }));
+        def_st.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::KAIROS_CANCEL)]);
+        assert_eq!(def_st.fighters[1].state, FighterState::Idle);
+        assert_eq!(def_st.fighters[1].kairos_meter, 10);
+        assert!(
+            def_st.fighters[0].pos.x < atk_start_x - Fix::lit("0.50"),
+            "defensive Kairós Cancel must push attacker cleanly backward"
+        );
+        assert!(def_st.events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::KairosCancel {
+                player: 1,
+                kind: KairosCancelKind::Defensive
+            }
+        )));
     }
 }

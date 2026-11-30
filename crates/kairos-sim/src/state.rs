@@ -18,6 +18,22 @@ pub const MAX_SIM_MOVES: usize = 12;
 pub const MAX_MOVE_TRIGGERS: usize = 16;
 /// Fixed-length ASCII buffer storing the animation clip name for each move.
 pub const MOVE_TAG_LEN: usize = 24;
+/// Maximum universal Kairós meter capacity.
+pub const MAX_KAIROS_METER: i32 = 100;
+/// Kairós meter cost for Offensive and Defensive (Guard Push) cancels.
+pub const KAIROS_CANCEL_COST_MAIN: i32 = 50;
+/// Kairós meter cost for Neutral Snap-Step cancels.
+pub const KAIROS_CANCEL_COST_STEP: i32 = 25;
+/// Fresh guard activation window (in frames) granting a risk-free Perfect Parry.
+pub const PERFECT_PARRY_WINDOW_FRAMES: u16 = 5;
+
+/// Contextual flavor of the universal Kairós Cancel button.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KairosCancelKind {
+    Offensive,
+    Defensive,
+    Neutral,
+}
 
 /// Kind of attack move in the 3D Arena Fighter core.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -345,6 +361,9 @@ pub struct Fighter {
     pub hp: i32,
     pub stamina: i32,
     pub guard_gauge: i32,
+    pub posture: i32,
+    pub guard_frames: u16,
+    pub kairos_meter: i32,
     pub grounded: bool,
     pub state: FighterState,
     pub tracking_locked: bool,
@@ -362,6 +381,9 @@ impl Fighter {
             hp: stats.max_hp,
             stamina: stats.max_stamina,
             guard_gauge: stats.max_guard_gauge,
+            posture: 0,
+            guard_frames: 0,
+            kairos_meter: 0,
             grounded: true,
             state: FighterState::Idle,
             tracking_locked: false,
@@ -433,6 +455,9 @@ impl Fighter {
         hasher.update(&self.hp.to_le_bytes());
         hasher.update(&self.stamina.to_le_bytes());
         hasher.update(&self.guard_gauge.to_le_bytes());
+        hasher.update(&self.posture.to_le_bytes());
+        hasher.update(&self.guard_frames.to_le_bytes());
+        hasher.update(&self.kairos_meter.to_le_bytes());
         hasher.update(&[self.grounded as u8]);
         self.state.hash_into(hasher);
         hasher.update(&[self.tracking_locked as u8]);
@@ -532,6 +557,15 @@ pub enum SimEventKind {
         code: u32,
         payload: i32,
     },
+    PerfectParry {
+        attacker: u8,
+        defender: u8,
+        move_id: u16,
+    },
+    KairosCancel {
+        player: u8,
+        kind: KairosCancelKind,
+    },
 }
 
 impl SimEventKind {
@@ -602,6 +636,22 @@ impl SimEventKind {
                 hasher.update(&[11u8, player]);
                 hasher.update(&code.to_le_bytes());
                 hasher.update(&payload.to_le_bytes());
+            }
+            Self::PerfectParry {
+                attacker,
+                defender,
+                move_id,
+            } => {
+                hasher.update(&[12u8, attacker, defender]);
+                hasher.update(&move_id.to_le_bytes());
+            }
+            Self::KairosCancel { player, kind } => {
+                let tag = match kind {
+                    KairosCancelKind::Offensive => 0u8,
+                    KairosCancelKind::Defensive => 1u8,
+                    KairosCancelKind::Neutral => 2u8,
+                };
+                hasher.update(&[13u8, player, tag]);
             }
         }
     }

@@ -5,13 +5,14 @@ pub const INPUT_BUFFER_CAPACITY: usize = 60;
 /// Input buffer tolerance window in frames for discrete combat actions.
 pub const BUFFER_TOLERANCE_FRAMES: usize = 6;
 
-const ACTION_SLOTS: usize = 6;
+const ACTION_SLOTS: usize = 7;
 const SLOT_ATTACK_LIGHT: usize = 0;
 const SLOT_ATTACK_PROJECTILE: usize = 1;
 const SLOT_JUMP: usize = 2;
 const SLOT_DASH: usize = 3;
 const SLOT_DODGE: usize = 4;
 const SLOT_ATTACK_GUARD_BREAK: usize = 5;
+const SLOT_KAIROS_CANCEL: usize = 6;
 
 /// Discrete attack button mapped in declarative move trigger tables.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -23,7 +24,7 @@ pub enum TriggerButton {
 
 impl TriggerButton {
     #[inline]
-    pub const fn raw_flag(self) -> u16 {
+    pub const fn raw_flag(self) -> u32 {
         match self {
             Self::Light => RawInput::ATTACK_LIGHT,
             Self::Projectile => RawInput::ATTACK_PROJECTILE,
@@ -46,31 +47,32 @@ impl TriggerButton {
 /// Sent across the network / GGRS session and cleaned via SOCD before simulation use.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
-pub struct RawInput(pub u16);
+pub struct RawInput(pub u32);
 
 impl RawInput {
     pub const NONE: Self = Self(0);
-    pub const MOVE_FORWARD: u16 = 1 << 0;
-    pub const MOVE_BACK: u16 = 1 << 1;
-    pub const MOVE_LEFT: u16 = 1 << 2;
-    pub const MOVE_RIGHT: u16 = 1 << 3;
-    pub const ATTACK_LIGHT: u16 = 1 << 4;
-    pub const ATTACK_PROJECTILE: u16 = 1 << 5;
-    pub const JUMP: u16 = 1 << 6;
-    pub const DASH: u16 = 1 << 7;
-    pub const GUARD: u16 = 1 << 8;
-    pub const DODGE: u16 = 1 << 9;
-    pub const ATTACK_GUARD_BREAK: u16 = 1 << 10;
-    pub const YAW_STEP_SHIFT: u32 = 11;
-    pub const YAW_STEP_MASK: u16 = 0b1111_1000_0000_0000;
+    pub const MOVE_FORWARD: u32 = 1 << 0;
+    pub const MOVE_BACK: u32 = 1 << 1;
+    pub const MOVE_LEFT: u32 = 1 << 2;
+    pub const MOVE_RIGHT: u32 = 1 << 3;
+    pub const ATTACK_LIGHT: u32 = 1 << 4;
+    pub const ATTACK_PROJECTILE: u32 = 1 << 5;
+    pub const JUMP: u32 = 1 << 6;
+    pub const DASH: u32 = 1 << 7;
+    pub const GUARD: u32 = 1 << 8;
+    pub const DODGE: u32 = 1 << 9;
+    pub const ATTACK_GUARD_BREAK: u32 = 1 << 10;
+    pub const KAIROS_CANCEL: u32 = 1 << 11;
+    pub const YAW_STEP_SHIFT: u32 = 16;
+    pub const YAW_STEP_MASK: u32 = 0b0001_1111 << 16;
 
     // Semantic aliases preserved for readability across tests/tools.
-    pub const UP: u16 = Self::MOVE_FORWARD;
-    pub const DOWN: u16 = Self::MOVE_BACK;
-    pub const FORWARD: u16 = Self::MOVE_FORWARD;
-    pub const BACK: u16 = Self::MOVE_BACK;
-    pub const ATTACK_1: u16 = Self::ATTACK_LIGHT;
-    pub const ATTACK_HEAVY: u16 = Self::ATTACK_GUARD_BREAK;
+    pub const UP: u32 = Self::MOVE_FORWARD;
+    pub const DOWN: u32 = Self::MOVE_BACK;
+    pub const FORWARD: u32 = Self::MOVE_FORWARD;
+    pub const BACK: u32 = Self::MOVE_BACK;
+    pub const ATTACK_1: u32 = Self::ATTACK_LIGHT;
+    pub const ATTACK_HEAVY: u32 = Self::ATTACK_GUARD_BREAK;
 
     #[inline]
     pub const fn empty() -> Self {
@@ -78,7 +80,7 @@ impl RawInput {
     }
 
     #[inline]
-    pub const fn from_bits(bits: u16) -> Self {
+    pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
@@ -86,7 +88,7 @@ impl RawInput {
     #[inline]
     pub const fn with_yaw_step(self, step: u8) -> Self {
         let cleared = self.0 & !Self::YAW_STEP_MASK;
-        Self(cleared | (((step as u16) & 0x1F) << Self::YAW_STEP_SHIFT))
+        Self(cleared | (((step as u32) & 0x1F) << Self::YAW_STEP_SHIFT))
     }
 
     #[inline]
@@ -95,12 +97,12 @@ impl RawInput {
     }
 
     #[inline]
-    pub const fn has(self, flag: u16) -> bool {
+    pub const fn has(self, flag: u32) -> bool {
         (self.0 & flag) != 0
     }
 
     #[inline]
-    pub fn set(&mut self, flag: u16, active: bool) {
+    pub fn set(&mut self, flag: u32, active: bool) {
         if active {
             self.0 |= flag;
         } else {
@@ -126,11 +128,11 @@ impl RawInput {
 /// SOCD-cleaned player input for a single frame.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Hash)]
-pub struct CleanInput(pub u16);
+pub struct CleanInput(pub u32);
 
 impl CleanInput {
     #[inline]
-    pub const fn has(self, flag: u16) -> bool {
+    pub const fn has(self, flag: u32) -> bool {
         (self.0 & flag) != 0
     }
 
@@ -239,7 +241,7 @@ impl InputBuffer {
         self.frames[self.idx_at_age(age)]
     }
 
-    fn find_buffered_edge_seq(&self, current_active_tick: u32, flag: u16, slot: usize) -> Option<u32> {
+    fn find_buffered_edge_seq(&self, current_active_tick: u32, flag: u32, slot: usize) -> Option<u32> {
         let count = self.len as usize;
         if count == 0 {
             return None;
@@ -279,7 +281,7 @@ impl InputBuffer {
         None
     }
 
-    fn consume_buffered_flag(&mut self, current_active_tick: u32, flag: u16, slot: usize) -> bool {
+    fn consume_buffered_flag(&mut self, current_active_tick: u32, flag: u32, slot: usize) -> bool {
         if let Some(seq) = self.find_buffered_edge_seq(current_active_tick, flag, slot) {
             self.last_consumed[slot] = seq;
             true
@@ -337,6 +339,16 @@ impl InputBuffer {
 
     pub fn consume_buffered_dodge(&mut self, current_frame: u32) -> bool {
         self.consume_buffered_flag(current_frame, RawInput::DODGE, SLOT_DODGE)
+    }
+
+    #[inline]
+    pub fn has_buffered_kairos_cancel(&self, current_frame: u32) -> bool {
+        self.find_buffered_edge_seq(current_frame, RawInput::KAIROS_CANCEL, SLOT_KAIROS_CANCEL)
+            .is_some()
+    }
+
+    pub fn consume_buffered_kairos_cancel(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::KAIROS_CANCEL, SLOT_KAIROS_CANCEL)
     }
 
     pub fn hash_into(&self, hasher: &mut blake3::Hasher) {

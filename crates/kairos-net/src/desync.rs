@@ -16,7 +16,7 @@ pub struct DesyncReportInput<'a> {
     pub local_checksum: Option<u128>,
     pub remote_checksum: Option<u128>,
     pub logic_mods: &'a [LogicModEntry],
-    pub inputs: &'a [[u16; 2]],
+    pub inputs: &'a [[u32; 2]],
 }
 
 #[derive(Serialize)]

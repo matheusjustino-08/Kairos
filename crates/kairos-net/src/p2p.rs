@@ -75,7 +75,7 @@ pub struct OnlineSessionManager {
     pub logic_hash: [u8; 32],
     pub logic_mods: Vec<LogicModEntry>,
     pub detected_desync: Option<DesyncNotice>,
-    pub recorded_inputs: Vec<[u16; 2]>,
+    pub recorded_inputs: Vec<[u32; 2]>,
     socket: Option<WebRtcSocket>,
     p2p_session: Option<P2PSession<KairosOnlineGgrsConfig>>,
     remote_peer: Option<PeerId>,

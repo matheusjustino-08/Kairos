@@ -22,7 +22,7 @@ max_air_horizontal_speed = "0.098"
 
 # Directional / Homing Dash parameters
 dash_speed = "0.230"
-dash_duration_frames = 12
+dash_duration_frames = 13
 dash_cancel_frame = 4
 dash_stamina_cost = 140
 

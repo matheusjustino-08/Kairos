@@ -7,6 +7,13 @@ priority = 30
 
 [[triggers]]
 button = "Light"
+context = "Combo"
+move_id = "guard_crusher"
+from_move = "cross_slash"
+priority = 28
+
+[[triggers]]
+button = "Light"
 context = "Dash"
 move_id = "dash_lunge"
 priority = 25
