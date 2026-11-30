@@ -1,5 +1,6 @@
 //! 3D renderer (`wgpu` + `winit` + `.glb` GPU skinning + wireframe debug capsules + `egui` overlay).
 
+pub mod arena;
 pub mod camera;
 pub mod skinned;
 pub mod vfx;
@@ -19,6 +20,7 @@ use kairos_sim::{FighterState, GameState, SimConfig, SimEvent, SimEventKind};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
+use crate::arena::{ArenaVertex, build_arena_mesh, build_contact_shadows};
 use crate::camera::{ArenaCamera, CameraMode};
 use crate::skinned::{FighterVisualSmoothing, SkinUniform, SkinnedModelAsset, SkinnedVertex};
 use crate::vfx::VfxSystem;
@@ -108,6 +110,8 @@ pub struct WireframeRenderer {
     depth_view: wgpu::TextureView,
     scene_color_view: wgpu::TextureView,
     line_pipeline: wgpu::RenderPipeline,
+    arena_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
     skin_pipeline: wgpu::RenderPipeline,
     outline_pipeline: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
@@ -115,6 +119,13 @@ pub struct WireframeRenderer {
     camera_bind_group: wgpu::BindGroup,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
+    arena_vertex_buffer: wgpu::Buffer,
+    arena_vertex_capacity: usize,
+    arena_index_buffer: wgpu::Buffer,
+    arena_index_capacity: usize,
+    arena_index_count: u32,
+    arena_cached_sig: u64,
+    shadow_vertex_buffer: wgpu::Buffer,
     skin_uniform_buffers: [wgpu::Buffer; 2],
     skin_bind_groups: [wgpu::BindGroup; 2],
     post_sampler: wgpu::Sampler,
@@ -124,6 +135,7 @@ pub struct WireframeRenderer {
     skinned_models: [Option<SkinnedGpuResources>; 2],
     fighter_smoothing: [FighterVisualSmoothing; 2],
     impact_frame_queue: VecDeque<u8>,
+    ko_dramatic_timer: f32,
     last_render_time: Option<Instant>,
     pub camera: ArenaCamera,
     pub vfx: VfxSystem,
@@ -495,8 +507,96 @@ impl WireframeRenderer {
             cache: None,
         });
 
+        let arena_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Swiss Brutalist Arena Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("arena_shader.wgsl").into()),
+        });
+        let arena_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Arena TriangleList Pipeline"),
+            layout: Some(&line_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &arena_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(ArenaVertex::LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &arena_shader,
+                entry_point: Some("fs_arena"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Contact Shadow Pipeline"),
+            layout: Some(&line_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &arena_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(ArenaVertex::LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &arena_shader,
+                entry_point: Some("fs_shadow"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let vertex_capacity = 4096;
         let vertex_buffer = create_vertex_buffer(&device, vertex_capacity);
+        let arena_vertex_capacity = 1024;
+        let arena_index_capacity = 2048;
+        let arena_vertex_buffer = create_arena_vertex_buffer(&device, arena_vertex_capacity);
+        let arena_index_buffer = create_arena_index_buffer(&device, arena_index_capacity);
+        let shadow_vertex_buffer = create_arena_vertex_buffer(&device, 12);
 
         Ok(Self {
             surface,
@@ -507,6 +607,8 @@ impl WireframeRenderer {
             depth_view,
             scene_color_view,
             line_pipeline,
+            arena_pipeline,
+            shadow_pipeline,
             skin_pipeline,
             outline_pipeline,
             post_pipeline,
@@ -514,6 +616,13 @@ impl WireframeRenderer {
             camera_bind_group,
             vertex_buffer,
             vertex_capacity,
+            arena_vertex_buffer,
+            arena_vertex_capacity,
+            arena_index_buffer,
+            arena_index_capacity,
+            arena_index_count: 0,
+            arena_cached_sig: 0,
+            shadow_vertex_buffer,
             skin_uniform_buffers,
             skin_bind_groups,
             post_sampler,
@@ -523,6 +632,7 @@ impl WireframeRenderer {
             skinned_models: [None, None],
             fighter_smoothing: [FighterVisualSmoothing::default(), FighterVisualSmoothing::default()],
             impact_frame_queue: VecDeque::with_capacity(8),
+            ko_dramatic_timer: 0.0,
             last_render_time: None,
             camera: ArenaCamera::new(),
             vfx: VfxSystem::new(),
@@ -583,6 +693,10 @@ impl WireframeRenderer {
         }
     }
 
+    pub fn ko_dramatic_active(&self) -> bool {
+        self.ko_dramatic_timer > 0.0
+    }
+
     pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
         if !self.impact_frames_enabled {
             self.impact_frame_queue.clear();
@@ -620,6 +734,15 @@ impl WireframeRenderer {
                     }
                 }
                 SimEventKind::ProjectileClash { .. } => self.camera.add_trauma(0.28),
+                SimEventKind::RoundKo { .. } | SimEventKind::TimeOver { .. } => {
+                    self.ko_dramatic_timer = 0.80;
+                    self.camera.dramatic_zoom_timer = 0.85;
+                    self.camera.add_trauma(0.86);
+                    if self.impact_frames_enabled {
+                        self.impact_frame_queue.clear();
+                        self.impact_frame_queue.extend([1, 2, 2, 1]);
+                    }
+                }
                 _ => {}
             }
         }
@@ -761,6 +884,9 @@ impl WireframeRenderer {
             .unwrap_or(1.0 / 60.0)
             .clamp(1.0 / 240.0, 0.05);
         self.last_render_time = Some(now);
+        if self.ko_dramatic_timer > 0.0 {
+            self.ko_dramatic_timer = (self.ko_dramatic_timer - dt).max(0.0);
+        }
 
         let aspect = self.config.width as f32 / self.config.height as f32;
         let (view_proj, eye) = self.camera.update_and_view_proj_dt(state, aspect, dt);
@@ -829,6 +955,44 @@ impl WireframeRenderer {
         } else {
             preview_hitbox
         };
+        let arena_sig = arena_config_sig(cfg);
+        if arena_sig != self.arena_cached_sig || self.arena_index_count == 0 {
+            let (arena_verts, arena_indices) = build_arena_mesh(cfg);
+            if arena_verts.len() > self.arena_vertex_capacity {
+                self.arena_vertex_capacity = arena_verts.len().next_power_of_two();
+                self.arena_vertex_buffer =
+                    create_arena_vertex_buffer(&self.device, self.arena_vertex_capacity);
+            }
+            if arena_indices.len() > self.arena_index_capacity {
+                self.arena_index_capacity = arena_indices.len().next_power_of_two();
+                self.arena_index_buffer =
+                    create_arena_index_buffer(&self.device, self.arena_index_capacity);
+            }
+            if !arena_verts.is_empty() && !arena_indices.is_empty() {
+                self.queue.write_buffer(
+                    &self.arena_vertex_buffer,
+                    0,
+                    bytemuck::cast_slice(&arena_verts),
+                );
+                self.queue.write_buffer(
+                    &self.arena_index_buffer,
+                    0,
+                    bytemuck::cast_slice(&arena_indices),
+                );
+            }
+            self.arena_index_count = arena_indices.len() as u32;
+            self.arena_cached_sig = arena_sig;
+        }
+
+        let shadow_verts = build_contact_shadows(state, cfg);
+        if !shadow_verts.is_empty() {
+            self.queue.write_buffer(
+                &self.shadow_vertex_buffer,
+                0,
+                bytemuck::cast_slice(&shadow_verts),
+            );
+        }
+
         let mut vertices = build_scene_lines(state, cfg, draw_capsules, safe_preview);
         self.vfx.update(dt, state);
         self.vfx.build_lines(&mut vertices);
@@ -851,7 +1015,7 @@ impl WireframeRenderer {
                 label: Some("KAIROS Render Encoder"),
             });
 
-        // 1. 3D Scene Render Pass into offscreen target (grid, arena, cel-shaded fighters, toon outline, VFX/capsules)
+        // 1. 3D Scene Render Pass into offscreen target (Swiss-Brutalist arena, contact shadows, cel-shaded fighters, toon outline, VFX/capsules)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Scene 3D Render Pass"),
@@ -881,6 +1045,21 @@ impl WireframeRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+
+            if self.arena_index_count > 0 {
+                pass.set_pipeline(&self.arena_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.arena_vertex_buffer.slice(..));
+                pass.set_index_buffer(self.arena_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.arena_index_count, 0, 0..1);
+            }
+
+            if !shadow_verts.is_empty() {
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.shadow_vertex_buffer.slice(..));
+                pass.draw(0..shadow_verts.len() as u32, 0..1);
+            }
 
             let draw_outline =
                 self.visuals.outline_enabled && self.visuals.outline_thickness > 0.0001;
@@ -1056,5 +1235,41 @@ fn create_post_bind_group(
                 resource: uniform_buffer.as_entire_binding(),
             },
         ],
+    })
+}
+
+fn arena_config_sig(cfg: &SimConfig) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let n = cfg.arena.vertex_count;
+    h ^= n as u64;
+    h = h.wrapping_mul(0x100_0000_01b3);
+    for v in cfg.arena.vertices.iter().take(n) {
+        h ^= v.x.to_bits() as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+        h ^= v.z.to_bits() as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    for prop in cfg.arena.edge_props.iter().take(n) {
+        h ^= *prop as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+fn create_arena_vertex_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Arena Vertex Buffer"),
+        size: (capacity.max(1) * size_of::<ArenaVertex>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_arena_index_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Arena Index Buffer"),
+        size: (capacity.max(1) * size_of::<u32>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     })
 }

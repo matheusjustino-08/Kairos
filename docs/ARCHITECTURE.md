@@ -29,11 +29,13 @@ crates/
   - **Tabela Declarativa de Gatilhos (`FighterMoveSet` / `MoveTrigger`):** Mapeia botões (`Light`, `Projectile`, `GuardBreak`) + contexto (`Any`, `Ground`, `Air`, `Dash`, `Combo`) com prioridade por lutador sem índices fixos na simulação.
   - **Hooks WASM Stateless (`SimScriptHost`):** `kairos-sim` permanece isolado de `wasmi` e despacha `SimHook::{OnTick, OnMoveStart, OnHit}` para o host externo, que sincroniza `custom_data: [u8; 4096]` a cada chamada.
   - **Pushbox / Hitbox / Hurtbox:** Cápsulas 3D (`a: Vec3Fix, b: Vec3Fix, radius: Fix`) em ponto fixo.
-- **Arena Lógica:** Polígono 2D convexo em ponto fixo com propriedades por aresta (`wall_splat`, `ring_out`, `wall_break`) e transferência de *pushback* na parede.
+- **Arena Lógica & Loop de Partida Determinístico:** Polígono 2D convexo em ponto fixo com propriedades por aresta (`wall_splat`, `ring_out`, `wall_break`) e transferência de *pushback* na parede. O estado `GameState` gerencia `RoundPhase::{Intro, Fighting, Ko, MatchOver}`, regras *Best-of-3* (`MatchRules::standard_bo3` / `training` / `sandbox`), relógio regressivo (`5940` frames = 99s), retenção de 25% do medidor Kairós entre rounds, contagem de combos/*parries* (`FighterMatchStats`) e o controlador de CPU determinístico `CpuController` (`ai.rs`, FSM `Approach`/`Footsies`/`Offense`/`Defense` 100% em `I48F16` + SplitMix64).
 - **Input Buffer:** Ring-buffer de 60 frames com 6 frames de tolerância e *SOCD Cleaning* (opostos = neutro).
 
-## Câmera Behind-the-Shoulder Local & Anti-Cheat Visual (`kairos-render`)
+## Arena 3D Swiss Brutalist, Câmera Local & Anti-Cheat Visual (`kairos-render`)
 - Cada cliente local renderiza a câmera **atrás do ombro do seu próprio lutador** (P1 atrás do P1; P2 atrás do P2), enquadrando o oponente à frente com suavização temporal e *dithering* ordenado Bayer 4×4 próximo à lente.
+- **Arena Procedural & Sombras de Contato (`arena.rs` + `arena_shader.wgsl`):** O piso arquitetônico em concreto escuro com malha métrica (`1m`/`3m`), anéis de alcance (`3m`/`6m`/`9m`), avental de horizonte, meios-fios e pilares de canto tintados por `EdgeProp` (com dither Bayer) e névoa de profundidade é triangulado direto de `cfg.arena`; sombras de contato em `y = 0.012` escalam e atenuam continuamente conforme `fighter.pos.y`.
+- **Pipeline de Personagens `.glb` (`skinned.rs` + `skin_shader.wgsl`):** Suporta cores de vértice / texturas PNG em paleta embutida, acoplamento de acessórios rígidos ao osso ancestral (`attachments`) e normalização de altura/orientação (`target_height` / `yaw_offset_deg` em `anim_map.toml`), além de zoom dramático de KO (`ko_dramatic_timer`) e *Impact Frames*.
 - O jogador envia comandos relativos ao próprio `lock_dir/lock_right`, garantindo controle intuitivo para ambos os clientes sem afetar o determinismo do `GameState`.
 - No modo online (`online_visual_lock = true`), sobreposições de debug (*hitboxes*, *hurtboxes*, *pushbox*, editor e *frame data* ao vivo) são travadas como desligadas no código.
 

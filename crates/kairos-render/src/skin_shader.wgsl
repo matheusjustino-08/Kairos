@@ -24,12 +24,14 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,
     @location(2) joints: vec4<u32>,
     @location(3) weights: vec4<f32>,
+    @location(4) color: vec4<f32>,
 };
 
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
     @location(1) world_pos: vec3<f32>,
+    @location(2) color: vec4<f32>,
 };
 
 fn bayer4x4(frag_xy: vec2<f32>) -> f32 {
@@ -101,6 +103,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.clip_pos = u_camera.view_proj * world_p;
     out.world_normal = world_n;
     out.world_pos = world_p.xyz;
+    out.color = in.color;
     return out;
 }
 
@@ -115,6 +118,7 @@ fn vs_outline(in: VertexInput) -> VertexOutput {
     out.clip_pos = u_camera.view_proj * extruded;
     out.world_normal = world_n;
     out.world_pos = extruded.xyz;
+    out.color = in.color;
     return out;
 }
 
@@ -148,8 +152,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0);
     let rim = smoothstep(0.35, 0.78, fresnel) * rim_strength * (0.35 + cel_step * 0.65);
 
-    let final_rgb = u_skin.base_color.rgb * cel_lit + vec3<f32>(rim);
-    return vec4<f32>(final_rgb, u_skin.base_color.a);
+    let albedo = mix(in.color.rgb * u_skin.base_color.rgb, u_skin.base_color.rgb, u_skin.base_color.a);
+    let final_rgb = albedo * cel_lit + vec3<f32>(rim);
+    return vec4<f32>(final_rgb, 1.0);
 }
 
 @fragment

@@ -21,12 +21,15 @@ pub enum SfxId {
     GuardBreak,
     SnapStep,
     KairosCancel,
+    RoundAnnounce,
+    FightSlash,
+    KoBoom,
     UiHover,
     UiConfirm,
 }
 
 impl SfxId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::Whoosh,
         Self::HitLight,
         Self::HitHeavy,
@@ -35,6 +38,9 @@ impl SfxId {
         Self::GuardBreak,
         Self::SnapStep,
         Self::KairosCancel,
+        Self::RoundAnnounce,
+        Self::FightSlash,
+        Self::KoBoom,
         Self::UiHover,
         Self::UiConfirm,
     ];
@@ -49,6 +55,9 @@ impl SfxId {
             Self::GuardBreak => "sfx_guard_break",
             Self::SnapStep => "sfx_snap_step",
             Self::KairosCancel => "sfx_kairos_cancel",
+            Self::RoundAnnounce => "sfx_round_announce",
+            Self::FightSlash => "sfx_fight_slash",
+            Self::KoBoom => "sfx_ko_boom",
             Self::UiHover => "sfx_ui_hover",
             Self::UiConfirm => "sfx_ui_confirm",
         }
@@ -64,14 +73,17 @@ impl SfxId {
             Self::GuardBreak => 5,
             Self::SnapStep => 6,
             Self::KairosCancel => 7,
-            Self::UiHover => 8,
-            Self::UiConfirm => 9,
+            Self::RoundAnnounce => 8,
+            Self::FightSlash => 9,
+            Self::KoBoom => 10,
+            Self::UiHover => 11,
+            Self::UiConfirm => 12,
         }
     }
 }
 
 struct SfxBank {
-    buffers: [Arc<[f32]>; 10],
+    buffers: [Arc<[f32]>; 13],
 }
 
 impl SfxBank {
@@ -86,6 +98,9 @@ impl SfxBank {
                 Arc::from(synth_guard_break()),
                 Arc::from(synth_snap_step()),
                 Arc::from(synth_kairos_cancel()),
+                Arc::from(synth_round_announce()),
+                Arc::from(synth_fight_slash()),
+                Arc::from(synth_ko_boom()),
                 Arc::from(synth_ui_hover()),
                 Arc::from(synth_ui_confirm()),
             ],
@@ -259,7 +274,13 @@ impl AudioEngine {
                 Some((SfxId::SnapStep, 1.0))
             }
             SimEventKind::KairosCancel { .. } => Some((SfxId::KairosCancel, 1.0)),
-            SimEventKind::WallContact { .. }
+            SimEventKind::RoundStart { .. } => Some((SfxId::RoundAnnounce, 1.0)),
+            SimEventKind::FightStart { .. } => Some((SfxId::FightSlash, 1.0)),
+            SimEventKind::RoundKo { .. } | SimEventKind::TimeOver { .. } => {
+                Some((SfxId::KoBoom, 1.0))
+            }
+            SimEventKind::MatchOver { .. }
+            | SimEventKind::WallContact { .. }
             | SimEventKind::ModCustom { .. }
             | SimEventKind::None => None,
         }
@@ -592,6 +613,52 @@ fn synth_ui_confirm() -> Vec<f32> {
         out.push(step1 * 0.55 + step2 * 0.70);
     }
     finish_buffer(out, 0.62)
+}
+
+fn synth_round_announce() -> Vec<f32> {
+    let n = sample_len(0.28);
+    let sr = SYNTH_SAMPLE_RATE as f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let sec = (i as f32) / sr;
+        let bell = (TAU * 220.0 * sec).sin() * 0.55 + (TAU * 440.0 * sec).sin() * 0.30;
+        let tail = (-sec * 7.2).exp();
+        out.push(bell * tail);
+    }
+    finish_buffer(out, 0.80)
+}
+
+fn synth_fight_slash() -> Vec<f32> {
+    let n = sample_len(0.22);
+    let sr = SYNTH_SAMPLE_RATE as f32;
+    let mut out = Vec::with_capacity(n);
+    let mut rng = XorNoise(0x51A5_7788);
+    for i in 0..n {
+        let sec = (i as f32) / sr;
+        let t = (sec / 0.22).min(1.0);
+        let freq = 260.0 + 780.0 * t;
+        let noise = rng.next_bipolar() * (-sec * 16.0).exp() * 0.45;
+        let sweep = (TAU * freq * sec).sin() * (-sec * 9.5).exp() * 0.65;
+        out.push(sweep + noise);
+    }
+    finish_buffer(out, 0.85)
+}
+
+fn synth_ko_boom() -> Vec<f32> {
+    let n = sample_len(0.65);
+    let sr = SYNTH_SAMPLE_RATE as f32;
+    let mut out = Vec::with_capacity(n);
+    let mut rng = XorNoise(0xDE4D_BEEF);
+    let mut phase = 0.0_f32;
+    for i in 0..n {
+        let sec = (i as f32) / sr;
+        let pitch = 135.0 * (-sec * 5.0).exp() + 34.0;
+        phase += TAU * pitch / sr;
+        let sub = phase.sin() * (-sec * 2.8).exp() * 0.85;
+        let crunch = rng.next_bipolar() * (-sec * 11.0).exp() * 0.55;
+        out.push(sub + crunch);
+    }
+    finish_buffer(out, 0.92)
 }
 
 #[cfg(test)]

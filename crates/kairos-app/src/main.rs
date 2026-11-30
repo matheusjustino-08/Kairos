@@ -105,6 +105,7 @@ fn main() {
         last_tick: Instant::now(),
         last_render_instant: Instant::now(),
         fps_ema: 60.0,
+        ko_slowmo_timer: 0.0,
         accumulator: Duration::ZERO,
         should_exit: false,
     };
@@ -262,6 +263,7 @@ struct KairosApp {
     last_tick: Instant,
     last_render_instant: Instant,
     fps_ema: f32,
+    ko_slowmo_timer: f32,
     accumulator: Duration,
     should_exit: bool,
 }
@@ -289,7 +291,13 @@ impl KairosApp {
                 pause_cursor + if show_move_list { 100 } else { 0 },
                 move_list_player,
             ),
-            AppScreen::InMatch { paused: false, .. } => (0, 0, 0),
+            AppScreen::InMatch { paused: false, .. } => {
+                if self.session.ui_flow.victory_active {
+                    (5, self.session.ui_flow.victory_cursor, 0)
+                } else {
+                    (0, 0, 0)
+                }
+            }
         }
     }
     #[inline]
@@ -391,6 +399,7 @@ impl KairosApp {
             played_confirm = true;
         }
         if batch.match_started {
+            self.ko_slowmo_timer = 0.0;
             let local_idx = self.local_player_index();
             let state = self.session.render_state().clone();
             self.input.reset_camera_for_match(&state, local_idx);
@@ -1102,7 +1111,13 @@ impl ApplicationHandler for KairosApp {
             } else if self.session.editor.paused {
                 self.accumulator = Duration::ZERO;
             } else {
-                self.accumulator += dt.min(Duration::from_millis(100));
+                let effective_dt = if self.ko_slowmo_timer > 0.0 {
+                    self.ko_slowmo_timer = (self.ko_slowmo_timer - dt_secs).max(0.0);
+                    dt.min(Duration::from_millis(100)).mul_f32(0.35)
+                } else {
+                    dt.min(Duration::from_millis(100))
+                };
+                self.accumulator += effective_dt;
                 let mut steps = 0;
                 while self.accumulator >= FIXED_DT && steps < 4 {
                     let state_snapshot = self.session.render_state().clone();
@@ -1114,6 +1129,15 @@ impl ApplicationHandler for KairosApp {
                     let events = self
                         .session
                         .step_simulation_one_frame(inputs, self.locale, &self.i18n);
+                    if events.iter().any(|e| {
+                        matches!(
+                            e.kind,
+                            kairos_sim::SimEventKind::RoundKo { .. }
+                                | kairos_sim::SimEventKind::TimeOver { .. }
+                        )
+                    }) {
+                        self.ko_slowmo_timer = 0.80;
+                    }
                     self.session.ui_flow.ingest_sim_events(&events);
                     self.audio
                         .ingest_sim_events(&events, &self.settings.audio, self.window_focused);

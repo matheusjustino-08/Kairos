@@ -9,7 +9,7 @@ use kairos_net::{
 };
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
-use kairos_sim::{GameState, RawInput, SimConfig, SimEvent};
+use kairos_sim::{CpuController, CpuDifficulty, GameState, RawInput, SimConfig, SimEvent};
 
 use crate::editor::EditorState;
 use crate::fighter_select::FighterSelectUi;
@@ -43,6 +43,8 @@ pub struct SessionCoordinator {
     pub training: TrainingState,
     pub fighter_select: FighterSelectUi,
     pub ui_flow: UiFlowState,
+    pub cpu_enabled: bool,
+    pub cpu_p2: CpuController,
     pub diagnostics_open: bool,
     pub pack: BaseModPack,
     pub watcher: Option<ModWatcher>,
@@ -59,6 +61,7 @@ impl SessionCoordinator {
         let runner = SyncTestRunner::new(cfg.clone(), ROLLBACK_CHECK_DISTANCE)?;
         let initial_seed = runner.state.seed;
         let online = OnlineSessionManager::new(cfg, initial_seed, logic_hash, logic_mods);
+        let prefer_zoner = fighter_select.p2_id == "kuro";
 
         Ok(Self {
             runner,
@@ -69,6 +72,8 @@ impl SessionCoordinator {
             training: TrainingState::new(),
             fighter_select,
             ui_flow: UiFlowState::new(),
+            cpu_enabled: false,
+            cpu_p2: CpuController::new(1, CpuDifficulty::Normal, prefer_zoner),
             diagnostics_open: false,
             pack,
             watcher: None,
@@ -291,7 +296,11 @@ impl SessionCoordinator {
                 Vec::new()
             }
             SessionMode::Local => {
-                inputs[1] = self.training.resolve_p2_input(inputs[1]);
+                if self.cpu_enabled {
+                    inputs[1] = self.cpu_p2.decide_input(&self.runner.state, &self.runner.cfg);
+                } else {
+                    inputs[1] = self.training.resolve_p2_input(inputs[1]);
+                }
                 let events = self.runner.step(inputs).unwrap_or_else(|err| {
                     panic!(
                         "{}",
@@ -333,6 +342,21 @@ impl SessionCoordinator {
         locale: Locale,
         i18n: &I18n,
     ) {
+        self.apply_fighter_matchup_with_rules(
+            renderer,
+            locale,
+            i18n,
+            kairos_sim::MatchRules::sandbox(),
+        );
+    }
+
+    pub fn apply_fighter_matchup_with_rules(
+        &mut self,
+        renderer: Option<&mut WireframeRenderer>,
+        locale: Locale,
+        i18n: &I18n,
+        rules: kairos_sim::MatchRules,
+    ) {
         if self.is_online_locked() {
             return;
         }
@@ -341,7 +365,8 @@ impl SessionCoordinator {
             .to_sim_config_for(&self.fighter_select.p1_id, &self.fighter_select.p2_id)
         {
             Ok(cfg) => {
-                let fresh = GameState::new(&cfg);
+                let seed = self.runner.state.seed;
+                let fresh = GameState::new_match(&cfg, seed, rules);
                 self.runner.cfg = cfg.clone();
                 let _ = self.runner.reset_state(fresh);
                 self.online.cfg = cfg;
@@ -486,20 +511,48 @@ impl SessionCoordinator {
                 UiScreenAction::EnterMatch {
                     p1_id,
                     p2_id,
-                    training,
+                    launch_mode,
+                    cpu_difficulty,
                 } => {
+                    let training = launch_mode == PendingLaunchMode::Training;
+                    let cpu = launch_mode == PendingLaunchMode::CpuVersus;
+                    let prefer_zoner = p2_id == "kuro";
                     self.fighter_select.p1_id = p1_id;
                     self.fighter_select.p2_id = p2_id;
                     self.fighter_select.open = false;
                     self.editor.open = false;
                     self.replay_ui.open = false;
                     self.net_ui.open = false;
+                    self.cpu_enabled = cpu;
+                    self.cpu_p2 = CpuController::new(1, cpu_difficulty, prefer_zoner);
                     // Entering Training Mode drops straight into active arena combat with Frame Data HUD
                     // visible; `F2` toggles the interactive Dummy/Save-State configuration panel.
                     self.training.open = false;
                     self.training.show_frame_data = training;
-                    self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
+                    let rules = if training {
+                        kairos_sim::MatchRules::training()
+                    } else {
+                        kairos_sim::MatchRules::standard_bo3()
+                    };
+                    self.apply_fighter_matchup_with_rules(
+                        renderer.as_deref_mut(),
+                        locale,
+                        i18n,
+                        rules,
+                    );
+                    self.cpu_p2.reset();
+                    self.ui_flow.reset_match_hud();
                     batch.title_dirty = true;
+                    batch.match_started = true;
+                }
+                UiScreenAction::Rematch => {
+                    let seed = self.runner.state.seed.wrapping_add(1);
+                    let cfg = self.runner.cfg.clone();
+                    let rules = self.runner.state.rules;
+                    let fresh = GameState::new_match(&cfg, seed, rules);
+                    let _ = self.runner.reset_state(fresh);
+                    self.cpu_p2.reset();
+                    self.ui_flow.reset_match_hud();
                     batch.match_started = true;
                 }
                 UiScreenAction::OpenOnlineLobby => {

@@ -21,21 +21,22 @@
 | Crate | Purpose | Key Stack |
 |---|---|---|
 | `kairos-math` | Fixed-point `I48F16` scalars, `Vec2Fix`, `Vec3Fix`, swept `Capsule3D`, `const fn` trig LUTs | `fixed`, `i128` |
-| `kairos-sim` | 60 Hz 360° Arena combat, freeze-aware `InputBuffer` (SOCD), `MoveTrigger` table, weight-scaled hitstop, `SimScriptHost` | zero floats, `blake3` |
-| `kairos-mod` | Priority-ordered `ModVfs`, `wasmi` stateless VM (`50,000` fuel/hook), `.glb` Asset Baker (`I48F16`), `profile.toml`, `visuals.toml`, `notify` | `wasmi`, `gltf`, `serde`, `toml`, `notify` |
-| `kairos-render` | `wgpu` GPU skinning, Cel-Shading + Toon outline pass, offscreen post-filters, behind-the-shoulder camera, 3D VFX, wireframe gizmos | `wgpu`, `glam`, `bytemuck` |
+| `kairos-sim` | 60 Hz 360° Arena combat, freeze-aware `InputBuffer` (SOCD), deterministic `CpuController` AI FSM, Best-of-3 `RoundPhase`/timer rules, `MoveTrigger` table, weight-scaled hitstop, `SimScriptHost` | zero floats, `blake3` |
+| `kairos-mod` | Priority-ordered `ModVfs`, `wasmi` stateless VM (`50,000` fuel/hook), `.glb` Asset Baker (`I48F16`), `profile.toml`, `anim_map.toml`, `visuals.toml`, `notify` | `wasmi`, `gltf`, `serde`, `toml`, `notify` |
+| `kairos-render` | `wgpu` GPU skinning, procedural Swiss-Brutalist 3D Arena (`arena.rs`) + height-scaled contact shadows, Cel-Shading + Toon outline pass, offscreen post-filters, camera, 3D VFX, wireframe gizmos | `wgpu`, `glam`, `bytemuck` |
 | `kairos-signal` | WebSocket signaling server for 6-character P2P rooms with automatic room cleanup | `axum`, `tokio` |
 | `kairos-net` | `matchbox_socket` WebRTC + `ggrs` P2P rollback, BLAKE3 mod handshake, RFC 3550 Ping/Jitter, `.krep` replays, Takeover & Desync Reports | `ggrs`, `matchbox_socket`, `postcard` |
-| `kairos-app` | `winit` desktop host, Swiss-Brutalist Menus/Select/HUD/Settings (`settings.toml` & `controls.toml`), KBM + Gamepad router, Editor `F1`, Training `F2`, Replay `F3`, Lobby `F4` | `winit`, `egui`, `gilrs` |
+| `kairos-app` | `winit` desktop host, Swiss-Brutalist Menus/Select/HUD/Victory/Settings (`settings.toml` & `controls.toml`), 13 procedural SFX (`cpal`), KBM + Gamepad router, Editor `F1`, Training `F2`, Replay `F3`, Lobby `F4` | `winit`, `egui`, `gilrs`, `cpal` |
 
 ---
 
 ## Official Core Pack (`/mods/base/`)
 
-Two balanced archetypes ship in [`mods/base/`](mods/base) alongside [`mods/template/`](mods/template):
+Two balanced archetypes ship in [`mods/base/`](mods/base) using real CC0 3D humanoid models & 24 mapped animations ([`mods/base/CREDITS.md`](mods/base/CREDITS.md)) alongside [`mods/template/`](mods/template):
 
-- **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Disciplined neutral tactician with ranged kinetic blasts (`energy_blast`), solid guard integrity, and clean dash-cancels.
-- **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Fast 5-frame starter specialist built around high-momentum dash chains, dive kicks, and upward combo launchers.
+- **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Armored tactical fighter (`Knight.glb`) with ranged kinetic blasts (`energy_blast`), solid guard integrity, and clean dash-cancels.
+- **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Dual-knife close-range specialist (`Rogue_Hooded.glb`) built around 5-frame starters, high-momentum dash chains, dive kicks, and upward combo launchers.
+- **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Local Versus** Best-of-3 (99s timer, 25% Kairós carryover between rounds, dramatic KO slow-mo/zoom/Impact Frames, and Victory Summary + Rematch), **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P** (`F4`), and **Replays** (`F3`).
 
 ---
 
@@ -77,6 +78,11 @@ cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lan
 
 # Start local WebRTC signaling server (for Online P2P)
 cargo run -j 2 -p kairos-signal
+
+# Build standalone portable Release Candidate bundle (Windows / Linux)
+powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
+# Or on Linux/macOS bash:
+./tools/package_release.sh
 ```
 
 ### Modding, 1-Command Character Import & Visual Configuration

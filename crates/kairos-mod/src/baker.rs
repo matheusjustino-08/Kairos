@@ -152,12 +152,23 @@ pub fn bake_root_motion_60hz_with_anim_map(
                 let step_count = (duration * FIXED_FPS).round() as usize;
                 let frame_count = step_count.saturating_add(1).max(1);
 
+                let yaw_rad = anim_map
+                    .and_then(|m| m.yaw_offset_deg)
+                    .map(f32::to_radians)
+                    .unwrap_or(0.0);
+                let (cy, sy) = (yaw_rad.cos(), yaw_rad.sin());
+
                 // Quantize cumulative positions at each 60Hz sample, then take exact deltas so
                 // total displacement matches end-to-end without accumulated rounding drift.
                 let mut cumulative = Vec::with_capacity(frame_count + 1);
                 for f in 0..=frame_count {
                     let t = (f as f64 / FIXED_FPS) as f32;
-                    let p = sample_vec3(&times, &values, t, interpolation);
+                    let raw = sample_vec3(&times, &values, t, interpolation);
+                    let p = if yaw_rad.abs() > 1e-6 {
+                        [raw[0] * cy + raw[2] * sy, raw[1], -raw[0] * sy + raw[2] * cy]
+                    } else {
+                        raw
+                    };
                     cumulative.push(vec3_f32_to_fix(p));
                 }
 

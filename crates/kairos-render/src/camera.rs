@@ -44,6 +44,7 @@ pub struct ArenaCamera {
     pub lock_on_assist: bool,
     pub shake_trauma: f32,
     pub shake_scale: f32,
+    pub dramatic_zoom_timer: f32,
     smoothed_eye: Option<Vec3>,
     smoothed_target: Option<Vec3>,
     smoothed_arm_dist: f32,
@@ -68,6 +69,7 @@ impl ArenaCamera {
             lock_on_assist: false,
             shake_trauma: 0.0,
             shake_scale: 1.0,
+            dramatic_zoom_timer: 0.0,
             smoothed_eye: None,
             smoothed_target: None,
             smoothed_arm_dist: 3.65,
@@ -214,7 +216,16 @@ impl ArenaCamera {
             }
             CameraMode::FreeOrbit { .. } => false,
         };
-        let target_fov = if is_dashing { 59.0 } else { 52.0 };
+        if self.dramatic_zoom_timer > 0.0 {
+            self.dramatic_zoom_timer = (self.dramatic_zoom_timer - dt).max(0.0);
+        }
+        let target_fov = if self.dramatic_zoom_timer > 0.0 {
+            43.0
+        } else if is_dashing {
+            59.0
+        } else {
+            52.0
+        };
         let fov_alpha = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
         self.smoothed_fov_deg += (target_fov - self.smoothed_fov_deg) * fov_alpha;
 

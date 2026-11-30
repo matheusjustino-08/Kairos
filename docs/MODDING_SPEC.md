@@ -19,10 +19,11 @@ mods/<id_do_mod>/
 ├── arena.toml                    # Polígono 2D convexo, spawns e propriedades de aresta (wall_splat|ring_out|wall_break)
 ├── visuals.toml                  # Opcional: contorno Toon, Cel-Shading (bandas/rim/sombra) e filter_preset — cliente
 ├── locales/*.toml                # Opcional: en.toml, pt-BR.toml, es.toml (nomes, títulos, bios e descrições)
+├── CREDITS.md                    # Créditos de assets terceiros (ex: KayKit CC0 no /mods/base/)
 ├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
 │   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas
 │   ├── profile.toml              # Opcional: archetype, accent_color, portrait, ratings (1..=5) — somente UI
-│   ├── anim_map.toml             # Opcional: sobrescritas manuais track_glb -> faixa canônica KAIROS
+│   ├── anim_map.toml             # Opcional: aliases, target_height, yaw_offset_deg, attachments — cosmético/rotação
 │   ├── locales/*.toml            # Opcional por lutador: [fighter] (name, title, bio) + [moves.<id>] (name, description)
 │   ├── triggers.toml             # Tabela declarativa de gatilhos (button, context, move_id, from_move, priority)
 │   ├── model.glb                 # Malha 3D, esqueleto, texturas PBR, animações

@@ -36,8 +36,10 @@ pub fn build_scene_lines(
 ) -> Vec<LineVertex> {
     let mut verts = Vec::with_capacity(2048);
 
-    push_ground_grid(&mut verts, 8, 1.0);
-    push_arena_bounds(&mut verts, cfg);
+    if show_capsules {
+        push_ground_grid(&mut verts, 8, 1.0);
+        push_arena_bounds(&mut verts, cfg);
+    }
 
     if show_capsules {
         for p in 0..2 {

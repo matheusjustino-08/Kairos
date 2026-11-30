@@ -45,9 +45,17 @@ Both the **Asset Baker** (`kairos-mod`) and **GPU Skinning Loader** (`kairos-ren
 For custom packs, add an optional `anim_map.toml` inside the fighter folder:
 
 ```toml
+target_height = 1.78
+yaw_offset_deg = 90.0
+attachments = ["Knight_Helmet", "Knight_Cape", "1H_Sword", "Badge_Shield"]
+
 [aliases]
 "Custom Intro Idle" = "idle"
 "Boss Heavy Overhead" = "guard_crusher"
 ```
 
-Any of the 24 slots still unmapped fall back cleanly to the closest animation family or `idle` without panicking, and `import-fighter` prints a full geometry & track resolution report.
+- `target_height`: Uniformly scales the bind-pose rig to the requested height (in meters) and anchors the lowest foot vertices to `y = 0.0`.
+- `yaw_offset_deg`: Rotates the rig around `+Y` (e.g. `90.0` aligns glTF `+Z`-forward models such as KayKit rigs onto KAIROS's `+X` facing vector) and aligns baked root-motion deltas identically.
+- `attachments`: Whitelists unskinned rigid mesh nodes parented to skeleton joints (`head`, `chest`, `handslot.r`, `handslot.l`) so gear follows bone transforms cleanly during animations without overlapping alternate weapon meshes.
+
+Any of the 24 slots still unmapped fall back cleanly to the closest animation family or `idle` without panicking, and `import-fighter` prints a full geometry & track resolution report. Attribute any third-party CC0/open-licensed assets inside `mods/<mod_id>/CREDITS.md` (see [`mods/base/CREDITS.md`](../../../../mods/base/CREDITS.md)).

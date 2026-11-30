@@ -4,9 +4,10 @@ use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
 use crate::script::{NoopScriptHost, SimHook, SimScriptHost};
 use crate::state::{
-    Fighter, FighterMoveSet, FighterSimStats, FighterState, GameState, KAIROS_CANCEL_COST_MAIN,
-    KAIROS_CANCEL_COST_STEP, KairosCancelKind, MAX_KAIROS_METER, MAX_PROJECTILES, MoveKind,
-    PERFECT_PARRY_WINDOW_FRAMES, Projectile, SimEventKind, SimMoveData, TriggerContext,
+    Fighter, FighterMatchStats, FighterMoveSet, FighterSimStats, FighterState, GameState,
+    KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KairosCancelKind, MAX_KAIROS_METER,
+    MAX_PROJECTILES, MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase,
+    SimEventKind, SimEventQueue, SimMoveData, TriggerContext,
 };
 
 const ENGAGEMENT_RADIUS: Fix = Fix::lit("3.25");
@@ -34,27 +35,60 @@ impl GameState {
         Self::new_with_seed(cfg, 0x4B41_4952_4F53_0001)
     }
 
-    /// Initializes a new match with an explicit deterministic `seed`.
+    /// Initializes a new match with an explicit deterministic `seed` and sandbox rules.
     pub fn new_with_seed(cfg: &SimConfig, seed: u64) -> Self {
+        Self::new_match(cfg, seed, MatchRules::sandbox())
+    }
+
+    /// Initializes a new match with explicit [`MatchRules`] (e.g. Best-of-3, Training, or Sandbox).
+    pub fn new_match(cfg: &SimConfig, seed: u64, rules: MatchRules) -> Self {
         let p1_pos = Vec3Fix::from_xz(cfg.arena.p1_spawn, Fix::ZERO);
         let p2_pos = Vec3Fix::from_xz(cfg.arena.p2_spawn, Fix::ZERO);
 
         let p1_facing = (p2_pos - p1_pos).normalize_or(Vec3Fix::RIGHT_X);
         let p2_facing = (p1_pos - p2_pos).normalize_or(-Vec3Fix::RIGHT_X);
 
-        Self {
+        let round_phase = if rules.intro_frames > 0 {
+            RoundPhase::Intro {
+                remaining_frames: rules.intro_frames,
+            }
+        } else {
+            RoundPhase::Fighting
+        };
+
+        let mut state = Self {
             seed,
             frame: 0,
             active_tick: 0,
             hitstop_remaining: 0,
+            rules,
+            round_phase,
+            round_timer_frames: rules.round_time_frames,
+            p1_rounds: 0,
+            p2_rounds: 0,
+            current_round: 1,
+            match_stats: [FighterMatchStats::default(); 2],
+            idle_regen_ticks: [0, 0],
             fighters: [
                 Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]),
                 Fighter::new(p2_pos, p2_facing, &cfg.fighters[1]),
             ],
             projectiles: [Projectile::default(); MAX_PROJECTILES],
             next_projectile_id: 1,
-            events: Default::default(),
+            events: SimEventQueue::new(),
+        };
+
+        if rules.intro_frames > 0 {
+            state
+                .events
+                .push(0, SimEventKind::RoundStart { round: 1 }, Vec3Fix::ZERO);
         }
+        state
+    }
+
+    /// Resets the match cleanly for a rematch while preserving the current [`MatchRules`].
+    pub fn rematch(&mut self, cfg: &SimConfig, seed: u64) {
+        *self = Self::new_match(cfg, seed, self.rules);
     }
 
     /// Advances the deterministic 60Hz 3D Arena Fighter simulation by exactly one frame.
@@ -73,6 +107,92 @@ impl GameState {
     ) {
         let frame = self.frame;
         let active_tick = self.active_tick;
+
+        match self.round_phase {
+            RoundPhase::MatchOver { .. } => {
+                for p in 0..2 {
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                }
+                self.frame += 1;
+                return;
+            }
+            RoundPhase::Intro { remaining_frames } => {
+                for p in 0..2 {
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                }
+                let next_rem = remaining_frames.saturating_sub(1);
+                if next_rem == 0 {
+                    self.round_phase = RoundPhase::Fighting;
+                    self.events.push(
+                        frame,
+                        SimEventKind::FightStart {
+                            round: self.current_round,
+                        },
+                        Vec3Fix::ZERO,
+                    );
+                } else {
+                    self.round_phase = RoundPhase::Intro {
+                        remaining_frames: next_rem,
+                    };
+                }
+                self.frame += 1;
+                return;
+            }
+            RoundPhase::Ko {
+                remaining_frames,
+                winner,
+                ..
+            } => {
+                self.projectiles = [Projectile::default(); MAX_PROJECTILES];
+                for p in 0..2 {
+                    self.fighters[p].vel.x = Fix::ZERO;
+                    self.fighters[p].vel.z = Fix::ZERO;
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                }
+                let next_rem = remaining_frames.saturating_sub(1);
+                if next_rem == 0 {
+                    let target = self.rules.rounds_to_win.max(1);
+                    if self.p1_rounds >= target || self.p2_rounds >= target {
+                        let match_winner = if self.p1_rounds > self.p2_rounds {
+                            Some(0u8)
+                        } else if self.p2_rounds > self.p1_rounds {
+                            Some(1u8)
+                        } else {
+                            winner
+                        };
+                        self.round_phase = RoundPhase::MatchOver {
+                            winner: match_winner,
+                        };
+                        self.events.push(
+                            frame,
+                            SimEventKind::MatchOver {
+                                winner: match_winner,
+                                p1_rounds: self.p1_rounds,
+                                p2_rounds: self.p2_rounds,
+                            },
+                            Vec3Fix::ZERO,
+                        );
+                    } else {
+                        self.start_next_round(cfg, frame);
+                    }
+                } else {
+                    self.round_phase = RoundPhase::Ko {
+                        remaining_frames: next_rem,
+                        winner,
+                        time_over: matches!(
+                            self.round_phase,
+                            RoundPhase::Ko {
+                                time_over: true,
+                                ..
+                            }
+                        ),
+                    };
+                }
+                self.frame += 1;
+                return;
+            }
+            RoundPhase::Fighting => {}
+        }
 
         // 1. SOCD clean and push inputs into each fighter's freeze-aware 60-frame ring-buffer.
         let clean = [raw_inputs[0].clean_socd(), raw_inputs[1].clean_socd()];
@@ -170,14 +290,159 @@ impl GameState {
             }
         }
 
+        // Reset active combo streak cleanly once defender leaves Hitstun.
+        for p in 0..2 {
+            if !matches!(self.fighters[p].state, FighterState::Hitstun { .. }) {
+                self.match_stats[1 - p].current_combo = 0;
+            }
+        }
+
         // 8. Per-fighter stateless OnTick hook.
         for p in 0..2 {
             host.on_hook(p, SimHook::OnTick, self, cfg);
         }
 
-        // 9. Advance simulation active tick and frame counter.
+        // 9. Round end / timer / Training regeneration.
+        self.step_round_rules(cfg, frame);
+
+        // 10. Advance simulation active tick and frame counter.
         self.active_tick += 1;
         self.frame += 1;
+    }
+
+    fn start_next_round(&mut self, cfg: &SimConfig, frame: u32) {
+        let p1_pos = Vec3Fix::from_xz(cfg.arena.p1_spawn, Fix::ZERO);
+        let p2_pos = Vec3Fix::from_xz(cfg.arena.p2_spawn, Fix::ZERO);
+        let p1_facing = (p2_pos - p1_pos).normalize_or(Vec3Fix::RIGHT_X);
+        let p2_facing = (p1_pos - p2_pos).normalize_or(-Vec3Fix::RIGHT_X);
+
+        let kairos_carry = [
+            (self.fighters[0].kairos_meter / 4).min(MAX_KAIROS_METER),
+            (self.fighters[1].kairos_meter / 4).min(MAX_KAIROS_METER),
+        ];
+
+        self.fighters[0] = Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]);
+        self.fighters[1] = Fighter::new(p2_pos, p2_facing, &cfg.fighters[1]);
+        self.fighters[0].kairos_meter = kairos_carry[0];
+        self.fighters[1].kairos_meter = kairos_carry[1];
+        self.projectiles = [Projectile::default(); MAX_PROJECTILES];
+        self.hitstop_remaining = 0;
+        self.idle_regen_ticks = [0, 0];
+        self.current_round = self.current_round.saturating_add(1);
+        self.round_timer_frames = self.rules.round_time_frames;
+
+        if self.rules.intro_frames > 0 {
+            self.round_phase = RoundPhase::Intro {
+                remaining_frames: self.rules.intro_frames,
+            };
+            self.events.push(
+                frame,
+                SimEventKind::RoundStart {
+                    round: self.current_round,
+                },
+                Vec3Fix::ZERO,
+            );
+        } else {
+            self.round_phase = RoundPhase::Fighting;
+            self.events.push(
+                frame,
+                SimEventKind::FightStart {
+                    round: self.current_round,
+                },
+                Vec3Fix::ZERO,
+            );
+        }
+    }
+
+    fn step_round_rules(&mut self, cfg: &SimConfig, frame: u32) {
+        if self.rules.auto_regenerate {
+            for p in 0..2 {
+                if self.fighters[p].hp <= 0 {
+                    self.fighters[p].hp = cfg.fighters[p].max_hp;
+                    self.fighters[p].guard_gauge = cfg.fighters[p].max_guard_gauge;
+                    self.fighters[p].posture = 0;
+                    self.idle_regen_ticks[p] = 0;
+                    continue;
+                }
+                let neutral_me = matches!(self.fighters[p].state, FighterState::Idle | FighterState::Run);
+                let safe_opp = matches!(
+                    self.fighters[1 - p].state,
+                    FighterState::Idle | FighterState::Run | FighterState::Guard
+                );
+                if neutral_me && safe_opp {
+                    self.idle_regen_ticks[p] = self.idle_regen_ticks[p].saturating_add(1);
+                    if self.idle_regen_ticks[p] >= 90 {
+                        let max_hp = cfg.fighters[p].max_hp;
+                        self.fighters[p].hp = (self.fighters[p].hp + 20).min(max_hp);
+                    }
+                } else {
+                    self.idle_regen_ticks[p] = 0;
+                }
+            }
+            return;
+        }
+
+        let p1_dead = self.fighters[0].hp <= 0;
+        let p2_dead = self.fighters[1].hp <= 0;
+        if p1_dead || p2_dead {
+            let winner = match (p1_dead, p2_dead) {
+                (false, true) => {
+                    self.p1_rounds = self.p1_rounds.saturating_add(1);
+                    Some(0u8)
+                }
+                (true, false) => {
+                    self.p2_rounds = self.p2_rounds.saturating_add(1);
+                    Some(1u8)
+                }
+                _ => None,
+            };
+            self.round_phase = RoundPhase::Ko {
+                remaining_frames: self.rules.ko_frames.max(1),
+                winner,
+                time_over: false,
+            };
+            self.events.push(
+                frame,
+                SimEventKind::RoundKo {
+                    round: self.current_round,
+                    winner,
+                },
+                Vec3Fix::ZERO,
+            );
+            return;
+        }
+
+        if !self.rules.infinite_time {
+            self.round_timer_frames = self.round_timer_frames.saturating_sub(1);
+            if self.round_timer_frames == 0 {
+                let p1_pct = (self.fighters[0].hp.max(0) as u64)
+                    * (cfg.fighters[1].max_hp.max(1) as u64);
+                let p2_pct = (self.fighters[1].hp.max(0) as u64)
+                    * (cfg.fighters[0].max_hp.max(1) as u64);
+                let winner = if p1_pct > p2_pct {
+                    self.p1_rounds = self.p1_rounds.saturating_add(1);
+                    Some(0u8)
+                } else if p2_pct > p1_pct {
+                    self.p2_rounds = self.p2_rounds.saturating_add(1);
+                    Some(1u8)
+                } else {
+                    None
+                };
+                self.round_phase = RoundPhase::Ko {
+                    remaining_frames: self.rules.ko_frames.max(1),
+                    winner,
+                    time_over: true,
+                };
+                self.events.push(
+                    frame,
+                    SimEventKind::TimeOver {
+                        round: self.current_round,
+                        winner,
+                    },
+                    Vec3Fix::ZERO,
+                );
+            }
+        }
     }
 
     /// Applies an immediate deterministic fixed-point velocity impulse to `player`.
@@ -794,7 +1059,7 @@ impl GameState {
         in_hitstop: bool,
     ) -> bool {
         let stats = cfg.fighters[p];
-        match self.fighters[p].state {
+        let cancelled = match self.fighters[p].state {
             FighterState::Attack {
                 has_connected: true,
                 ..
@@ -897,7 +1162,12 @@ impl GameState {
                 true
             }
             _ => false,
+        };
+        if cancelled {
+            self.match_stats[p].kairos_cancels =
+                self.match_stats[p].kairos_cancels.saturating_add(1);
         }
+        cancelled
     }
 
     fn start_dash_on_fighter(
@@ -1318,6 +1588,8 @@ impl GameState {
                 *has_connected = false;
             }
             self.hitstop_remaining = self.hitstop_remaining.max(8);
+            self.match_stats[def_idx].perfect_parries =
+                self.match_stats[def_idx].perfect_parries.saturating_add(1);
             self.events.push(
                 frame,
                 SimEventKind::PerfectParry {
@@ -1395,6 +1667,9 @@ impl GameState {
             def.state = FighterState::Hitstun {
                 remaining: strike.hitstun_frames,
             };
+            let atk_stats = &mut self.match_stats[atk_idx];
+            atk_stats.current_combo = atk_stats.current_combo.saturating_add(1);
+            atk_stats.max_combo = atk_stats.max_combo.max(atk_stats.current_combo);
             self.events.push(
                 frame,
                 SimEventKind::AttackHit {

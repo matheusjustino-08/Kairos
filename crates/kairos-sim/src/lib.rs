@@ -4,12 +4,14 @@
 //! Strictly forbids `f32`/`f64`, `std::time`, `HashMap`, non-deterministic RNG,
 //! and any rendering/window/audio/mod-loading dependencies.
 
+pub mod ai;
 pub mod arena;
 pub mod input;
 pub mod script;
 pub mod sim;
 pub mod state;
 
+pub use ai::{CpuController, CpuDifficulty, CpuFsmState};
 pub use arena::{Arena2D, ArenaContact, ArenaError, EdgeProp, MAX_ARENA_VERTS};
 pub use input::{
     BUFFER_TOLERANCE_FRAMES, CleanInput, INPUT_BUFFER_CAPACITY, InputBuffer, RawInput,
@@ -17,11 +19,12 @@ pub use input::{
 };
 pub use script::{NoopScriptHost, SimHook, SimScriptHost};
 pub use state::{
-    CUSTOM_DATA_BYTES, Fighter, FighterMoveSet, FighterSimStats, FighterState, GameState,
-    KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KairosCancelKind, MAX_KAIROS_METER,
-    MAX_MOVE_FRAMES, MAX_MOVE_TRIGGERS, MAX_PROJECTILES, MAX_SIM_MOVES, MOVE_TAG_LEN, MoveKind,
-    MoveTrigger, PERFECT_PARRY_WINDOW_FRAMES, Projectile, SIM_EVENT_CAPACITY, SimEvent,
-    SimEventKind, SimEventQueue, SimMoveData, TriggerContext,
+    CUSTOM_DATA_BYTES, Fighter, FighterMatchStats, FighterMoveSet, FighterSimStats, FighterState,
+    GameState, KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KairosCancelKind,
+    MAX_KAIROS_METER, MAX_MOVE_FRAMES, MAX_MOVE_TRIGGERS, MAX_PROJECTILES, MAX_SIM_MOVES,
+    MOVE_TAG_LEN, MatchRules, MoveKind, MoveTrigger, PERFECT_PARRY_WINDOW_FRAMES, Projectile,
+    RoundPhase, SIM_EVENT_CAPACITY, SimEvent, SimEventKind, SimEventQueue, SimMoveData,
+    TriggerContext,
 };
 
 /// Immutable match configuration constructed from mod data before running simulation frames.
@@ -76,11 +79,11 @@ impl SimConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use kairos_math::{Fix, Vec2Fix, Vec3Fix};
 
-    fn fixture_config() -> SimConfig {
+    pub(crate) fn fixture_config() -> SimConfig {
         let verts = [
             (Vec2Fix::new(Fix::lit("8.0"), Fix::lit("3.5")), EdgeProp::WallSplat),
             (Vec2Fix::new(Fix::lit("3.5"), Fix::lit("8.0")), EdgeProp::WallSplat),
@@ -826,5 +829,161 @@ mod tests {
                 kind: KairosCancelKind::Defensive
             }
         )));
+    }
+
+    #[test]
+    fn bo3_match_loop_transitions_intro_fighting_ko_round2_and_match_over_preserving_25pct_kairos() {
+        let cfg = fixture_config();
+        let mut rules = MatchRules::standard_bo3();
+        rules.intro_frames = 10;
+        rules.ko_frames = 8;
+        rules.round_time_frames = 600;
+        let mut st = GameState::new_match(&cfg, 0x1010, rules);
+        assert_eq!(st.current_round, 1);
+        assert_eq!(st.round_phase, RoundPhase::Intro { remaining_frames: 10 });
+        assert!(st.events.iter().any(|e| matches!(e.kind, SimEventKind::RoundStart { round: 1 })));
+
+        // During Intro, inputs must not move fighters or trigger attacks.
+        for _ in 0..9 {
+            st.advance_frame(&cfg, [RawInput(RawInput::FORWARD | RawInput::ATTACK_LIGHT), RawInput::NONE]);
+            assert_eq!(st.fighters[0].state, FighterState::Idle);
+        }
+        assert_eq!(st.round_phase, RoundPhase::Intro { remaining_frames: 1 });
+        st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        assert_eq!(st.round_phase, RoundPhase::Fighting);
+        assert!(st.events.iter().any(|e| matches!(e.kind, SimEventKind::FightStart { round: 1 })));
+
+        // Seed Kairós meter on both fighters, drop P2 to lethal HP and land a clean hit.
+        st.fighters[0].kairos_meter = 80;
+        st.fighters[1].kairos_meter = 40;
+        st.fighters[0].pos.x = Fix::lit("-0.40");
+        st.fighters[1].pos.x = Fix::lit("0.40");
+        st.fighters[1].hp = 10;
+        st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..16 {
+            st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if matches!(st.round_phase, RoundPhase::Ko { .. }) {
+                break;
+            }
+        }
+        assert!(matches!(
+            st.round_phase,
+            RoundPhase::Ko {
+                winner: Some(0),
+                time_over: false,
+                ..
+            }
+        ));
+        assert_eq!(st.p1_rounds, 1);
+        assert_eq!(st.p2_rounds, 0);
+        assert!(st.events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::RoundKo {
+                round: 1,
+                winner: Some(0)
+            }
+        )));
+
+        // Advance through KO duration into Round 2 intro -> 25% of Kairós carried over.
+        let p1_expected_carry = st.fighters[0].kairos_meter / 4;
+        let p2_expected_carry = st.fighters[1].kairos_meter / 4;
+        for _ in 0..12 {
+            st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if st.current_round == 2 {
+                break;
+            }
+        }
+        assert_eq!(st.current_round, 2);
+        assert_eq!(st.fighters[0].hp, cfg.fighters[0].max_hp);
+        assert_eq!(st.fighters[1].hp, cfg.fighters[1].max_hp);
+        assert_eq!(st.fighters[0].kairos_meter, p1_expected_carry);
+        assert_eq!(st.fighters[1].kairos_meter, p2_expected_carry);
+
+        // Complete Round 2 intro and award P1 second round win -> MatchOver.
+        for _ in 0..12 {
+            st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if st.round_phase == RoundPhase::Fighting {
+                break;
+            }
+        }
+        assert_eq!(st.round_phase, RoundPhase::Fighting);
+        st.fighters[0].pos.x = Fix::lit("-0.40");
+        st.fighters[1].pos.x = Fix::lit("0.40");
+        st.fighters[1].hp = 10;
+        st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..32 {
+            st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if matches!(st.round_phase, RoundPhase::MatchOver { .. }) {
+                break;
+            }
+        }
+        assert_eq!(st.p1_rounds, 2);
+        assert_eq!(st.round_phase, RoundPhase::MatchOver { winner: Some(0) });
+        assert!(st.events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::MatchOver {
+                winner: Some(0),
+                p1_rounds: 2,
+                p2_rounds: 0
+            }
+        )));
+    }
+
+    #[test]
+    fn time_over_awards_higher_hp_percentage_handles_draw_and_rematch_clears_residual_state() {
+        let mut cfg = fixture_config();
+        cfg.fighters[0].max_hp = 1000;
+        cfg.fighters[1].max_hp = 800;
+        let mut rules = MatchRules::standard_bo3();
+        rules.intro_frames = 0;
+        rules.ko_frames = 4;
+        rules.round_time_frames = 3;
+
+        // P2 has higher HP percentage (600/800 = 75%) vs P1 (700/1000 = 70%).
+        let mut st = GameState::new_match(&cfg, 0x2020, rules);
+        st.fighters[0].hp = 700;
+        st.fighters[1].hp = 600;
+        for _ in 0..3 {
+            st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(matches!(
+            st.round_phase,
+            RoundPhase::Ko {
+                winner: Some(1),
+                time_over: true,
+                ..
+            }
+        ));
+        assert_eq!(st.p2_rounds, 1);
+
+        // Draw case: equal percentage (500/1000 == 400/800) awards neither side.
+        let mut draw_st = GameState::new_match(&cfg, 0x2021, rules);
+        draw_st.fighters[0].hp = 500;
+        draw_st.fighters[1].hp = 400;
+        for _ in 0..3 {
+            draw_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(matches!(
+            draw_st.round_phase,
+            RoundPhase::Ko {
+                winner: None,
+                time_over: true,
+                ..
+            }
+        ));
+        assert_eq!(draw_st.p1_rounds, 0);
+        assert_eq!(draw_st.p2_rounds, 0);
+
+        // Rematch clears rounds, stats, HP, and timer cleanly.
+        st.match_stats[0].max_combo = 5;
+        st.rematch(&cfg, 0x9999);
+        assert_eq!(st.seed, 0x9999);
+        assert_eq!(st.p1_rounds, 0);
+        assert_eq!(st.p2_rounds, 0);
+        assert_eq!(st.current_round, 1);
+        assert_eq!(st.round_phase, RoundPhase::Fighting);
+        assert_eq!(st.round_timer_frames, rules.round_time_frames);
+        assert_eq!(st.match_stats, [FighterMatchStats::default(); 2]);
+        assert_eq!(st.fighters[0].hp, cfg.fighters[0].max_hp);
     }
 }

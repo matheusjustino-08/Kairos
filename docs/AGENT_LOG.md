@@ -276,3 +276,42 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **Música (BGM) e retratos PNG:** O canal `AudioChannel::Bgm` já regula ganho nas configurações, mas ainda não há sintetizador/loop musical dedicado de arena e menu; retratos `.png` em `profile.toml` e texturas difusas de `.glb` PBR também seguem pendentes.
   - **Cobertura interativa de UI `F3`/`F4`:** As janelas técnicas `F3` (Replay) e `F4` (Online Lobby) ainda usam widgets `egui::Window` em vez de estilização unificada via `ui.painter()`/`ui_screens.rs`.
   - **Conversão `.fbx` end-to-end:** Validada com mocks/caminhos e script `tools/mixamo_to_glb.py`, mas este ambiente CI/Windows não possui Blender instalado localmente para executar conversão real `.fbx -> .glb` no teste automático.
+
+---
+
+## [2026-11-30] — Prompt 11: Fechamento Completo do App Jogável (Release Candidate v0.1)
+
+### 1. O que foi feito
+
+1. **Oponente CPU Determinístico (`crates/kairos-sim/src/ai.rs`, `crates/kairos-app/src/{mode,ui_screens}.rs`, `locales/`):**
+   - Implementada FSM `CpuController` (`Approach`, `Footsies`, `Offense`, `Defense`) 100% livre de floats (`I48F16` + PRNG determinístico SplitMix64) com dificuldades `Easy` / `Normal` / `Hard`, latência de reação calibrada (`20f`/`11f`/`5f`), janela de *Perfect Parry* (`5%`/`18%`/`38%`), punição de *whiff*, zoneamento por projéteis e *Kairós Cancel* ofensivo/defensivo.
+   - Integrado modo **Versus CPU** como entrada principal do Menu, seletor de dificuldade e chip `RANDOM` determinístico na Seleção de Personagens (`en`, `pt-BR`, `es`).
+2. **Loop Completo de Partida (Best of 3, Cronômetro, KO Dramático & Vitória):**
+   - Estendido `GameState` (`kairos-sim/src/{state,sim}.rs`) com `MatchRules::{sandbox, standard_bo3, training}`, `RoundPhase::{Intro, Fighting, Ko, MatchOver}`, `round_timer_frames` (`5940` = 99s), contagem de rounds, retenção de **25% do medidor Kairós** entre rounds, desempate proporcional por HP% no *Time Over* e métricas `FighterMatchStats` (`perfect_parries`, `kairos_cancels`, `max_combo`) com `rematch()`.
+   - Adicionados 3 SFX procedurais em `audio.rs` (`RoundAnnounce`, `FightSlash`, `KoBoom` — agora **13 SFX**), zoom dramático (`camera.rs` + `ko_dramatic_timer`), slow-mo local `0.35x` no KO offline, *Impact Frames*, indicadores de round/relógio/banners no HUD e tela final **Victory Summary** com estatísticas e botões `Rematch` / `Change Fighters` / `Main Menu` (`ui_screens.rs`).
+3. **Arena 3D Swiss Brutalist & Sombras de Contato (`crates/kairos-render/src/{arena.rs,arena_shader.wgsl,lib.rs,wireframe.rs}`):**
+   - Triangulação procedural direta de `cfg.arena` com malha métrica `1m`/`3m` anti-aliased (`fwidth`), eixos cardeais, anéis de alcance (`3m`/`6m`/`9m`), faixa de borda + meios-fios e pilares tintados por `EdgeProp` (com dither Bayer próximo à câmera), avental externo, névoa atmosférica de horizonte e sombras de contato em `y = 0.012` responsivas à altura (`pos.y`).
+4. **Modelos 3D Reais CC0 para Kuro & Kaze (`crates/kairos-mod/`, `crates/kairos-render/`, `mods/base/`):**
+   - Baixados e importados via `import-fighter` os modelos CC0 reais do pack *KayKit Character Pack: Adventures 1.0* (`Knight.glb` → `kuro` com `6952` tris/`41` ossos e `Rogue_Hooded.glb` → `kaze` com `6035` tris/`41` ossos), com `anim_map.toml` explícito para 24/24 animações, normalização de altura (`1.78m` / `1.73m`), frente em `+X` (`yaw_offset_deg = 90.0`), acoplamento rígido de equipamento aos ossos (`attachments`), decodificação de textura PNG de paleta para cor de vértice no loader (`png = "0.17"`) e atribuição completa em `mods/base/CREDITS.md`.
+5. **Empacotamento Portátil, Docs & Site Sync:**
+   - Adicionado `/dist/` ao `.gitignore`, teste E2E `full_rc_v01_navigation_cpu_pause_settings_ko_rematch_flow` em `input_gameplay.rs`, scripts `tools/package_release.ps1` / `tools/package_release.sh`, atualização de `docs/{ROADMAP,ARCHITECTURE,MODDING_SPEC}.md`, `docs/book/`, `README.md` e `site/` (`en`, `pt-BR`, `es` + devlog `2026-11-30-release-candidate-v01`).
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **107 testes passaram, 0 falhas, 0 warnings** (`kairos-app`: 22 unit + 2 `ggrs_synctest` + 9 `input_gameplay` [incl. E2E `MainMenu -> Versus CPU -> Pause -> Settings -> Bo3 KO -> Rematch -> MainMenu`] + 1 `wasm_rollback`; `kairos-math`: 9; `kairos-mod`: 18 unit + 2 `import_fighter`; `kairos-net`: 6 unit + 2 `webrtc_loopback`; `kairos-render`: 12 [incl. `arena` e carregamento CC0 `kuro`/`kaze` 24/24 faixas]; `kairos-signal`: 2; `kairos-sim`: 22 [incl. AI FSM, AI CPUxCPU BLAKE3, Bo3 loop + 25% Kairós e TimeOver/Rematch]).
+- **Determinismo headless (`--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=130, blake3=48ecefc8f2076a88162a04840371abc7a627dcb5c677e3ac79c86fb2a43ba0ef` (100% idêntico).
+- **Auditoria anti-float (`kairos-math`, `kairos-sim`):** zero ocorrências de `f32`, `f64`, `HashMap`, `HashSet`, `std::time` ou `rand` em código executável.
+- **Pacote Release Portátil & GUI Smoke Test:**
+  - `tools/package_release.ps1` gerou `dist/kairos-v0.1-windows.zip` (**21,07 MB**).
+  - Execução isolada dentro de `dist/kairos-v0.1-windows/`: `kairos-app.exe --headless-check 120 --lang pt-BR` → `blake3=3f53ece04623d9aabf1bd461d61b6d9780c654c7e1b580b641a78ae4dcda8ac7` (código `0`).
+  - GUI nativa em janela (`dist/kairos-v0.1-windows/kairos-app.exe`, 2,5s): iniciou e permaneceu viva por `2500 ms` (PID `22576`), encerrada de forma limpa.
+- **Site v1 (`site/`):** `npm --prefix site run typecheck` e `npm --prefix site run build` concluídos com sucesso (6 páginas estáticas SSG em `en`, `pt-BR` e `es`).
+
+### 3. Opinião técnica honesta
+
+- **Pronto para distribuição v0.1:** O app fecha o ciclo completo de jogo comercial inicial (Menu -> Versus CPU/Local/Treino -> Luta Melhor de 3 em Arena 3D real com modelos humanoides CC0, efeitos e SFX -> Tela de Vitória/Revanche) mantendo determinismo matemático estrito e pacotes portáteis auto-contidos.
+- **Gargalos e dívidas para a Fase 4:**
+  - **Música (BGM) e UI unificada em `F3`/`F4`:** Falta trilha sonora/BGM gerativa em `audio.rs` e conversão de `replay_ui.rs` / `net_ui.rs` para telas nativas `ui_screens.rs` (saindo de `egui::Window`).
+  - **Testes `.png` de retrato e Blender em CI:** `profile.toml` já suporta campo `portrait`, mas ainda exibe emblemas vetoriais sem carregador de `.png` na UI; o empacotamento Linux (`package_release.sh`) e conversão `.fbx` via Blender precisam de validação em runner Linux/Docker.
+  - **Publicação externa & Infraestrutura online:** Upload dos binários para **itch.io**, publicação do site e deploy do servidor `kairos-signal` + fallback TURN (`coturn`) permanecem fora do código local como próximos passos operacionais da Fase 4.
+

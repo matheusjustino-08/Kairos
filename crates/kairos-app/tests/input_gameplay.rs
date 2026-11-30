@@ -45,6 +45,10 @@ fn make_in_match_coordinator() -> (SessionCoordinator, I18n, ControlsConfig) {
         AppScreen::InMatch { paused: false, .. }
     ));
 
+    while matches!(session.render_state().round_phase, kairos_sim::RoundPhase::Intro { .. }) {
+        session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+    }
+
     (session, i18n, ControlsConfig::default())
 }
 
@@ -299,6 +303,18 @@ fn menu_to_match_mouse_click_releases_egui_pointer_and_allows_lmb_attacks() {
     assert!(
         !ctx.egui_wants_pointer_input(),
         "egui wants_pointer_input must never stay stuck true after clicking Start Fight"
+    );
+
+    // Advance past standard Bo3 Round Intro countdown before active combat attacks begin.
+    for _ in 0..120 {
+        if matches!(session.render_state().round_phase, kairos_sim::RoundPhase::Fighting) {
+            break;
+        }
+        session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+    }
+    assert_eq!(
+        session.render_state().round_phase,
+        kairos_sim::RoundPhase::Fighting
     );
 
     // Next LMB click fires Attack immediately in active combat
@@ -644,15 +660,16 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
     router.handle_key_with_mode(KeyCode::KeyF, ElementState::Pressed, false, false);
     router.handle_key_with_mode(KeyCode::KeyF, ElementState::Released, false, false);
+    let mut saw_projectile = false;
     for _ in 0..14 {
         let st = session.render_state().clone();
         let inp = router.sample_inputs_for_state_and_consume(&controls, &st, 0);
         session.step_simulation_one_frame(inp, Locale::En, &i18n);
+        if session.render_state().projectiles.iter().any(|p| p.active) {
+            saw_projectile = true;
+        }
     }
-    assert!(
-        session.render_state().projectiles.iter().any(|p| p.active),
-        "F key must spawn active projectile"
-    );
+    assert!(saw_projectile, "F key must spawn active projectile");
 
     let _ = session.apply_fighter_matchup(None, Locale::En, &i18n);
     router.handle_key_with_mode(KeyCode::KeyX, ElementState::Pressed, false, false);
@@ -679,4 +696,145 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
     assert!((uni.model[3][1] - fy).abs() < 1e-4);
     assert!((uni.model[3][2] - fz).abs() < 1e-4);
     assert!((uni.model[3][3] - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn full_rc_v01_navigation_cpu_pause_settings_ko_rematch_flow() {
+    let pack = BaseModPack::load_default().expect("mods/base must load");
+    let cfg = pack.to_sim_config_for("kuro", "kaze").expect("valid cfg");
+    let i18n = I18n::load_default().expect("locales");
+    let mut session = SessionCoordinator::new(
+        pack,
+        cfg,
+        PathBuf::from("target/test_replays"),
+        PathBuf::from("target/test_reports"),
+    )
+    .expect("session init");
+
+    // 1. MainMenu (cursor 0 = Versus CPU) -> CharacterSelect
+    assert_eq!(session.ui_flow.screen, AppScreen::MainMenu);
+    assert_eq!(session.ui_flow.main_cursor, 0);
+    session.ui_flow.apply_nav_actions(
+        &[NavAction::Confirm],
+        &session.pack,
+        "kuro",
+        "kaze",
+    );
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::CharacterSelect { .. }
+    ));
+
+    // 2. Select CPU Difficulty Hard, lock P1 (kuro) + P2 (kaze), start Best-of-3 match
+    session.ui_flow.cpu_difficulty = kairos_sim::CpuDifficulty::Hard;
+    session.ui_flow.apply_nav_actions(
+        &[NavAction::Confirm, NavAction::Confirm, NavAction::Confirm],
+        &session.pack,
+        "kuro",
+        "kaze",
+    );
+    let _ = session.apply_ui_actions(None, Locale::En, &i18n);
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::InMatch { paused: false, .. }
+    ));
+    assert!(session.cpu_enabled);
+
+    // 3. Step past Round 1 Intro -> Fighting, step 10 frames with deterministic Hard CPU active
+    while matches!(session.render_state().round_phase, kairos_sim::RoundPhase::Intro { .. }) {
+        let events = session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+        session.ui_flow.ingest_sim_events(&events);
+    }
+    assert_eq!(session.render_state().round_phase, kairos_sim::RoundPhase::Fighting);
+    for _ in 0..10 {
+        let events = session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+        session.ui_flow.ingest_sim_events(&events);
+    }
+
+    // 4. Pause -> Settings (pause_cursor = 2) -> Back -> Resume
+    session.ui_flow.apply_nav_actions(&[NavAction::Pause], &session.pack, "kuro", "kaze");
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::InMatch { paused: true, .. }
+    ));
+    session.ui_flow.apply_nav_actions(
+        &[NavAction::Down, NavAction::Down, NavAction::Confirm],
+        &session.pack,
+        "kuro",
+        "kaze",
+    );
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::Settings {
+            return_to_match: true,
+            ..
+        }
+    ));
+    session.ui_flow.apply_nav_actions(&[NavAction::Back], &session.pack, "kuro", "kaze");
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::InMatch { paused: true, .. }
+    ));
+    session.ui_flow.apply_nav_actions(&[NavAction::Pause], &session.pack, "kuro", "kaze");
+    assert!(matches!(
+        session.ui_flow.screen,
+        AppScreen::InMatch { paused: false, .. }
+    ));
+
+    // 5. Force Round 1 KO and Round 2 KO to reach MatchOver (Best of 3)
+    // Use `reset_state` so GGRS SyncTestSession's rollback buffer adopts the state mutation cleanly.
+    let mut st1 = session.runner.state.clone();
+    st1.fighters[1].hp = 0;
+    session.runner.reset_state(st1).expect("reset round 1 KO state");
+    for _ in 0..240 {
+        let events = session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+        session.ui_flow.ingest_sim_events(&events);
+        if session.render_state().current_round == 2
+            && session.render_state().round_phase == kairos_sim::RoundPhase::Fighting
+        {
+            break;
+        }
+    }
+    assert_eq!(session.render_state().current_round, 2);
+    assert_eq!(session.render_state().round_phase, kairos_sim::RoundPhase::Fighting);
+    assert_eq!(session.render_state().p1_rounds, 1);
+
+    let mut st2 = session.runner.state.clone();
+    st2.fighters[1].hp = 0;
+    session.runner.reset_state(st2).expect("reset round 2 KO state");
+    for _ in 0..240 {
+        let events = session.step_simulation_one_frame([RawInput::NONE, RawInput::NONE], Locale::En, &i18n);
+        session.ui_flow.ingest_sim_events(&events);
+        if matches!(session.render_state().round_phase, kairos_sim::RoundPhase::MatchOver { .. }) {
+            break;
+        }
+    }
+    assert_eq!(
+        session.render_state().round_phase,
+        kairos_sim::RoundPhase::MatchOver { winner: Some(0) }
+    );
+    assert_eq!(session.render_state().p1_rounds, 2);
+
+    // 6. Victory Summary must activate and release OS cursor grab (`is_menu_or_paused() == true`)
+    let st_snap = session.render_state().clone();
+    session.ui_flow.update_visuals(1.0 / 60.0, &st_snap, 1000.0, 1000.0);
+    assert!(session.ui_flow.victory_active);
+    assert!(session.ui_flow.is_menu_or_paused());
+
+    // 7. Rematch resets rounds, timer, and clears victory state
+    session.ui_flow.victory_cursor = 0;
+    session.ui_flow.apply_nav_actions(&[NavAction::Confirm], &session.pack, "kuro", "kaze");
+    let _ = session.apply_ui_actions(None, Locale::En, &i18n);
+    assert_eq!(session.render_state().p1_rounds, 0);
+    assert_eq!(session.render_state().p2_rounds, 0);
+    assert_eq!(session.render_state().current_round, 1);
+    assert!(!session.ui_flow.victory_active);
+
+    // 8. Pause and exit back to MainMenu (`pause_cursor = 5`)
+    session.ui_flow.apply_nav_actions(&[NavAction::Pause], &session.pack, "kuro", "kaze");
+    if let AppScreen::InMatch { pause_cursor, .. } = &mut session.ui_flow.screen {
+        *pause_cursor = 5;
+    }
+    session.ui_flow.apply_nav_actions(&[NavAction::Confirm], &session.pack, "kuro", "kaze");
+    assert_eq!(session.ui_flow.screen, AppScreen::MainMenu);
 }

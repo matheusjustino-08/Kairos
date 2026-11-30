@@ -566,6 +566,25 @@ pub enum SimEventKind {
         player: u8,
         kind: KairosCancelKind,
     },
+    RoundStart {
+        round: u8,
+    },
+    FightStart {
+        round: u8,
+    },
+    RoundKo {
+        round: u8,
+        winner: Option<u8>,
+    },
+    TimeOver {
+        round: u8,
+        winner: Option<u8>,
+    },
+    MatchOver {
+        winner: Option<u8>,
+        p1_rounds: u8,
+        p2_rounds: u8,
+    },
 }
 
 impl SimEventKind {
@@ -652,6 +671,25 @@ impl SimEventKind {
                     KairosCancelKind::Neutral => 2u8,
                 };
                 hasher.update(&[13u8, player, tag]);
+            }
+            Self::RoundStart { round } => {
+                hasher.update(&[14u8, round]);
+            }
+            Self::FightStart { round } => {
+                hasher.update(&[15u8, round]);
+            }
+            Self::RoundKo { round, winner } => {
+                hasher.update(&[16u8, round, winner.unwrap_or(255)]);
+            }
+            Self::TimeOver { round, winner } => {
+                hasher.update(&[17u8, round, winner.unwrap_or(255)]);
+            }
+            Self::MatchOver {
+                winner,
+                p1_rounds,
+                p2_rounds,
+            } => {
+                hasher.update(&[18u8, winner.unwrap_or(255), p1_rounds, p2_rounds]);
             }
         }
     }
@@ -744,6 +782,120 @@ impl SimEventQueue {
     }
 }
 
+/// Authoritative phase of the active round / Best-of-3 match loop inside [`GameState`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RoundPhase {
+    Intro { remaining_frames: u16 },
+    Fighting,
+    Ko { remaining_frames: u16, winner: Option<u8>, time_over: bool },
+    MatchOver { winner: Option<u8> },
+}
+
+impl RoundPhase {
+    fn hash_into(self, hasher: &mut blake3::Hasher) {
+        match self {
+            Self::Intro { remaining_frames } => {
+                hasher.update(&[0u8]);
+                hasher.update(&remaining_frames.to_le_bytes());
+            }
+            Self::Fighting => {
+                hasher.update(&[1u8]);
+            }
+            Self::Ko {
+                remaining_frames,
+                winner,
+                time_over,
+            } => {
+                hasher.update(&[2u8, winner.unwrap_or(255), time_over as u8]);
+                hasher.update(&remaining_frames.to_le_bytes());
+            }
+            Self::MatchOver { winner } => {
+                hasher.update(&[3u8, winner.unwrap_or(255)]);
+            }
+        }
+    }
+}
+
+/// Deterministic match ruleset (rounds, timer, intro/KO durations, training infinite flags).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct MatchRules {
+    pub rounds_to_win: u8,
+    pub round_time_frames: u16,
+    pub intro_frames: u16,
+    pub ko_frames: u16,
+    pub infinite_time: bool,
+    pub auto_regenerate: bool,
+}
+
+impl MatchRules {
+    /// Immediate-fighting sandbox rules used for isolated simulation tests.
+    pub const fn sandbox() -> Self {
+        Self {
+            rounds_to_win: 2,
+            round_time_frames: 5940,
+            intro_frames: 0,
+            ko_frames: 120,
+            infinite_time: true,
+            auto_regenerate: false,
+        }
+    }
+
+    /// Standard Best-of-3 (First to 2) tournament match rules with 99-second rounds.
+    pub const fn standard_bo3() -> Self {
+        Self {
+            rounds_to_win: 2,
+            round_time_frames: 5940,
+            intro_frames: 90,
+            ko_frames: 120,
+            infinite_time: false,
+            auto_regenerate: false,
+        }
+    }
+
+    /// Endless training ruleset with infinite time and automatic post-KO/neutral regeneration.
+    pub const fn training() -> Self {
+        Self {
+            rounds_to_win: 2,
+            round_time_frames: 5940,
+            intro_frames: 0,
+            ko_frames: 45,
+            infinite_time: true,
+            auto_regenerate: true,
+        }
+    }
+
+    fn hash_into(self, hasher: &mut blake3::Hasher) {
+        hasher.update(&[self.rounds_to_win, self.infinite_time as u8, self.auto_regenerate as u8]);
+        hasher.update(&self.round_time_frames.to_le_bytes());
+        hasher.update(&self.intro_frames.to_le_bytes());
+        hasher.update(&self.ko_frames.to_le_bytes());
+    }
+}
+
+impl Default for MatchRules {
+    fn default() -> Self {
+        Self::sandbox()
+    }
+}
+
+/// Deterministic per-fighter combat metrics displayed on the Victory Summary screen.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct FighterMatchStats {
+    pub perfect_parries: u16,
+    pub kairos_cancels: u16,
+    pub current_combo: u16,
+    pub max_combo: u16,
+}
+
+impl FighterMatchStats {
+    fn hash_into(self, hasher: &mut blake3::Hasher) {
+        hasher.update(&self.perfect_parries.to_le_bytes());
+        hasher.update(&self.kairos_cancels.to_le_bytes());
+        hasher.update(&self.current_combo.to_le_bytes());
+        hasher.update(&self.max_combo.to_le_bytes());
+    }
+}
+
 /// Flat, rollback-friendly 60Hz game state. Contains zero heap allocations or floating-point values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameState {
@@ -751,6 +903,14 @@ pub struct GameState {
     pub frame: u32,
     pub active_tick: u32,
     pub hitstop_remaining: u16,
+    pub rules: MatchRules,
+    pub round_phase: RoundPhase,
+    pub round_timer_frames: u16,
+    pub p1_rounds: u8,
+    pub p2_rounds: u8,
+    pub current_round: u8,
+    pub match_stats: [FighterMatchStats; 2],
+    pub idle_regen_ticks: [u16; 2],
     pub fighters: [Fighter; 2],
     pub projectiles: [Projectile; MAX_PROJECTILES],
     pub next_projectile_id: u32,
@@ -765,6 +925,14 @@ impl GameState {
         hasher.update(&self.frame.to_le_bytes());
         hasher.update(&self.active_tick.to_le_bytes());
         hasher.update(&self.hitstop_remaining.to_le_bytes());
+        self.rules.hash_into(&mut hasher);
+        self.round_phase.hash_into(&mut hasher);
+        hasher.update(&self.round_timer_frames.to_le_bytes());
+        hasher.update(&[self.p1_rounds, self.p2_rounds, self.current_round]);
+        self.match_stats[0].hash_into(&mut hasher);
+        self.match_stats[1].hash_into(&mut hasher);
+        hasher.update(&self.idle_regen_ticks[0].to_le_bytes());
+        hasher.update(&self.idle_regen_ticks[1].to_le_bytes());
         self.fighters[0].hash_into(&mut hasher);
         self.fighters[1].hash_into(&mut hasher);
         for p in &self.projectiles {

@@ -1,7 +1,7 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use kairos_mod::{BaseModPack, TriggerButton, TriggerContext};
 use kairos_render::camera::CameraMode;
-use kairos_sim::{GameState, SimEvent, SimEventKind};
+use kairos_sim::{CpuDifficulty, GameState, SimEvent, SimEventKind};
 
 use crate::i18n::{I18n, Locale};
 use crate::input_router::NavAction;
@@ -20,6 +20,7 @@ use crate::ui_widgets::{
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PendingLaunchMode {
+    CpuVersus,
     LocalVersus,
     Training,
 }
@@ -52,9 +53,15 @@ pub enum AppScreen {
 pub enum UiScreenAction {
     None,
     PreviewMatchup { p1_id: String, p2_id: String },
-    EnterMatch { p1_id: String, p2_id: String, training: bool },
+    EnterMatch {
+        p1_id: String,
+        p2_id: String,
+        launch_mode: PendingLaunchMode,
+        cpu_difficulty: CpuDifficulty,
+    },
     OpenOnlineLobby,
     OpenReplays,
+    Rematch,
     SaveSettings,
     SaveControls,
     CycleLocale,
@@ -166,11 +173,19 @@ pub struct UiFlowState {
     pub screen: AppScreen,
     pub main_cursor: usize,
     pub launch_mode: PendingLaunchMode,
+    pub cpu_difficulty: CpuDifficulty,
     pub screen_enter_t: f32,
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
-    pub main_hover_anim: [f32; 7],
+    pub main_hover_anim: [f32; 8],
     pub pause_hover_anim: [f32; 7],
+    pub victory_hover_anim: [f32; 3],
+    pub victory_active: bool,
+    pub victory_cursor: usize,
+    pub banner_key: Option<&'static str>,
+    pub banner_round: u8,
+    pub banner_timer: f32,
+    pub banner_duration: f32,
     pub p1_hp_trail: f32,
     pub p2_hp_trail: f32,
     pub hud_callout_key: Option<&'static str>,
@@ -184,12 +199,20 @@ impl Default for UiFlowState {
         Self {
             screen: AppScreen::MainMenu,
             main_cursor: 0,
-            launch_mode: PendingLaunchMode::LocalVersus,
+            launch_mode: PendingLaunchMode::CpuVersus,
+            cpu_difficulty: CpuDifficulty::Normal,
             screen_enter_t: 0.0,
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
-            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            victory_hover_anim: [1.0, 0.0, 0.0],
+            victory_active: false,
+            victory_cursor: 0,
+            banner_key: None,
+            banner_round: 1,
+            banner_timer: 0.0,
+            banner_duration: 1.0,
             p1_hp_trail: 1.0,
             p2_hp_trail: 1.0,
             hud_callout_key: None,
@@ -210,8 +233,22 @@ impl UiFlowState {
             AppScreen::MainMenu | AppScreen::CharacterSelect { .. } | AppScreen::Settings { .. } => {
                 true
             }
-            AppScreen::InMatch { paused, .. } => paused,
+            AppScreen::InMatch { paused, .. } => paused || self.victory_active,
         }
+    }
+
+    pub fn reset_match_hud(&mut self) {
+        self.victory_active = false;
+        self.victory_cursor = 0;
+        self.victory_hover_anim = [1.0, 0.0, 0.0];
+        self.banner_key = None;
+        self.banner_round = 1;
+        self.banner_timer = 0.0;
+        self.banner_duration = 1.0;
+        self.hud_callout_key = None;
+        self.hud_callout_timer = 0.0;
+        self.p1_hp_trail = 1.0;
+        self.p2_hp_trail = 1.0;
     }
 
     pub fn is_awaiting_rebind(&self) -> bool {
@@ -309,6 +346,40 @@ impl UiFlowState {
                     self.hud_callout_player = (player as usize).min(1);
                     self.hud_callout_timer = 0.95;
                 }
+                SimEventKind::RoundStart { round } => {
+                    self.banner_key = Some("hud.round_announce");
+                    self.banner_round = round;
+                    self.banner_duration = 1.25;
+                    self.banner_timer = 1.25;
+                }
+                SimEventKind::FightStart { round } => {
+                    self.banner_key = Some("hud.fight_banner");
+                    self.banner_round = round;
+                    self.banner_duration = 0.72;
+                    self.banner_timer = 0.72;
+                }
+                SimEventKind::RoundKo { round, winner } => {
+                    self.banner_key = Some(if winner.is_some() {
+                        "hud.ko_banner"
+                    } else {
+                        "hud.double_ko_banner"
+                    });
+                    self.banner_round = round;
+                    self.banner_duration = 1.50;
+                    self.banner_timer = 1.50;
+                }
+                SimEventKind::TimeOver { round, .. } => {
+                    self.banner_key = Some("hud.time_over_banner");
+                    self.banner_round = round;
+                    self.banner_duration = 1.50;
+                    self.banner_timer = 1.50;
+                }
+                SimEventKind::MatchOver { .. } => {
+                    self.banner_key = None;
+                    self.banner_timer = 0.0;
+                    self.victory_cursor = 0;
+                    self.victory_active = true;
+                }
                 _ => {}
             }
         }
@@ -318,6 +389,14 @@ impl UiFlowState {
         self.screen_enter_t = (self.screen_enter_t + dt * 4.2).min(1.0);
         self.stat_bar_anim = (self.stat_bar_anim + dt * 3.6).min(1.0);
         self.orbit_yaw = (self.orbit_yaw + dt * 0.14) % std::f32::consts::TAU;
+        self.victory_active = matches!(self.screen, AppScreen::InMatch { .. })
+            && matches!(state.round_phase, kairos_sim::RoundPhase::MatchOver { .. });
+        if self.banner_timer > 0.0 {
+            self.banner_timer = (self.banner_timer - dt).max(0.0);
+            if self.banner_timer <= 0.0 {
+                self.banner_key = None;
+            }
+        }
         if self.hud_callout_timer > 0.0 {
             self.hud_callout_timer = (self.hud_callout_timer - dt).max(0.0);
             if self.hud_callout_timer <= 0.0 {
@@ -325,16 +404,25 @@ impl UiFlowState {
             }
         }
 
-        for i in 0..7 {
+        for i in 0..8 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 16.0, dt);
 
-            let pause_cursor = match self.screen {
-                AppScreen::InMatch { pause_cursor, .. } => pause_cursor,
-                _ => 0,
-            };
-            let target_pause = if i == pause_cursor { 1.0 } else { 0.0 };
-            self.pause_hover_anim[i] = approach_exp(self.pause_hover_anim[i], target_pause, 16.0, dt);
+            if i < 7 {
+                let pause_cursor = match self.screen {
+                    AppScreen::InMatch { pause_cursor, .. } => pause_cursor,
+                    _ => 0,
+                };
+                let target_pause = if i == pause_cursor { 1.0 } else { 0.0 };
+                self.pause_hover_anim[i] =
+                    approach_exp(self.pause_hover_anim[i], target_pause, 16.0, dt);
+            }
+
+            if i < 3 {
+                let target_v = if i == self.victory_cursor { 1.0 } else { 0.0 };
+                self.victory_hover_anim[i] =
+                    approach_exp(self.victory_hover_anim[i], target_v, 16.0, dt);
+            }
         }
 
         let p1_ratio = ((state.fighters[0].hp as f32) / p1_max_hp.max(1.0)).clamp(0.0, 1.0);
@@ -381,8 +469,8 @@ impl UiFlowState {
 
         match &mut self.screen {
             AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 6) % 7,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 7,
+                NavAction::Up => self.main_cursor = (self.main_cursor + 7) % 8,
+                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 8,
                 NavAction::Confirm => {
                     self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
                 }
@@ -484,7 +572,8 @@ impl UiFlowState {
                     } else {
                         let sel_p1 = fighter_ids[*p1_idx].to_owned();
                         let sel_p2 = fighter_ids[*p2_idx].to_owned();
-                        let training = self.launch_mode == PendingLaunchMode::Training;
+                        let launch_mode = self.launch_mode;
+                        let cpu_difficulty = self.cpu_difficulty;
                         self.enter_screen(AppScreen::InMatch {
                             paused: false,
                             show_move_list: false,
@@ -494,7 +583,8 @@ impl UiFlowState {
                         self.pending_actions.push(UiScreenAction::EnterMatch {
                             p1_id: sel_p1,
                             p2_id: sel_p2,
-                            training,
+                            launch_mode,
+                            cpu_difficulty,
                         });
                     }
                 }
@@ -516,39 +606,56 @@ impl UiFlowState {
                 show_move_list,
                 move_list_player,
                 pause_cursor,
-            } => match act {
-                NavAction::Pause => {
-                    if *show_move_list {
-                        *show_move_list = false;
-                    } else {
-                        *paused = !*paused;
-                        *pause_cursor = 0;
+            } => {
+                if self.victory_active && !*paused {
+                    match act {
+                        NavAction::Up => self.victory_cursor = (self.victory_cursor + 2) % 3,
+                        NavAction::Down => self.victory_cursor = (self.victory_cursor + 1) % 3,
+                        NavAction::Confirm => {
+                            let chosen = self.victory_cursor;
+                            self.trigger_victory_item(chosen, pack, current_p1, current_p2);
+                        }
+                        NavAction::Back => {
+                            self.trigger_victory_item(2, pack, current_p1, current_p2);
+                        }
+                        _ => {}
+                    }
+                } else {
+                    match act {
+                        NavAction::Pause => {
+                            if *show_move_list {
+                                *show_move_list = false;
+                            } else {
+                                *paused = !*paused;
+                                *pause_cursor = 0;
+                            }
+                        }
+                        NavAction::Back if *paused => {
+                            if *show_move_list {
+                                *show_move_list = false;
+                            } else {
+                                *paused = false;
+                            }
+                        }
+                        NavAction::Up if *paused && !*show_move_list => {
+                            *pause_cursor = (*pause_cursor + 6) % 7;
+                        }
+                        NavAction::Down if *paused && !*show_move_list => {
+                            *pause_cursor = (*pause_cursor + 1) % 7;
+                        }
+                        NavAction::Left | NavAction::Right | NavAction::Secondary
+                            if *paused && *show_move_list =>
+                        {
+                            *move_list_player = 1 - *move_list_player;
+                        }
+                        NavAction::Confirm if *paused && !*show_move_list => {
+                            let chosen = *pause_cursor;
+                            self.trigger_pause_item(chosen, pack, current_p1, current_p2);
+                        }
+                        _ => {}
                     }
                 }
-                NavAction::Back if *paused => {
-                    if *show_move_list {
-                        *show_move_list = false;
-                    } else {
-                        *paused = false;
-                    }
-                }
-                NavAction::Up if *paused && !*show_move_list => {
-                    *pause_cursor = (*pause_cursor + 6) % 7;
-                }
-                NavAction::Down if *paused && !*show_move_list => {
-                    *pause_cursor = (*pause_cursor + 1) % 7;
-                }
-                NavAction::Left | NavAction::Right | NavAction::Secondary
-                    if *paused && *show_move_list =>
-                {
-                    *move_list_player = 1 - *move_list_player;
-                }
-                NavAction::Confirm if *paused && !*show_move_list => {
-                    let chosen = *pause_cursor;
-                    self.trigger_pause_item(chosen, pack, current_p1, current_p2);
-                }
-                _ => {}
-            },
+            }
         }
     }
 
@@ -560,9 +667,10 @@ impl UiFlowState {
         current_p2: &str,
     ) {
         match idx {
-            0 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
-            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
-            2 => {
+            0 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVersus),
+            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
+            2 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
+            3 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -571,7 +679,7 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
             }
-            3 => {
+            4 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -580,13 +688,13 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenReplays);
             }
-            4 => self.enter_screen(AppScreen::Settings {
+            5 => self.enter_screen(AppScreen::Settings {
                 return_to_match: false,
                 tab: 0,
                 row_cursor: 0,
                 awaiting_rebind: None,
             }),
-            5 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            6 => self.pending_actions.push(UiScreenAction::CycleLocale),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -618,8 +726,26 @@ impl UiFlowState {
             }),
             3 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
             4 => self.pending_actions.push(UiScreenAction::CycleLocale),
-            5 => self.enter_screen(AppScreen::MainMenu),
+            5 => {
+                self.reset_match_hud();
+                self.enter_screen(AppScreen::MainMenu);
+            }
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
+        }
+    }
+
+    fn trigger_victory_item(
+        &mut self,
+        idx: usize,
+        pack: &BaseModPack,
+        current_p1: &str,
+        current_p2: &str,
+    ) {
+        self.reset_match_hud();
+        match idx {
+            0 => self.pending_actions.push(UiScreenAction::Rematch),
+            1 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
+            _ => self.enter_screen(AppScreen::MainMenu),
         }
     }
 
@@ -674,6 +800,9 @@ impl UiFlowState {
                     } else {
                         self.draw_pause_overlay(ctx, locale, i18n, pack, p1_id, p2_id);
                     }
+                } else if matches!(state.round_phase, kairos_sim::RoundPhase::MatchOver { .. }) {
+                    self.victory_active = true;
+                    self.draw_victory_overlay(ctx, locale, i18n, pack, state, p1_id, p2_id);
                 }
             }
         }
@@ -856,8 +985,9 @@ impl UiFlowState {
                 TEXT_MUTED,
             );
 
-            let items: [(&str, Option<String>, Color32); 7] = [
-                (i18n.get(locale, "menu.play_local"), None, p1_accent),
+            let items: [(&str, Option<String>, Color32); 8] = [
+                (i18n.get(locale, "menu.play_cpu"), None, p1_accent),
+                (i18n.get(locale, "menu.play_local"), None, P1_DEFAULT_ACCENT),
                 (i18n.get(locale, "menu.training_mode"), None, STAMINA_CYAN),
                 (i18n.get(locale, "menu.online_p2p"), None, P1_DEFAULT_ACCENT),
                 (i18n.get(locale, "menu.replays"), None, TEXT_PRIMARY),
@@ -871,14 +1001,14 @@ impl UiFlowState {
             ];
 
             let btn_w = 340.0_f32.min(screen.width() * 0.36);
-            let btn_h = 46.0;
-            let start_y = (screen.min.y + 168.0).min(screen.center().y - 190.0);
+            let btn_h = 42.0;
+            let start_y = (screen.min.y + 152.0).min(screen.center().y - 196.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
             for (i, (label, sub, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 9.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 7.0)),
                     Vec2::new(btn_w, btn_h),
                 );
                 let (clicked, hovered) = draw_menu_button(
@@ -1029,8 +1159,14 @@ impl UiFlowState {
                         Stroke::new(if is_focused || is_ready { 2.0 } else { 1.0 }, border_color),
                     );
 
-                    // Player side header & READY pill
-                    let tag_key = if side == 0 { "char_select.p1_tag" } else { "char_select.p2_tag" };
+                    // Player / CPU side header & READY pill
+                    let tag_key = if side == 0 {
+                        "char_select.p1_tag"
+                    } else if self.launch_mode == PendingLaunchMode::CpuVersus {
+                        "char_select.cpu_tag"
+                    } else {
+                        "char_select.p2_tag"
+                    };
                     painter.text(
                         Pos2::new(card_rect.min.x + 18.0, card_rect.min.y + 18.0),
                         Align2::LEFT_CENTER,
@@ -1121,12 +1257,14 @@ impl UiFlowState {
                     }
                 }
 
-                // Roster selection chips at bottom of card
+                // Roster selection chips at bottom of card (plus deterministic RANDOM slot for CPU)
+                let show_random = side == 1 && self.launch_mode == PendingLaunchMode::CpuVersus;
+                let total_chips = fighter_ids.len() + if show_random { 1 } else { 0 };
                 let chip_y = card_rect.max.y - 54.0;
                 let chip_gap = 8.0;
-                let chip_w = ((card_w - 36.0 - chip_gap * ((fighter_ids.len().saturating_sub(1)) as f32))
-                    / (fighter_ids.len() as f32))
-                    .max(70.0);
+                let chip_w = ((card_w - 36.0 - chip_gap * ((total_chips.saturating_sub(1)) as f32))
+                    / (total_chips as f32))
+                    .max(64.0);
 
                 for (ri, r_id) in fighter_ids.iter().enumerate() {
                     let chip_rect = Rect::from_min_size(
@@ -1175,10 +1313,100 @@ impl UiFlowState {
                         }
                     }
                 }
+
+                if show_random {
+                    let ri = fighter_ids.len();
+                    let chip_rect = Rect::from_min_size(
+                        Pos2::new(card_rect.min.x + 18.0 + (ri as f32) * (chip_w + chip_gap), chip_y),
+                        Vec2::new(chip_w, 36.0),
+                    );
+                    let resp = ui.interact(
+                        chip_rect,
+                        ui.make_persistent_id("cs_chip_cpu_random"),
+                        Sense::click(),
+                    );
+                    draw_chamfered_rect(
+                        ui.painter(),
+                        chip_rect,
+                        6.0,
+                        BG_PANEL_ELEVATED,
+                        Stroke::new(1.0, if resp.hovered() { GUARD_AMBER } else { HAIRLINE }),
+                    );
+                    ui.painter().text(
+                        chip_rect.center(),
+                        Align2::CENTER_CENTER,
+                        i18n.get(locale, "char_select.random_chip"),
+                        font_mono(11.0),
+                        GUARD_AMBER,
+                    );
+                    if resp.clicked() {
+                        active_slot = 1;
+                        let step = ((self.orbit_yaw * 100.0) as usize) + p1_idx + 1;
+                        let next_idx = (p2_idx + step.max(1)) % fighter_ids.len();
+                        let picked = if fighter_ids.len() > 1 && next_idx == p2_idx {
+                            (p2_idx + 1) % fighter_ids.len()
+                        } else {
+                            next_idx
+                        };
+                        if p2_idx != picked {
+                            p2_idx = picked;
+                            preview_dirty = true;
+                        }
+                        p2_ready = true;
+                    }
+                }
+            }
+
+            // CPU difficulty bar centered between cards when Versus CPU is active
+            let center_x = screen.center().x;
+            if self.launch_mode == PendingLaunchMode::CpuVersus {
+                let diff_box_w = 320.0_f32.min((screen.width() - card_w * 2.0 - 80.0).max(240.0));
+                let diff_top = screen.min.y + 88.0;
+                ui.painter().text(
+                    Pos2::new(center_x, diff_top),
+                    Align2::CENTER_TOP,
+                    i18n.get(locale, "char_select.diff_label"),
+                    font_mono(10.5),
+                    TEXT_MUTED,
+                );
+                let pill_gap = 6.0;
+                let pill_w = (diff_box_w - pill_gap * 2.0) / 3.0;
+                let pill_y = diff_top + 18.0;
+                for (di, diff) in CpuDifficulty::ALL.iter().enumerate() {
+                    let pill_x = center_x - diff_box_w * 0.5 + (di as f32) * (pill_w + pill_gap);
+                    let pill_rect = Rect::from_min_size(Pos2::new(pill_x, pill_y), Vec2::new(pill_w, 30.0));
+                    let selected = self.cpu_difficulty == *diff;
+                    let resp = ui.interact(
+                        pill_rect,
+                        ui.make_persistent_id(format!("cs_cpu_diff_{di}")),
+                        Sense::click(),
+                    );
+                    let pill_accent = match diff {
+                        CpuDifficulty::Easy => STAMINA_CYAN,
+                        CpuDifficulty::Normal => GUARD_AMBER,
+                        CpuDifficulty::Hard => DANGER_RED,
+                    };
+                    draw_chamfered_rect(
+                        ui.painter(),
+                        pill_rect,
+                        5.0,
+                        if selected { pill_accent } else { BG_PANEL },
+                        Stroke::new(1.0, if selected || resp.hovered() { pill_accent } else { HAIRLINE }),
+                    );
+                    ui.painter().text(
+                        pill_rect.center(),
+                        Align2::CENTER_CENTER,
+                        i18n.get(locale, diff.i18n_key()),
+                        font_mono(11.0),
+                        if selected { TEXT_DARK } else { TEXT_PRIMARY },
+                    );
+                    if resp.clicked() {
+                        self.cpu_difficulty = *diff;
+                    }
+                }
             }
 
             // Center-bottom Start Fight / Back CTA buttons
-            let center_x = screen.center().x;
             let cta_w = 240.0_f32.min(screen.width() * 0.24);
             let cta_rect = Rect::from_center_size(
                 Pos2::new(center_x, screen.max.y - 102.0),
@@ -1243,7 +1471,8 @@ impl UiFlowState {
             return;
         }
         if trigger_enter_match {
-            let training = self.launch_mode == PendingLaunchMode::Training;
+            let launch_mode = self.launch_mode;
+            let cpu_difficulty = self.cpu_difficulty;
             self.enter_screen(AppScreen::InMatch {
                 paused: false,
                 show_move_list: false,
@@ -1253,7 +1482,8 @@ impl UiFlowState {
             self.pending_actions.push(UiScreenAction::EnterMatch {
                 p1_id: fighter_ids[p1_idx].clone(),
                 p2_id: fighter_ids[p2_idx].clone(),
-                training,
+                launch_mode,
+                cpu_difficulty,
             });
         } else {
             self.screen = AppScreen::CharacterSelect {
@@ -1338,21 +1568,40 @@ impl UiFlowState {
                     BG_PANEL,
                     Stroke::new(1.5, HAIRLINE_BRIGHT),
                 );
-                let secs = (state.frame / 60).min(999);
+                let secs = if state.rules.infinite_time {
+                    (state.frame / 60).min(999)
+                } else {
+                    u32::from(state.round_timer_frames.div_ceil(60).min(99))
+                };
+                let clock_col = if !state.rules.infinite_time && secs <= 10 {
+                    DANGER_RED
+                } else {
+                    TEXT_PRIMARY
+                };
                 painter.text(
                     Pos2::new(clock_rect.center().x, clock_rect.min.y + 20.0 * hud_scale),
                     Align2::CENTER_CENTER,
                     format!("{secs:02}"),
                     font_display(26.0 * hud_scale),
-                    TEXT_PRIMARY,
+                    clock_col,
                 );
                 let mode_tag = match active_mode {
-                    SessionMode::Online => i18n.get(locale, "hud.online_tag"),
-                    SessionMode::Replay | SessionMode::ReplayTakeover => i18n.get(locale, "hud.replay_tag"),
-                    SessionMode::Local if self.launch_mode == PendingLaunchMode::Training => {
-                        i18n.get(locale, "hud.training_tag")
+                    SessionMode::Online => i18n.get(locale, "hud.online_tag").to_owned(),
+                    SessionMode::Replay | SessionMode::ReplayTakeover => {
+                        i18n.get(locale, "hud.replay_tag").to_owned()
                     }
-                    SessionMode::Local => i18n.get(locale, "hud.round_label"),
+                    SessionMode::Local
+                        if state.rules.auto_regenerate
+                            || self.launch_mode == PendingLaunchMode::Training =>
+                    {
+                        i18n.get(locale, "hud.training_tag").to_owned()
+                    }
+                    SessionMode::Local if !state.rules.infinite_time => i18n.format(
+                        locale,
+                        "hud.round_announce",
+                        &[("round", &state.current_round.to_string())],
+                    ),
+                    SessionMode::Local => i18n.get(locale, "hud.round_label").to_owned(),
                 };
                 painter.text(
                     Pos2::new(clock_rect.center().x, clock_rect.max.y - 10.0 * hud_scale),
@@ -1361,6 +1610,37 @@ impl UiFlowState {
                     font_mono(9.0 * hud_scale),
                     TEXT_MUTED,
                 );
+
+                // Round win pips tucked right below the center clock
+                if !state.rules.auto_regenerate {
+                    let target_wins = state.rules.rounds_to_win.clamp(1, 5);
+                    let pip_w = 14.0 * hud_scale;
+                    let pip_h = 6.0 * hud_scale;
+                    let pip_gap = 4.0 * hud_scale;
+                    let pip_y = clock_rect.max.y + 7.0 * hud_scale;
+                    for r in 0..target_wins {
+                        let p1_won = r < state.p1_rounds;
+                        let p1_pip_x =
+                            center_x - 6.0 * hud_scale - ((r as f32 + 1.0) * pip_w) - (r as f32) * pip_gap;
+                        draw_chamfered_rect(
+                            painter,
+                            Rect::from_min_size(Pos2::new(p1_pip_x, pip_y), Vec2::new(pip_w, pip_h)),
+                            2.0,
+                            if p1_won { p1_accent } else { BG_PANEL },
+                            Stroke::new(1.0, if p1_won { p1_accent } else { HAIRLINE_BRIGHT }),
+                        );
+
+                        let p2_won = r < state.p2_rounds;
+                        let p2_pip_x = center_x + 6.0 * hud_scale + (r as f32) * (pip_w + pip_gap);
+                        draw_chamfered_rect(
+                            painter,
+                            Rect::from_min_size(Pos2::new(p2_pip_x, pip_y), Vec2::new(pip_w, pip_h)),
+                            2.0,
+                            if p2_won { p2_accent } else { BG_PANEL },
+                            Stroke::new(1.0, if p2_won { p2_accent } else { HAIRLINE_BRIGHT }),
+                        );
+                    }
+                }
 
                 let bar_w = (((screen.width() - clock_w - 110.0) * 0.5) * hud_scale.min(1.08))
                     .clamp(180.0, 480.0);
@@ -1541,6 +1821,46 @@ impl UiFlowState {
                     );
                 }
 
+                // Full-screen Swiss-Brutalist Round / Fight / K.O. / Time Over banner
+                if let Some(key) = self.banner_key
+                    && self.banner_timer > 0.0
+                {
+                    let prog = 1.0 - (self.banner_timer / self.banner_duration.max(0.01)).clamp(0.0, 1.0);
+                    let fade_in = (prog * 6.0).clamp(0.0, 1.0);
+                    let fade_out = (self.banner_timer / 0.22).clamp(0.0, 1.0);
+                    let alpha = fade_in.min(fade_out);
+                    let pop = 0.88 + 0.12 * ease_out_expo(fade_in);
+                    let banner_accent = match key {
+                        "hud.ko_banner" | "hud.double_ko_banner" => DANGER_RED,
+                        "hud.time_over_banner" => GUARD_AMBER,
+                        "hud.fight_banner" => P1_DEFAULT_ACCENT,
+                        _ => STAMINA_CYAN,
+                    };
+                    let banner_txt = if key == "hud.round_announce" {
+                        i18n.format(locale, key, &[("round", &self.banner_round.to_string())])
+                    } else {
+                        i18n.get(locale, key).to_owned()
+                    };
+                    let ribbon = Rect::from_center_size(
+                        screen.center(),
+                        Vec2::new((screen.width() * 0.62).clamp(320.0, 740.0), 86.0 * pop),
+                    );
+                    draw_chamfered_rect(
+                        painter,
+                        ribbon,
+                        10.0,
+                        Color32::from_rgba_unmultiplied(11, 14, 20, (232.0 * alpha) as u8),
+                        Stroke::new(2.0, with_alpha(banner_accent, (255.0 * alpha) as u8)),
+                    );
+                    painter.text(
+                        ribbon.center(),
+                        Align2::CENTER_CENTER,
+                        banner_txt,
+                        font_display(46.0 * pop),
+                        with_alpha(TEXT_PRIMARY, (255.0 * alpha) as u8),
+                    );
+                }
+
                 // Subtle bottom pause hint
                 if settings.hud.show_footer_hints {
                     painter.text(
@@ -1552,6 +1872,204 @@ impl UiFlowState {
                     );
                 }
             });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_victory_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        pack: &BaseModPack,
+        state: &GameState,
+        p1_id: &str,
+        p2_id: &str,
+    ) {
+        let winner = match state.round_phase {
+            kairos_sim::RoundPhase::MatchOver { winner } => winner,
+            _ => return,
+        };
+        let screen = ctx.content_rect();
+        let lang = locale.as_code();
+        let p1_name = pack.fighter_display_name_for(p1_id, lang).to_uppercase();
+        let p2_name = pack.fighter_display_name_for(p2_id, lang).to_uppercase();
+        let p1_accent = color_from_rgb(pack.fighter_profile(p1_id).accent_rgb());
+        let p2_accent = color_from_rgb(pack.fighter_profile(p2_id).accent_rgb());
+
+        let (headline, accent) = match winner {
+            Some(0) => (
+                i18n.format(locale, "hud.p1_wins", &[("fighter_name", &p1_name)]),
+                p1_accent,
+            ),
+            Some(1) => {
+                let key = if self.launch_mode == PendingLaunchMode::CpuVersus {
+                    "hud.cpu_wins"
+                } else {
+                    "hud.p2_wins"
+                };
+                (
+                    i18n.format(locale, key, &[("fighter_name", &p2_name)]),
+                    p2_accent,
+                )
+            }
+            _ => (i18n.get(locale, "hud.draw_match").to_owned(), GUARD_AMBER),
+        };
+        let score_txt = i18n.format(
+            locale,
+            "hud.final_score",
+            &[
+                ("p1_rounds", &state.p1_rounds.to_string()),
+                ("p2_rounds", &state.p2_rounds.to_string()),
+            ],
+        );
+
+        let mut cursor = self.victory_cursor.min(2);
+        let mut clicked = None;
+        let mut hovered = None;
+
+        fullscreen_overlay_area("kairos_victory_overlay", egui::Order::Foreground).show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            let painter = ui.painter();
+            draw_vignette_scrim(painter, screen, false, 0.86);
+
+            let panel_w = 480.0_f32.min(screen.width() * 0.88);
+            let panel_h = 436.0;
+            let panel = Rect::from_center_size(screen.center(), Vec2::new(panel_w, panel_h));
+            draw_chamfered_rect(
+                painter,
+                panel,
+                14.0,
+                BG_PANEL,
+                Stroke::new(1.5, accent),
+            );
+            painter.text(
+                Pos2::new(panel.center().x, panel.min.y + 38.0),
+                Align2::CENTER_CENTER,
+                headline,
+                font_display(30.0),
+                accent,
+            );
+            painter.text(
+                Pos2::new(panel.center().x, panel.min.y + 72.0),
+                Align2::CENTER_CENTER,
+                score_txt,
+                font_mono(14.0),
+                TEXT_PRIMARY,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(panel.min.x + 28.0, panel.min.y + 92.0),
+                    Pos2::new(panel.max.x - 28.0, panel.min.y + 92.0),
+                ],
+                Stroke::new(1.0, HAIRLINE_BRIGHT),
+            );
+
+            // Match telemetry summary (P1 vs P2)
+            let stats_rect = Rect::from_min_size(
+                Pos2::new(panel.min.x + 28.0, panel.min.y + 106.0),
+                Vec2::new(panel_w - 56.0, 128.0),
+            );
+            draw_chamfered_rect(
+                painter,
+                stats_rect,
+                8.0,
+                BG_PANEL_ELEVATED,
+                Stroke::new(1.0, HAIRLINE),
+            );
+            painter.text(
+                Pos2::new(stats_rect.min.x + 14.0, stats_rect.min.y + 18.0),
+                Align2::LEFT_CENTER,
+                &p1_name,
+                font_mono(11.5),
+                p1_accent,
+            );
+            painter.text(
+                Pos2::new(stats_rect.max.x - 14.0, stats_rect.min.y + 18.0),
+                Align2::RIGHT_CENTER,
+                &p2_name,
+                font_mono(11.5),
+                p2_accent,
+            );
+
+            let stat_rows = [
+                (
+                    i18n.get(locale, "hud.stat_parries"),
+                    state.match_stats[0].perfect_parries,
+                    state.match_stats[1].perfect_parries,
+                ),
+                (
+                    i18n.get(locale, "hud.stat_cancels"),
+                    state.match_stats[0].kairos_cancels,
+                    state.match_stats[1].kairos_cancels,
+                ),
+                (
+                    i18n.get(locale, "hud.stat_combo"),
+                    state.match_stats[0].max_combo,
+                    state.match_stats[1].max_combo,
+                ),
+            ];
+            for (ri, (label, v1, v2)) in stat_rows.iter().enumerate() {
+                let ry = stats_rect.min.y + 48.0 + (ri as f32) * 28.0;
+                painter.text(
+                    Pos2::new(stats_rect.min.x + 16.0, ry),
+                    Align2::LEFT_CENTER,
+                    format!("{v1}"),
+                    font_display(16.0),
+                    TEXT_PRIMARY,
+                );
+                painter.text(
+                    Pos2::new(stats_rect.center().x, ry),
+                    Align2::CENTER_CENTER,
+                    *label,
+                    font_mono(11.0),
+                    TEXT_MUTED,
+                );
+                painter.text(
+                    Pos2::new(stats_rect.max.x - 16.0, ry),
+                    Align2::RIGHT_CENTER,
+                    format!("{v2}"),
+                    font_display(16.0),
+                    TEXT_PRIMARY,
+                );
+            }
+
+            // 3 Action Buttons: Rematch / Change Fighters / Main Menu
+            let btns = [
+                (i18n.get(locale, "hud.rematch"), accent),
+                (i18n.get(locale, "hud.change_fighters"), STAMINA_CYAN),
+                (i18n.get(locale, "hud.return_menu"), TEXT_PRIMARY),
+            ];
+            for (i, (lbl, col)) in btns.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    Pos2::new(panel.min.x + 28.0, panel.min.y + 254.0 + (i as f32) * 54.0),
+                    Vec2::new(panel_w - 56.0, 44.0),
+                );
+                let (c, h) = draw_menu_button(
+                    ui,
+                    &format!("victory_btn_{i}"),
+                    rect,
+                    lbl,
+                    None,
+                    cursor == i,
+                    self.victory_hover_anim[i],
+                    *col,
+                );
+                if h {
+                    hovered = Some(i);
+                }
+                if c {
+                    clicked = Some(i);
+                }
+            }
+        });
+
+        if let Some(h) = hovered {
+            cursor = h;
+        }
+        self.victory_cursor = cursor;
+        if let Some(c) = clicked {
+            self.trigger_victory_item(c, pack, p1_id, p2_id);
+        }
     }
 
     fn draw_pause_overlay(

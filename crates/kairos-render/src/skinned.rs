@@ -58,6 +58,7 @@ pub struct SkinnedVertex {
     pub normal: [f32; 3],
     pub joints: [u32; 4],
     pub weights: [f32; 4],
+    pub color: [f32; 4],
 }
 
 impl SkinnedVertex {
@@ -69,6 +70,7 @@ impl SkinnedVertex {
             1 => Float32x3,
             2 => Uint32x4,
             3 => Float32x4,
+            4 => Float32x4,
         ],
     };
 }
@@ -125,6 +127,35 @@ struct NodeBind {
 }
 
 #[derive(Clone, Debug)]
+struct DecodedRgbaTexture {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl DecodedRgbaTexture {
+    fn sample_rgba(&self, uv: [f32; 2]) -> [f32; 4] {
+        if self.width == 0 || self.height == 0 || self.rgba.len() < 4 {
+            return [1.0, 1.0, 1.0, 1.0];
+        }
+        let u = uv[0].rem_euclid(1.0);
+        let v = uv[1].rem_euclid(1.0);
+        let px = ((u * (self.width as f32 - 1.0)).round() as u32).min(self.width - 1);
+        let py = ((v * (self.height as f32 - 1.0)).round() as u32).min(self.height - 1);
+        let idx = ((py * self.width + px) as usize) * 4;
+        if idx + 3 >= self.rgba.len() {
+            return [1.0, 1.0, 1.0, 1.0];
+        }
+        [
+            self.rgba[idx] as f32 / 255.0,
+            self.rgba[idx + 1] as f32 / 255.0,
+            self.rgba[idx + 2] as f32 / 255.0,
+            self.rgba[idx + 3] as f32 / 255.0,
+        ]
+    }
+}
+
+#[derive(Clone, Debug)]
 enum AnimTrackValues {
     Translation(Vec<Vec3>),
     Rotation(Vec<Quat>),
@@ -150,6 +181,8 @@ struct AnimClip {
 pub struct SkinnedModelAsset {
     pub vertices: Vec<SkinnedVertex>,
     pub indices: Vec<u32>,
+    pub has_material_colors: bool,
+    pub rig_correction: Mat4,
     nodes: Vec<NodeBind>,
     root_motion_node: Option<usize>,
     joint_nodes: Vec<usize>,
@@ -203,6 +236,32 @@ impl SkinnedModelAsset {
             }
         }
 
+        // Compute bind-pose global transforms per node for rigid attachment binding & bounds.
+        let bind_locals: Vec<Mat4> = nodes
+            .iter()
+            .map(|n| Mat4::from_scale_rotation_translation(n.scale, n.rotation, n.translation))
+            .collect();
+        let mut bind_globals_opt: Vec<Option<Mat4>> = vec![None; nodes.len()];
+        fn eval_bind_global(
+            idx: usize,
+            nodes: &[NodeBind],
+            locals: &[Mat4],
+            cache: &mut [Option<Mat4>],
+        ) -> Mat4 {
+            if let Some(m) = cache[idx] {
+                return m;
+            }
+            let m = match nodes[idx].parent {
+                Some(p) if p < nodes.len() => eval_bind_global(p, nodes, locals, cache) * locals[idx],
+                _ => locals[idx],
+            };
+            cache[idx] = Some(m);
+            m
+        }
+        let bind_globals: Vec<Mat4> = (0..nodes.len())
+            .map(|i| eval_bind_global(i, &nodes, &bind_locals, &mut bind_globals_opt))
+            .collect();
+
         // 2. Parse skin joints + inverse bind matrices.
         let mut joint_nodes = Vec::new();
         let mut inverse_bind_matrices = Vec::new();
@@ -226,12 +285,68 @@ impl SkinnedModelAsset {
         while inverse_bind_matrices.len() < joint_nodes.len() {
             inverse_bind_matrices.push(Mat4::IDENTITY);
         }
+        let mut joint_slot_by_node = BTreeMap::new();
+        for (slot, &j_node) in joint_nodes.iter().enumerate() {
+            joint_slot_by_node.insert(j_node, slot);
+        }
 
-        // 3. Parse mesh primitives into a combined indexed triangle buffer.
+        // Decode embedded PNG textures for vertex-baked palette materials.
+        let textures = decode_glb_textures(&gltf, blob);
+
+        // 3. Parse mesh primitives via scene node hierarchy (skinned meshes + ancestor-joint rigid attachments).
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
+        let mut has_material_colors = false;
 
-        for mesh in gltf.meshes() {
+        let attachment_filter: Option<Vec<String>> = anim_map.and_then(|m| {
+            if m.attachments.is_empty() {
+                None
+            } else {
+                Some(
+                    m.attachments
+                        .iter()
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .collect(),
+                )
+            }
+        });
+
+        for node in gltf.nodes() {
+            let Some(mesh) = node.mesh() else {
+                continue;
+            };
+            let rigid_attach: Option<(usize, Mat4, glam::Mat3)> =
+                if node.skin().is_some() || joint_nodes.is_empty() {
+                    None
+                } else {
+                    let node_name = node.name().unwrap_or("").trim().to_ascii_lowercase();
+                    let mesh_name = mesh.name().unwrap_or("").trim().to_ascii_lowercase();
+                    let allowed = match &attachment_filter {
+                        None => true,
+                        Some(list) => list.iter().any(|a| *a == node_name || *a == mesh_name),
+                    };
+                    if !allowed {
+                        continue;
+                    }
+                    let mut cur = nodes.get(node.index()).and_then(|n| n.parent);
+                    let mut found_slot = None;
+                    while let Some(p_idx) = cur {
+                        if let Some(&slot) = joint_slot_by_node.get(&p_idx) {
+                            found_slot = Some(slot);
+                            break;
+                        }
+                        cur = nodes.get(p_idx).and_then(|n| n.parent);
+                    }
+                    let Some(slot) = found_slot else {
+                        continue;
+                    };
+                    let j_node = joint_nodes[slot];
+                    let rel_to_joint = bind_globals[j_node].inverse() * bind_globals[node.index()];
+                    let attach_xform = inverse_bind_matrices[slot].inverse() * rel_to_joint;
+                    let norm_mat = glam::Mat3::from_mat4(attach_xform).inverse().transpose();
+                    Some((slot, attach_xform, norm_mat))
+                };
+
             for prim in mesh.primitives() {
                 let reader = prim.reader(|b| if b.index() == 0 { Some(blob) } else { None });
                 let Some(pos_iter) = reader.read_positions() else {
@@ -251,14 +366,67 @@ impl SkinnedModelAsset {
                     .map(|w| w.into_f32().collect())
                     .unwrap_or_else(|| vec![[1.0, 0.0, 0.0, 0.0]; positions.len()]);
 
+                let pbr = prim.material().pbr_metallic_roughness();
+                let base_factor = pbr.base_color_factor();
+                let tex_and_uvs: Option<(&DecodedRgbaTexture, Vec<[f32; 2]>)> = pbr
+                    .base_color_texture()
+                    .and_then(|info| {
+                        let tex = textures.get(&info.texture().index())?;
+                        let uvs: Vec<[f32; 2]> =
+                            reader.read_tex_coords(info.tex_coord())?.into_f32().collect();
+                        Some((tex, uvs))
+                    });
+                let vcols: Option<Vec<[f32; 4]>> = reader
+                    .read_colors(0)
+                    .map(|c| c.into_rgba_f32().collect());
+
                 let base_vertex = vertices.len() as u32;
                 for i in 0..positions.len() {
-                    let j = joints.get(i).copied().unwrap_or([0; 4]);
+                    let raw_p = Vec3::from_array(positions[i]);
+                    let raw_n = Vec3::from_array(normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
+                    let (final_p, final_n, final_j, final_w) =
+                        if let Some((slot, xform, nmat)) = rigid_attach {
+                            let tp = xform.transform_point3(raw_p).to_array();
+                            let tn = (nmat * raw_n).normalize_or(Vec3::Y).to_array();
+                            (tp, tn, [slot as u32, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+                        } else {
+                            let j = joints.get(i).copied().unwrap_or([0; 4]);
+                            let w = weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
+                            (
+                                raw_p.to_array(),
+                                raw_n.to_array(),
+                                [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32],
+                                w,
+                            )
+                        };
+
+                    let tex_c = tex_and_uvs
+                        .as_ref()
+                        .and_then(|(tex, uvs)| uvs.get(i).map(|uv| tex.sample_rgba(*uv)))
+                        .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+                    let vc = vcols
+                        .as_ref()
+                        .and_then(|cs| cs.get(i).copied())
+                        .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+                    let color = [
+                        tex_c[0] * base_factor[0] * vc[0],
+                        tex_c[1] * base_factor[1] * vc[1],
+                        tex_c[2] * base_factor[2] * vc[2],
+                        tex_c[3] * base_factor[3] * vc[3],
+                    ];
+                    if (color[0] - 1.0).abs() > 0.02
+                        || (color[1] - 1.0).abs() > 0.02
+                        || (color[2] - 1.0).abs() > 0.02
+                    {
+                        has_material_colors = true;
+                    }
+
                     vertices.push(SkinnedVertex {
-                        pos: positions[i],
-                        normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
-                        joints: [j[0] as u32, j[1] as u32, j[2] as u32, j[3] as u32],
-                        weights: weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                        pos: final_p,
+                        normal: final_n,
+                        joints: final_j,
+                        weights: final_w,
+                        color,
                     });
                 }
 
@@ -279,6 +447,15 @@ impl SkinnedModelAsset {
                 "GLB contains no renderable mesh primitives".into(),
             ));
         }
+
+        // Compute optional rig normalization (ground min_y -> uniform scale -> yaw alignment).
+        let rig_correction = compute_rig_correction(
+            &vertices,
+            &bind_globals,
+            &joint_nodes,
+            &inverse_bind_matrices,
+            anim_map,
+        );
 
         // 4. Parse animations + resolve Mixamo/Quaternius/KayKit aliases & anim_map.toml.
         let mut animations = BTreeMap::new();
@@ -343,6 +520,8 @@ impl SkinnedModelAsset {
         Ok(Self {
             vertices,
             indices,
+            has_material_colors,
+            rig_correction,
             nodes,
             root_motion_node,
             joint_nodes,
@@ -353,6 +532,47 @@ impl SkinnedModelAsset {
 
     pub fn animation_names(&self) -> impl Iterator<Item = &str> {
         self.animations.keys().map(String::as_str)
+    }
+
+    /// Computes bind-pose AABB `(min, max)` after applying `rig_correction`.
+    pub fn bind_pose_world_bounds(&self) -> (Vec3, Vec3) {
+        let bind_locals: Vec<Mat4> = self
+            .nodes
+            .iter()
+            .map(|n| Mat4::from_scale_rotation_translation(n.scale, n.rotation, n.translation))
+            .collect();
+        let mut cache: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
+        fn eval_bind(
+            idx: usize,
+            nodes: &[NodeBind],
+            locals: &[Mat4],
+            cache: &mut [Option<Mat4>],
+        ) -> Mat4 {
+            if let Some(m) = cache[idx] {
+                return m;
+            }
+            let m = match nodes[idx].parent {
+                Some(p) if p < nodes.len() => eval_bind(p, nodes, locals, cache) * locals[idx],
+                _ => locals[idx],
+            };
+            cache[idx] = Some(m);
+            m
+        }
+        let bind_joints: Vec<Mat4> = self
+            .joint_nodes
+            .iter()
+            .enumerate()
+            .map(|(slot, &j_node)| {
+                let g = if j_node < self.nodes.len() {
+                    eval_bind(j_node, &self.nodes, &bind_locals, &mut cache)
+                } else {
+                    Mat4::IDENTITY
+                };
+                let ibm = self.inverse_bind_matrices.get(slot).copied().unwrap_or(Mat4::IDENTITY);
+                g * ibm
+            })
+            .collect();
+        eval_bounds_with_rig(&self.vertices, &bind_joints, self.rig_correction)
     }
 
     /// Evaluates GPU skinning uniform data for a fighter at `sim_frame`.
@@ -436,15 +656,30 @@ impl SkinnedModelAsset {
             Vec4::W,
         );
         let lean = Mat4::from_rotation_z(-smooth.lean_pitch) * Mat4::from_rotation_x(smooth.bank_roll);
-        let model = Mat4::from_translation(pos) * basis * lean;
+        let model = Mat4::from_translation(pos) * basis * lean * self.rig_correction;
 
-        let base_color = match (player_idx, fighter.state) {
-            (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 1.0],
-            (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 1.0],
-            (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => [0.95, 0.80, 0.22, 1.0],
-            (_, FighterState::Dodge { .. }) => [0.40, 0.92, 0.96, 1.0],
-            (0, _) => [0.78, 0.86, 0.94, 1.0],
-            (_, _) => [0.94, 0.48, 0.24, 1.0],
+        let base_color = if self.has_material_colors {
+            match (player_idx, fighter.state) {
+                (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 0.56],
+                (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 0.48],
+                (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => {
+                    [0.95, 0.80, 0.22, 0.38]
+                }
+                (_, FighterState::Dodge { .. }) => [0.40, 0.92, 0.96, 0.42],
+                (0, _) => [0.97, 1.00, 1.03, 0.0],
+                (_, _) => [1.03, 0.97, 0.95, 0.0],
+            }
+        } else {
+            match (player_idx, fighter.state) {
+                (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 1.0],
+                (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 1.0],
+                (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => {
+                    [0.95, 0.80, 0.22, 1.0]
+                }
+                (_, FighterState::Dodge { .. }) => [0.40, 0.92, 0.96, 1.0],
+                (0, _) => [0.78, 0.86, 0.94, 1.0],
+                (_, _) => [0.94, 0.48, 0.24, 1.0],
+            }
         };
 
         let (clip_name, time_sec, looping) =
@@ -625,6 +860,146 @@ impl SkinnedModelAsset {
 
         out
     }
+}
+
+fn decode_glb_textures(gltf: &Gltf, blob: &[u8]) -> BTreeMap<usize, DecodedRgbaTexture> {
+    let mut images_rgba: BTreeMap<usize, DecodedRgbaTexture> = BTreeMap::new();
+    for img in gltf.images() {
+        let gltf::image::Source::View { view, mime_type } = img.source() else {
+            continue;
+        };
+        if !mime_type.eq_ignore_ascii_case("image/png") {
+            continue;
+        }
+        let start = view.offset();
+        let end = start.saturating_add(view.length());
+        let Some(slice) = blob.get(start..end) else {
+            continue;
+        };
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(slice));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let Ok(mut reader) = decoder.read_info() else {
+            continue;
+        };
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let Ok(info) = reader.next_frame(&mut buf) else {
+            continue;
+        };
+        let raw = &buf[..info.buffer_size()];
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => raw.to_vec(),
+            png::ColorType::Rgb => {
+                let mut out = Vec::with_capacity(raw.len() / 3 * 4);
+                for ch in raw.chunks_exact(3) {
+                    out.extend_from_slice(&[ch[0], ch[1], ch[2], 255]);
+                }
+                out
+            }
+            png::ColorType::GrayscaleAlpha => {
+                let mut out = Vec::with_capacity(raw.len() * 2);
+                for ch in raw.chunks_exact(2) {
+                    out.extend_from_slice(&[ch[0], ch[0], ch[0], ch[1]]);
+                }
+                out
+            }
+            png::ColorType::Grayscale => {
+                let mut out = Vec::with_capacity(raw.len() * 4);
+                for &g in raw {
+                    out.extend_from_slice(&[g, g, g, 255]);
+                }
+                out
+            }
+            png::ColorType::Indexed => continue,
+        };
+        images_rgba.insert(
+            img.index(),
+            DecodedRgbaTexture {
+                width: info.width,
+                height: info.height,
+                rgba,
+            },
+        );
+    }
+
+    let mut out = BTreeMap::new();
+    for tex in gltf.textures() {
+        if let Some(decoded) = images_rgba.get(&tex.source().index()) {
+            out.insert(tex.index(), decoded.clone());
+        }
+    }
+    out
+}
+
+fn eval_bounds_with_rig(
+    vertices: &[SkinnedVertex],
+    bind_joints: &[Mat4],
+    rig_correction: Mat4,
+) -> (Vec3, Vec3) {
+    let mut min_v = Vec3::splat(f32::MAX);
+    let mut max_v = Vec3::splat(f32::MIN);
+    for v in vertices {
+        let w_sum = v.weights[0] + v.weights[1] + v.weights[2] + v.weights[3];
+        let skin_mat = if w_sum > 1e-4 && !bind_joints.is_empty() {
+            let mut m = Mat4::ZERO;
+            for k in 0..4 {
+                let w = v.weights[k];
+                if w > 0.0 {
+                    let j_mat = bind_joints
+                        .get(v.joints[k] as usize)
+                        .copied()
+                        .unwrap_or(Mat4::IDENTITY);
+                    m += j_mat * w;
+                }
+            }
+            m
+        } else {
+            Mat4::IDENTITY
+        };
+        let p = rig_correction.transform_point3(skin_mat.transform_point3(Vec3::from_array(v.pos)));
+        min_v = min_v.min(p);
+        max_v = max_v.max(p);
+    }
+    if min_v.x > max_v.x {
+        (Vec3::ZERO, Vec3::ZERO)
+    } else {
+        (min_v, max_v)
+    }
+}
+
+fn compute_rig_correction(
+    vertices: &[SkinnedVertex],
+    bind_globals: &[Mat4],
+    joint_nodes: &[usize],
+    inverse_bind_matrices: &[Mat4],
+    anim_map: Option<&AnimMapConfig>,
+) -> Mat4 {
+    let target_h = anim_map.and_then(|m| m.target_height).filter(|h| *h > 0.05);
+    let yaw_deg = anim_map.and_then(|m| m.yaw_offset_deg);
+    if target_h.is_none() && yaw_deg.is_none() {
+        return Mat4::IDENTITY;
+    }
+
+    let bind_joints: Vec<Mat4> = joint_nodes
+        .iter()
+        .enumerate()
+        .map(|(slot, &j_node)| {
+            let g = bind_globals.get(j_node).copied().unwrap_or(Mat4::IDENTITY);
+            let ibm = inverse_bind_matrices.get(slot).copied().unwrap_or(Mat4::IDENTITY);
+            g * ibm
+        })
+        .collect();
+
+    let mut mat = Mat4::IDENTITY;
+    if let Some(th) = target_h {
+        let (min_b, max_b) = eval_bounds_with_rig(vertices, &bind_joints, Mat4::IDENTITY);
+        let cur_h = (max_b.y - min_b.y).max(0.1);
+        let scale = th / cur_h;
+        mat = Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(Vec3::new(0.0, -min_b.y, 0.0));
+    }
+    if let Some(deg) = yaw_deg {
+        mat = Mat4::from_rotation_y(deg.to_radians()) * mat;
+    }
+    mat
 }
 
 fn find_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
@@ -907,5 +1282,43 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .sum();
         assert!(residual < 1e-3);
+    }
+
+    #[test]
+    fn real_cc0_core_pack_glbs_load_with_normalized_bounds_and_24_anims() {
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        for (fighter_id, min_h, max_h) in [("kuro", 1.72_f32, 1.84_f32), ("kaze", 1.67_f32, 1.79_f32)] {
+            let glb_path = mod_dir.join(format!("fighters/{fighter_id}/model.glb"));
+            assert!(glb_path.is_file(), "missing real CC0 model at {}", glb_path.display());
+            let asset = SkinnedModelAsset::load_from_glb(&glb_path)
+                .expect("real CC0 core pack GLB must parse cleanly with anim_map.toml");
+            assert!(
+                asset.vertices.len() > 1000 && asset.indices.len() > 3000,
+                "{fighter_id} mesh unexpectedly small: {} verts, {} indices",
+                asset.vertices.len(),
+                asset.indices.len()
+            );
+            assert!(
+                asset.has_material_colors,
+                "{fighter_id} should decode palette texture colors"
+            );
+            for track in kairos_mod::EXPECTED_KAIROS_ANIMS {
+                assert!(
+                    asset.animation_names().any(|n| n == track),
+                    "{fighter_id} missing canonical track `{track}`"
+                );
+            }
+            let (min_b, max_b) = asset.bind_pose_world_bounds();
+            let height = max_b.y - min_b.y;
+            assert!(
+                min_b.y >= -0.05 && min_b.y <= 0.05,
+                "{fighter_id} feet must rest cleanly near y=0, got min_y={}",
+                min_b.y
+            );
+            assert!(
+                height >= min_h && height <= max_h,
+                "{fighter_id} height {height} out of expected [{min_h}, {max_h}]"
+            );
+        }
     }
 }

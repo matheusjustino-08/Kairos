@@ -1,0 +1,29 @@
+target_height = 1.78
+yaw_offset_deg = 90.0
+attachments = ["Knight_Helmet", "Knight_Cape", "1H_Sword", "Badge_Shield"]
+
+[aliases]
+Idle = "idle"
+Running_A = "run"
+Jump_Idle = "jump"
+Dodge_Forward = "dash"
+Blocking = "guard"
+Dodge_Right = "dodge"
+Hit_A = "hitstun"
+Block_Hit = "blockstun"
+Death_A = "guard_break"
+1H_Melee_Attack_Chop = "jab"
+1H_Melee_Attack_Slice_Horizontal = "cross_slash"
+1H_Melee_Attack_Slice_Diagonal = "dash_lunge"
+1H_Melee_Attack_Stab = "dash_strike"
+Unarmed_Melee_Attack_Kick = "air_kick"
+Jump_Full_Short = "air_dive"
+2H_Melee_Attack_Chop = "air_strike"
+2H_Melee_Attack_Spin = "cyclone_combo"
+2H_Melee_Attack_Slice = "guard_crusher"
+Block_Attack = "guard_break_strike"
+Unarmed_Melee_Attack_Punch_B = "shatter_palm"
+Dodge_Left = "flash_dash_strike"
+Spellcast_Shoot = "energy_blast"
+Throw = "wind_kunai"
+Spellcast_Long = "energy_orb"

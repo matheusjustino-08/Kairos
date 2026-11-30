@@ -1,4 +1,5 @@
 /target/
+/dist/
 /site/.next/
 /site/out/
 /site/dist/

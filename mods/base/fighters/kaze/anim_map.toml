@@ -1,0 +1,29 @@
+target_height = 1.73
+yaw_offset_deg = 90.0
+attachments = ["Rogue_Cape", "Knife", "Knife_Offhand"]
+
+[aliases]
+Idle = "idle"
+Running_A = "run"
+Jump_Idle = "jump"
+Dodge_Forward = "dash"
+Blocking = "guard"
+Dodge_Right = "dodge"
+Hit_A = "hitstun"
+Block_Hit = "blockstun"
+Death_A = "guard_break"
+Unarmed_Melee_Attack_Punch_A = "jab"
+Dualwield_Melee_Attack_Slice = "cross_slash"
+Dualwield_Melee_Attack_Stab = "dash_lunge"
+Dodge_Left = "dash_strike"
+Unarmed_Melee_Attack_Kick = "air_kick"
+Jump_Full_Long = "air_dive"
+Dualwield_Melee_Attack_Chop = "air_strike"
+2H_Melee_Attack_Spin = "cyclone_combo"
+1H_Melee_Attack_Chop = "guard_crusher"
+Unarmed_Melee_Attack_Punch_B = "guard_break_strike"
+1H_Melee_Attack_Stab = "shatter_palm"
+1H_Melee_Attack_Slice_Diagonal = "flash_dash_strike"
+Spellcast_Shoot = "energy_blast"
+Throw = "wind_kunai"
+Spellcast_Long = "energy_orb"

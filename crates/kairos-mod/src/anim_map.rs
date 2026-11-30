@@ -34,14 +34,19 @@ pub const EXPECTED_KAIROS_ANIMS: [&str; 24] = [
     "energy_orb",
 ];
 
-/// Optional per-fighter `anim_map.toml` overriding glTF clip names -> KAIROS canonical track names.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Optional per-fighter `anim_map.toml` overriding glTF clip names -> KAIROS canonical track names,
+/// plus cosmetic rig-normalization and rigid weapon/armor attachment filters.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnimMapConfig {
+    pub target_height: Option<f32>,
+    pub yaw_offset_deg: Option<f32>,
+    #[serde(default)]
+    pub attachments: Vec<String>,
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
     #[serde(flatten)]
-    pub flat: BTreeMap<String, String>,
+    pub extra: BTreeMap<String, toml::Value>,
 }
 
 impl AnimMapConfig {
@@ -62,13 +67,23 @@ impl AnimMapConfig {
 
     /// Looks up a user-specified mapping for `raw_name` (exact or normalized case-insensitive).
     pub fn lookup(&self, raw_name: &str) -> Option<&str> {
-        if let Some(v) = self.aliases.get(raw_name).or_else(|| self.flat.get(raw_name)) {
-            return Some(v.as_str());
+        if let Some(v) = self
+            .aliases
+            .get(raw_name)
+            .map(String::as_str)
+            .or_else(|| self.extra.get(raw_name).and_then(|v| v.as_str()))
+        {
+            return Some(v);
         }
         let target = normalize_token(raw_name);
-        for (k, v) in self.aliases.iter().chain(self.flat.iter()) {
+        for (k, v) in self
+            .aliases
+            .iter()
+            .map(|(k, v)| (k, v.as_str()))
+            .chain(self.extra.iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s))))
+        {
             if normalize_token(k) == target {
-                return Some(v.as_str());
+                return Some(v);
             }
         }
         None
@@ -427,5 +442,24 @@ mod tests {
             report.resolved_sources.get("hitstun").map(String::as_str),
             Some("Standing Idle")
         );
+    }
+
+    #[test]
+    fn anim_map_parses_rig_normalization_attachments_and_aliases() {
+        let raw = r#"
+target_height = 1.78
+yaw_offset_deg = 90.0
+attachments = ["Knight_Helmet", "1H_Sword"]
+
+[aliases]
+Idle = "idle"
+Running_A = "run"
+"#;
+        let parsed: AnimMapConfig = toml::from_str(raw).expect("valid anim_map.toml");
+        assert!((parsed.target_height.unwrap() - 1.78).abs() < 1e-4);
+        assert!((parsed.yaw_offset_deg.unwrap() - 90.0).abs() < 1e-4);
+        assert_eq!(parsed.attachments, vec!["Knight_Helmet", "1H_Sword"]);
+        assert_eq!(parsed.lookup("Idle"), Some("idle"));
+        assert_eq!(parsed.lookup("Running_A"), Some("run"));
     }
 }
