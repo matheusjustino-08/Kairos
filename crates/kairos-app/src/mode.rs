@@ -18,6 +18,7 @@ use crate::input_router::GlobalShortcut;
 use crate::net_ui::OnlineUiState;
 use crate::replay_ui::{ReplayUiState, auto_save_replay_file};
 use crate::session::SyncTestRunner;
+use crate::tournament::{ParticipantControl, TournamentState};
 use crate::training::{TrainingState, TrainingUiAction};
 use crate::ui_screens::{
     AppScreen, PendingLaunchMode, SpectatorHudInfo, UiFlowState, UiScreenAction,
@@ -48,8 +49,12 @@ pub struct SessionCoordinator {
     pub training: TrainingState,
     pub fighter_select: FighterSelectUi,
     pub ui_flow: UiFlowState,
+    pub cpu_p1_enabled: bool,
+    pub cpu_p1: CpuController,
     pub cpu_enabled: bool,
     pub cpu_p2: CpuController,
+    pub watch_camera: CameraMode,
+    pub tournament: Option<TournamentState>,
     pub diagnostics_open: bool,
     pub pack: BaseModPack,
     pub watcher: Option<ModWatcher>,
@@ -66,6 +71,7 @@ impl SessionCoordinator {
         let runner = SyncTestRunner::new(cfg.clone(), ROLLBACK_CHECK_DISTANCE)?;
         let initial_seed = runner.state.seed;
         let online = OnlineSessionManager::new(cfg, initial_seed, logic_hash, logic_mods);
+        let prefer_zoner_p1 = fighter_select.p1_id == "kuro";
         let prefer_zoner = fighter_select.p2_id == "kuro";
 
         Ok(Self {
@@ -79,8 +85,12 @@ impl SessionCoordinator {
             training: TrainingState::new(),
             fighter_select,
             ui_flow: UiFlowState::new(),
+            cpu_p1_enabled: false,
+            cpu_p1: CpuController::new(0, CpuDifficulty::Normal, prefer_zoner_p1),
             cpu_enabled: false,
             cpu_p2: CpuController::new(1, CpuDifficulty::Normal, prefer_zoner),
+            watch_camera: CameraMode::Broadcast,
+            tournament: None,
             diagnostics_open: false,
             pack,
             watcher: None,
@@ -166,7 +176,18 @@ impl SessionCoordinator {
         }
     }
 
+    pub fn is_watch_only(&self) -> bool {
+        self.active_mode() == SessionMode::Local && self.cpu_p1_enabled && self.cpu_enabled
+    }
+
     pub fn update_ui_visuals(&mut self, dt_secs: f32, p1_max_hp: f32, p2_max_hp: f32) {
+        self.ui_flow.watch_mode_active = self.is_watch_only();
+        self.ui_flow.watch_cam_key = match self.watch_camera {
+            CameraMode::BehindShoulder { player_index: 0 } => "hud.cam_p1",
+            CameraMode::BehindShoulder { .. } => "hud.cam_p2",
+            CameraMode::Broadcast | CameraMode::FreeOrbit { .. } => "hud.cam_broadcast",
+        };
+        self.ui_flow.tournament_snapshot = self.tournament.clone();
         self.ui_flow.spectator_hud = self.spectator.as_ref().map(|spec| {
             let (sync_key, sync_frame) = match spec.status {
                 SpectatorSyncStatus::Buffering { .. } => ("hud.spectator_buffering", 0),
@@ -216,6 +237,9 @@ impl SessionCoordinator {
         }
         if self.spectator.is_some() {
             return self.spectator_camera;
+        }
+        if self.is_watch_only() {
+            return self.watch_camera;
         }
         if self.online.is_active() {
             CameraMode::BehindShoulder {
@@ -374,9 +398,12 @@ impl SessionCoordinator {
                 Vec::new()
             }
             SessionMode::Local => {
+                if self.cpu_p1_enabled {
+                    inputs[0] = self.cpu_p1.decide_input(&self.runner.state, &self.runner.cfg);
+                }
                 if self.cpu_enabled {
                     inputs[1] = self.cpu_p2.decide_input(&self.runner.state, &self.runner.cfg);
-                } else {
+                } else if !self.cpu_p1_enabled {
                     inputs[1] = self.training.resolve_p2_input(inputs[1]);
                 }
                 let events = self.runner.step(inputs).unwrap_or_else(|err| {
@@ -604,7 +631,12 @@ impl SessionCoordinator {
                     cpu_difficulty,
                 } => {
                     let training = launch_mode == PendingLaunchMode::Training;
-                    let cpu = launch_mode == PendingLaunchMode::CpuVersus;
+                    let cpu_p1 = launch_mode == PendingLaunchMode::CpuVsCpu;
+                    let cpu_p2 = matches!(
+                        launch_mode,
+                        PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
+                    );
+                    let prefer_zoner_p1 = p1_id == "kuro";
                     let prefer_zoner = p2_id == "kuro";
                     self.fighter_select.p1_id = p1_id;
                     self.fighter_select.p2_id = p2_id;
@@ -612,7 +644,9 @@ impl SessionCoordinator {
                     self.editor.open = false;
                     self.replay_ui.open = false;
                     self.net_ui.open = false;
-                    self.cpu_enabled = cpu;
+                    self.cpu_p1_enabled = cpu_p1;
+                    self.cpu_p1 = CpuController::new(0, cpu_difficulty, prefer_zoner_p1);
+                    self.cpu_enabled = cpu_p2;
                     self.cpu_p2 = CpuController::new(1, cpu_difficulty, prefer_zoner);
                     // Entering Training Mode drops straight into active arena combat with Frame Data HUD
                     // visible; `F2` toggles the interactive Dummy/Save-State configuration panel.
@@ -629,11 +663,103 @@ impl SessionCoordinator {
                         i18n,
                         rules,
                     );
+                    self.cpu_p1.reset();
                     self.cpu_p2.reset();
                     self.ui_flow.reset_match_hud();
                     batch.title_dirty = true;
                     batch.match_started = true;
                     batch.audio_reload = true;
+                }
+                UiScreenAction::StartTournament {
+                    size,
+                    human_slots,
+                    difficulty,
+                } => {
+                    let fighters = self.pack.fighter_ids();
+                    let t = TournamentState::generate(
+                        &fighters,
+                        size,
+                        human_slots,
+                        difficulty,
+                        self.runner.state.seed,
+                    );
+                    self.ui_flow.tournament_snapshot = Some(t.clone());
+                    self.tournament = Some(t);
+                    self.ui_flow.in_tournament_match = false;
+                    self.ui_flow.enter_screen(AppScreen::TournamentBracket { cursor: 0 });
+                }
+                UiScreenAction::LaunchTournamentNextMatch => {
+                    if let Some(pair) = self
+                        .tournament
+                        .as_ref()
+                        .and_then(|t| t.active_pair())
+                        .map(|(_, p1, p2)| (p1.clone(), p2.clone()))
+                    {
+                        let (p1, p2) = pair;
+                        let p1_cpu = match p1.control {
+                            ParticipantControl::Cpu(d) => Some(d),
+                            ParticipantControl::Human => None,
+                        };
+                        let p2_cpu = match p2.control {
+                            ParticipantControl::Cpu(d) => Some(d),
+                            ParticipantControl::Human => None,
+                        };
+                        self.fighter_select.p1_id = p1.fighter_id.clone();
+                        self.fighter_select.p2_id = p2.fighter_id.clone();
+                        self.fighter_select.open = false;
+                        self.editor.open = false;
+                        self.replay_ui.open = false;
+                        self.net_ui.open = false;
+                        self.training.open = false;
+                        self.training.show_frame_data = false;
+
+                        self.cpu_p1_enabled = p1_cpu.is_some();
+                        self.cpu_p1 = CpuController::new(
+                            0,
+                            p1_cpu.unwrap_or(CpuDifficulty::Normal),
+                            p1.fighter_id == "kuro",
+                        );
+                        self.cpu_enabled = p2_cpu.is_some();
+                        self.cpu_p2 = CpuController::new(
+                            1,
+                            p2_cpu.unwrap_or(CpuDifficulty::Normal),
+                            p2.fighter_id == "kuro",
+                        );
+                        self.ui_flow.launch_mode = match (p1_cpu.is_some(), p2_cpu.is_some()) {
+                            (true, true) => PendingLaunchMode::CpuVsCpu,
+                            (false, false) => PendingLaunchMode::LocalVersus,
+                            _ => PendingLaunchMode::CpuVersus,
+                        };
+                        self.ui_flow.in_tournament_match = true;
+                        self.ui_flow.enter_screen(AppScreen::InMatch {
+                            paused: false,
+                            show_move_list: false,
+                            move_list_player: 0,
+                            pause_cursor: 0,
+                        });
+                        self.apply_fighter_matchup_with_rules(
+                            renderer.as_deref_mut(),
+                            locale,
+                            i18n,
+                            kairos_sim::MatchRules::standard_bo3(),
+                        );
+                        self.cpu_p1.reset();
+                        self.cpu_p2.reset();
+                        self.ui_flow.reset_match_hud();
+                        batch.title_dirty = true;
+                        batch.match_started = true;
+                        batch.audio_reload = true;
+                    }
+                }
+                UiScreenAction::AdvanceTournamentMatch { winner_side } => {
+                    if let Some(t) = &mut self.tournament {
+                        t.record_active_winner(winner_side);
+                        self.ui_flow.tournament_snapshot = Some(t.clone());
+                    }
+                    self.cpu_p1_enabled = false;
+                    self.cpu_enabled = false;
+                    self.ui_flow.in_tournament_match = false;
+                    self.ui_flow.enter_screen(AppScreen::TournamentBracket { cursor: 0 });
                 }
                 UiScreenAction::Rematch => {
                     let seed = self.runner.state.seed.wrapping_add(1);
@@ -641,6 +767,7 @@ impl SessionCoordinator {
                     let rules = self.runner.state.rules;
                     let fresh = GameState::new_match(&cfg, seed, rules);
                     let _ = self.runner.reset_state(fresh);
+                    self.cpu_p1.reset();
                     self.cpu_p2.reset();
                     self.ui_flow.reset_match_hud();
                     batch.match_started = true;

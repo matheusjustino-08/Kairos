@@ -7,10 +7,12 @@ use crate::i18n::{I18n, Locale};
 use crate::input_router::NavAction;
 use crate::mode::SessionMode;
 use crate::settings::{AppSettings, ControlAction, ControlsConfig, InputBinding};
+use crate::tournament::{BracketSize, ParticipantControl, TournamentState};
 use crate::ui_theme::{
     BG_PANEL, BG_PANEL_ELEVATED, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
-    P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED, TEXT_PRIMARY,
-    approach_exp, color_from_rgb, ease_out_expo, font_body, font_display, font_mono, with_alpha,
+    P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, SIGNAL_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED,
+    TEXT_PRIMARY, approach_exp, color_from_rgb, ease_out_expo, font_body, font_display, font_mono,
+    with_alpha,
 };
 use crate::ui_widgets::{
     draw_chamfered_rect, draw_fighter_emblem, draw_footer_hints, draw_health_bar,
@@ -21,6 +23,7 @@ use crate::ui_widgets::{
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PendingLaunchMode {
     CpuVersus,
+    CpuVsCpu,
     LocalVersus,
     Training,
 }
@@ -34,6 +37,15 @@ pub enum AppScreen {
         p1_ready: bool,
         p2_ready: bool,
         active_slot: usize,
+    },
+    TournamentSetup {
+        size: BracketSize,
+        human_slots: usize,
+        difficulty: CpuDifficulty,
+        cursor: usize,
+    },
+    TournamentBracket {
+        cursor: usize,
     },
     Settings {
         return_to_match: bool,
@@ -58,6 +70,15 @@ pub enum UiScreenAction {
         p2_id: String,
         launch_mode: PendingLaunchMode,
         cpu_difficulty: CpuDifficulty,
+    },
+    StartTournament {
+        size: BracketSize,
+        human_slots: usize,
+        difficulty: CpuDifficulty,
+    },
+    LaunchTournamentNextMatch,
+    AdvanceTournamentMatch {
+        winner_side: Option<usize>,
     },
     OpenOnlineLobby,
     OpenReplays,
@@ -189,7 +210,7 @@ pub struct UiFlowState {
     pub screen_enter_t: f32,
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
-    pub main_hover_anim: [f32; 8],
+    pub main_hover_anim: [f32; 10],
     pub pause_hover_anim: [f32; 7],
     pub victory_hover_anim: [f32; 3],
     pub victory_active: bool,
@@ -204,6 +225,11 @@ pub struct UiFlowState {
     pub hud_callout_player: usize,
     pub hud_callout_timer: f32,
     pub cam_soft_lock: bool,
+    pub watch_mode_active: bool,
+    pub watch_cam_key: &'static str,
+    pub in_tournament_match: bool,
+    pub last_match_winner: Option<usize>,
+    pub tournament_snapshot: Option<TournamentState>,
     pub spectator_hud: Option<SpectatorHudInfo>,
     pub pending_actions: Vec<UiScreenAction>,
 }
@@ -218,7 +244,7 @@ impl Default for UiFlowState {
             screen_enter_t: 0.0,
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
-            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             victory_hover_anim: [1.0, 0.0, 0.0],
             victory_active: false,
@@ -233,6 +259,11 @@ impl Default for UiFlowState {
             hud_callout_player: 0,
             hud_callout_timer: 0.0,
             cam_soft_lock: true,
+            watch_mode_active: false,
+            watch_cam_key: "hud.cam_broadcast",
+            in_tournament_match: false,
+            last_match_winner: None,
+            tournament_snapshot: None,
             spectator_hud: None,
             pending_actions: Vec::new(),
         }
@@ -246,9 +277,11 @@ impl UiFlowState {
 
     pub fn is_menu_or_paused(&self) -> bool {
         match self.screen {
-            AppScreen::MainMenu | AppScreen::CharacterSelect { .. } | AppScreen::Settings { .. } => {
-                true
-            }
+            AppScreen::MainMenu
+            | AppScreen::CharacterSelect { .. }
+            | AppScreen::TournamentSetup { .. }
+            | AppScreen::TournamentBracket { .. }
+            | AppScreen::Settings { .. } => true,
             AppScreen::InMatch { paused, .. } => paused || self.victory_active,
         }
     }
@@ -303,7 +336,9 @@ impl UiFlowState {
 
     pub fn override_camera_mode(&self) -> Option<CameraMode> {
         match self.screen {
-            AppScreen::MainMenu => Some(CameraMode::FreeOrbit {
+            AppScreen::MainMenu
+            | AppScreen::TournamentSetup { .. }
+            | AppScreen::TournamentBracket { .. } => Some(CameraMode::FreeOrbit {
                 yaw_rad: self.orbit_yaw,
                 pitch_rad: 0.24,
                 distance: 8.5,
@@ -407,6 +442,10 @@ impl UiFlowState {
         self.orbit_yaw = (self.orbit_yaw + dt * 0.14) % std::f32::consts::TAU;
         self.victory_active = matches!(self.screen, AppScreen::InMatch { .. })
             && matches!(state.round_phase, kairos_sim::RoundPhase::MatchOver { .. });
+        self.last_match_winner = match state.round_phase {
+            kairos_sim::RoundPhase::MatchOver { winner } => winner.map(usize::from),
+            _ => None,
+        };
         if self.banner_timer > 0.0 {
             self.banner_timer = (self.banner_timer - dt).max(0.0);
             if self.banner_timer <= 0.0 {
@@ -420,7 +459,7 @@ impl UiFlowState {
             }
         }
 
-        for i in 0..8 {
+        for i in 0..10 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 16.0, dt);
 
@@ -485,11 +524,118 @@ impl UiFlowState {
 
         match &mut self.screen {
             AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 7) % 8,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 8,
+                NavAction::Up => self.main_cursor = (self.main_cursor + 9) % 10,
+                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 10,
                 NavAction::Confirm => {
                     self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
                 }
+                _ => {}
+            },
+            AppScreen::TournamentSetup {
+                size,
+                human_slots,
+                difficulty,
+                cursor,
+            } => match act {
+                NavAction::Up => *cursor = (*cursor + 4) % 5,
+                NavAction::Down => *cursor = (*cursor + 1) % 5,
+                NavAction::Left => match *cursor {
+                    0 => {
+                        *size = size.toggle();
+                        *human_slots = (*human_slots).min(size.slots());
+                    }
+                    1 => {
+                        *human_slots = if *human_slots == 0 {
+                            size.slots()
+                        } else {
+                            *human_slots - 1
+                        };
+                    }
+                    2 => {
+                        *difficulty = match *difficulty {
+                            CpuDifficulty::Easy => CpuDifficulty::Hard,
+                            CpuDifficulty::Normal => CpuDifficulty::Easy,
+                            CpuDifficulty::Hard => CpuDifficulty::Normal,
+                        };
+                    }
+                    _ => {}
+                },
+                NavAction::Right => match *cursor {
+                    0 => {
+                        *size = size.toggle();
+                        *human_slots = (*human_slots).min(size.slots());
+                    }
+                    1 => {
+                        *human_slots = (*human_slots + 1) % (size.slots() + 1);
+                    }
+                    2 => {
+                        *difficulty = match *difficulty {
+                            CpuDifficulty::Easy => CpuDifficulty::Normal,
+                            CpuDifficulty::Normal => CpuDifficulty::Hard,
+                            CpuDifficulty::Hard => CpuDifficulty::Easy,
+                        };
+                    }
+                    _ => {}
+                },
+                NavAction::Confirm => match *cursor {
+                    0 => {
+                        *size = size.toggle();
+                        *human_slots = (*human_slots).min(size.slots());
+                    }
+                    1 => *human_slots = (*human_slots + 1) % (size.slots() + 1),
+                    2 => {
+                        *difficulty = match *difficulty {
+                            CpuDifficulty::Easy => CpuDifficulty::Normal,
+                            CpuDifficulty::Normal => CpuDifficulty::Hard,
+                            CpuDifficulty::Hard => CpuDifficulty::Easy,
+                        };
+                    }
+                    3 => {
+                        let sz = *size;
+                        let hs = *human_slots;
+                        let df = *difficulty;
+                        self.pending_actions.push(UiScreenAction::StartTournament {
+                            size: sz,
+                            human_slots: hs,
+                            difficulty: df,
+                        });
+                    }
+                    _ => self.enter_screen(AppScreen::MainMenu),
+                },
+                NavAction::Back => self.enter_screen(AppScreen::MainMenu),
+                _ => {}
+            },
+            AppScreen::TournamentBracket { cursor } => match act {
+                NavAction::Up | NavAction::Left => *cursor = (*cursor + 2) % 3,
+                NavAction::Down | NavAction::Right => *cursor = (*cursor + 1) % 3,
+                NavAction::Confirm => match *cursor {
+                    0 => {
+                        if self
+                            .tournament_snapshot
+                            .as_ref()
+                            .and_then(|t| t.champion())
+                            .is_some()
+                        {
+                            self.enter_screen(AppScreen::TournamentSetup {
+                                size: BracketSize::Four,
+                                human_slots: 1,
+                                difficulty: self.cpu_difficulty,
+                                cursor: 0,
+                            });
+                        } else {
+                            self.pending_actions
+                                .push(UiScreenAction::LaunchTournamentNextMatch);
+                        }
+                    }
+                    1 => self.enter_screen(AppScreen::TournamentSetup {
+                        size: BracketSize::Four,
+                        human_slots: 1,
+                        difficulty: self.cpu_difficulty,
+                        cursor: 0,
+                    }),
+                    _ => self.enter_screen(AppScreen::MainMenu),
+                },
+                NavAction::Back => self.enter_screen(AppScreen::MainMenu),
                 _ => {}
             },
             AppScreen::Settings {
@@ -682,11 +828,19 @@ impl UiFlowState {
         current_p1: &str,
         current_p2: &str,
     ) {
+        self.in_tournament_match = false;
         match idx {
             0 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVersus),
-            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
-            2 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
-            3 => {
+            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVsCpu),
+            2 => self.enter_screen(AppScreen::TournamentSetup {
+                size: BracketSize::Four,
+                human_slots: 1,
+                difficulty: self.cpu_difficulty,
+                cursor: 0,
+            }),
+            3 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
+            4 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
+            5 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -695,7 +849,7 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
             }
-            4 => {
+            6 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -704,13 +858,13 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenReplays);
             }
-            5 => self.enter_screen(AppScreen::Settings {
+            7 => self.enter_screen(AppScreen::Settings {
                 return_to_match: false,
                 tab: 0,
                 row_cursor: 0,
                 awaiting_rebind: None,
             }),
-            6 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            8 => self.pending_actions.push(UiScreenAction::CycleLocale),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -757,7 +911,27 @@ impl UiFlowState {
         current_p1: &str,
         current_p2: &str,
     ) {
+        let winner_side = self.last_match_winner;
+        let in_tourn = self.in_tournament_match;
         self.reset_match_hud();
+        if in_tourn {
+            match idx {
+                0 => {
+                    self.in_tournament_match = false;
+                    self.pending_actions
+                        .push(UiScreenAction::AdvanceTournamentMatch { winner_side });
+                }
+                1 => {
+                    self.in_tournament_match = false;
+                    self.open_character_select(pack, current_p1, current_p2, self.launch_mode);
+                }
+                _ => {
+                    self.in_tournament_match = false;
+                    self.enter_screen(AppScreen::MainMenu);
+                }
+            }
+            return;
+        }
         match idx {
             0 => self.pending_actions.push(UiScreenAction::Rematch),
             1 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
@@ -792,6 +966,12 @@ impl UiFlowState {
             }
             AppScreen::CharacterSelect { .. } => {
                 self.draw_character_select(ctx, locale, i18n, pack, settings);
+            }
+            AppScreen::TournamentSetup { .. } => {
+                self.draw_tournament_setup(ctx, locale, i18n, pack, settings);
+            }
+            AppScreen::TournamentBracket { .. } => {
+                self.draw_tournament_bracket(ctx, locale, i18n, pack, settings);
             }
             AppScreen::Settings { .. } => {
                 self.draw_settings_screen(ctx, locale, i18n, settings, controls);
@@ -1001,11 +1181,13 @@ impl UiFlowState {
                 TEXT_MUTED,
             );
 
-            let items: [(&str, Option<String>, Color32); 8] = [
-                (i18n.get(locale, "menu.play_cpu"), None, p1_accent),
-                (i18n.get(locale, "menu.play_local"), None, P1_DEFAULT_ACCENT),
+            let items: [(&str, Option<String>, Color32); 10] = [
+                (i18n.get(locale, "menu.play_cpu"), None, SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.watch_cpu"), None, STAMINA_CYAN),
+                (i18n.get(locale, "menu.tournament"), None, SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.play_local"), None, TEXT_PRIMARY),
                 (i18n.get(locale, "menu.training_mode"), None, STAMINA_CYAN),
-                (i18n.get(locale, "menu.online_p2p"), None, P1_DEFAULT_ACCENT),
+                (i18n.get(locale, "menu.online_p2p"), None, TEXT_PRIMARY),
                 (i18n.get(locale, "menu.replays"), None, TEXT_PRIMARY),
                 (i18n.get(locale, "menu.settings"), None, STAMINA_CYAN),
                 (
@@ -1016,15 +1198,15 @@ impl UiFlowState {
                 (i18n.get(locale, "menu.quit"), None, DANGER_RED),
             ];
 
-            let btn_w = 340.0_f32.min(screen.width() * 0.36);
-            let btn_h = 42.0;
-            let start_y = (screen.min.y + 152.0).min(screen.center().y - 196.0);
+            let btn_w = 344.0_f32.min(screen.width() * 0.36);
+            let btn_h = 37.0;
+            let start_y = (screen.min.y + 148.0).min(screen.center().y - 208.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
             for (i, (label, sub, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 7.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 5.0)),
                     Vec2::new(btn_w, btn_h),
                 );
                 let (clicked, hovered) = draw_menu_button(
@@ -1177,8 +1359,15 @@ impl UiFlowState {
 
                     // Player / CPU side header & READY pill
                     let tag_key = if side == 0 {
-                        "char_select.p1_tag"
-                    } else if self.launch_mode == PendingLaunchMode::CpuVersus {
+                        if self.launch_mode == PendingLaunchMode::CpuVsCpu {
+                            "char_select.cpu_tag"
+                        } else {
+                            "char_select.p1_tag"
+                        }
+                    } else if matches!(
+                        self.launch_mode,
+                        PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
+                    ) {
                         "char_select.cpu_tag"
                     } else {
                         "char_select.p2_tag"
@@ -1273,8 +1462,12 @@ impl UiFlowState {
                     }
                 }
 
-                // Roster selection chips at bottom of card (plus deterministic RANDOM slot for CPU)
-                let show_random = side == 1 && self.launch_mode == PendingLaunchMode::CpuVersus;
+                // Roster selection chips at bottom of card (plus deterministic RANDOM slot for CPU modes)
+                let show_random = side == 1
+                    && matches!(
+                        self.launch_mode,
+                        PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
+                    );
                 let total_chips = fighter_ids.len() + if show_random { 1 } else { 0 };
                 let chip_y = card_rect.max.y - 54.0;
                 let chip_gap = 8.0;
@@ -1375,7 +1568,10 @@ impl UiFlowState {
 
             // CPU difficulty bar centered between cards when Versus CPU is active
             let center_x = screen.center().x;
-            if self.launch_mode == PendingLaunchMode::CpuVersus {
+            if matches!(
+                self.launch_mode,
+                PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
+            ) {
                 let diff_box_w = 320.0_f32.min((screen.width() - card_w * 2.0 - 80.0).max(240.0));
                 let diff_top = screen.min.y + 88.0;
                 ui.painter().text(
@@ -1513,6 +1709,441 @@ impl UiFlowState {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn draw_tournament_setup(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        _pack: &BaseModPack,
+        _settings: &AppSettings,
+    ) {
+        let (mut size, mut human_slots, mut difficulty, mut cursor) = match self.screen {
+            AppScreen::TournamentSetup {
+                size,
+                human_slots,
+                difficulty,
+                cursor,
+            } => (size, human_slots, difficulty, cursor),
+            _ => return,
+        };
+        let screen = ctx.content_rect();
+        let mut launch_now = false;
+        let mut go_back = false;
+
+        fullscreen_overlay_area("kairos_tournament_setup", egui::Order::Foreground).show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            let painter = ui.painter();
+            draw_vignette_scrim(painter, screen, false, 0.90);
+
+            let panel_w = 520.0_f32.min(screen.width() * 0.90);
+            let panel_h = 430.0;
+            let panel = Rect::from_center_size(screen.center(), Vec2::new(panel_w, panel_h));
+            draw_chamfered_rect(
+                painter,
+                panel,
+                10.0,
+                BG_PANEL,
+                Stroke::new(1.2, HAIRLINE_BRIGHT),
+            );
+            painter.text(
+                Pos2::new(panel.min.x + 28.0, panel.min.y + 32.0),
+                Align2::LEFT_CENTER,
+                i18n.get(locale, "tournament.setup_title"),
+                font_display(28.0),
+                TEXT_PRIMARY,
+            );
+            painter.text(
+                Pos2::new(panel.min.x + 28.0, panel.min.y + 58.0),
+                Align2::LEFT_CENTER,
+                i18n.get(locale, "tournament.setup_subtitle"),
+                font_mono(10.5),
+                TEXT_MUTED,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(panel.min.x + 28.0, panel.min.y + 76.0),
+                    Pos2::new(panel.max.x - 28.0, panel.min.y + 76.0),
+                ],
+                Stroke::new(1.0, SIGNAL_ACCENT),
+            );
+
+            let row_w = panel_w - 56.0;
+            let x0 = panel.min.x + 28.0;
+            let mut y = panel.min.y + 96.0;
+
+            let size_val = match size {
+                BracketSize::Four => i18n.get(locale, "tournament.slots_4"),
+                BracketSize::Eight => i18n.get(locale, "tournament.slots_8"),
+            };
+            let (delta0, hov0) = draw_stepper_row(
+                ui,
+                "tourn_size",
+                Rect::from_min_size(Pos2::new(x0, y), Vec2::new(row_w, 40.0)),
+                i18n.get(locale, "tournament.bracket_size"),
+                size_val,
+                cursor == 0,
+                SIGNAL_ACCENT,
+            );
+            if hov0 || delta0 != 0 {
+                cursor = 0;
+            }
+            if delta0 != 0 {
+                size = size.toggle();
+                human_slots = human_slots.min(size.slots());
+            }
+            y += 50.0;
+
+            let humans_txt = format!("{human_slots} / {}", size.slots());
+            let (delta1, hov1) = draw_stepper_row(
+                ui,
+                "tourn_humans",
+                Rect::from_min_size(Pos2::new(x0, y), Vec2::new(row_w, 40.0)),
+                i18n.get(locale, "tournament.human_slots"),
+                &humans_txt,
+                cursor == 1,
+                STAMINA_CYAN,
+            );
+            if hov1 || delta1 != 0 {
+                cursor = 1;
+            }
+            if delta1 < 0 {
+                human_slots = if human_slots == 0 {
+                    size.slots()
+                } else {
+                    human_slots - 1
+                };
+            } else if delta1 > 0 {
+                human_slots = (human_slots + 1) % (size.slots() + 1);
+            }
+            y += 50.0;
+
+            let diff_txt = match difficulty {
+                CpuDifficulty::Easy => i18n.get(locale, "char_select.diff_easy"),
+                CpuDifficulty::Normal => i18n.get(locale, "char_select.diff_normal"),
+                CpuDifficulty::Hard => i18n.get(locale, "char_select.diff_hard"),
+            };
+            let (delta2, hov2) = draw_stepper_row(
+                ui,
+                "tourn_diff",
+                Rect::from_min_size(Pos2::new(x0, y), Vec2::new(row_w, 40.0)),
+                i18n.get(locale, "tournament.cpu_difficulty"),
+                diff_txt,
+                cursor == 2,
+                GUARD_AMBER,
+            );
+            if hov2 || delta2 != 0 {
+                cursor = 2;
+            }
+            if delta2 < 0 {
+                difficulty = match difficulty {
+                    CpuDifficulty::Easy => CpuDifficulty::Hard,
+                    CpuDifficulty::Normal => CpuDifficulty::Easy,
+                    CpuDifficulty::Hard => CpuDifficulty::Normal,
+                };
+            } else if delta2 > 0 {
+                difficulty = match difficulty {
+                    CpuDifficulty::Easy => CpuDifficulty::Normal,
+                    CpuDifficulty::Normal => CpuDifficulty::Hard,
+                    CpuDifficulty::Hard => CpuDifficulty::Easy,
+                };
+            }
+            y += 66.0;
+
+            let (c_start, h_start) = draw_menu_button(
+                ui,
+                "tourn_start_btn",
+                Rect::from_min_size(Pos2::new(x0, y), Vec2::new(row_w, 44.0)),
+                i18n.get(locale, "tournament.start_bracket"),
+                None,
+                cursor == 3,
+                if cursor == 3 { 1.0 } else { 0.0 },
+                SIGNAL_ACCENT,
+            );
+            if h_start {
+                cursor = 3;
+            }
+            if c_start {
+                cursor = 3;
+                launch_now = true;
+            }
+            y += 54.0;
+
+            let (c_back, h_back) = draw_menu_button(
+                ui,
+                "tourn_back_btn",
+                Rect::from_min_size(Pos2::new(x0, y), Vec2::new(row_w, 40.0)),
+                i18n.get(locale, "tournament.back"),
+                None,
+                cursor == 4,
+                if cursor == 4 { 1.0 } else { 0.0 },
+                TEXT_PRIMARY,
+            );
+            if h_back {
+                cursor = 4;
+            }
+            if c_back {
+                go_back = true;
+            }
+        });
+
+        if go_back {
+            self.enter_screen(AppScreen::MainMenu);
+        } else if launch_now {
+            self.pending_actions.push(UiScreenAction::StartTournament {
+                size,
+                human_slots,
+                difficulty,
+            });
+        } else {
+            self.screen = AppScreen::TournamentSetup {
+                size,
+                human_slots,
+                difficulty,
+                cursor,
+            };
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tournament_bracket(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        pack: &BaseModPack,
+        _settings: &AppSettings,
+    ) {
+        let mut cursor = match self.screen {
+            AppScreen::TournamentBracket { cursor } => cursor,
+            _ => return,
+        };
+        let screen = ctx.content_rect();
+        let lang = locale.as_code();
+        let has_champion = self
+            .tournament_snapshot
+            .as_ref()
+            .and_then(|t| t.champion())
+            .is_some();
+        let mut trigger_btn: Option<usize> = None;
+
+        fullscreen_overlay_area("kairos_tournament_bracket", egui::Order::Foreground).show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            let painter = ui.painter();
+            draw_vignette_scrim(painter, screen, false, 0.92);
+
+            let panel_w = (screen.width() * 0.90).clamp(620.0, 1080.0);
+            let panel_h = (screen.height() * 0.84).clamp(460.0, 640.0);
+            let panel = Rect::from_center_size(screen.center(), Vec2::new(panel_w, panel_h));
+            draw_chamfered_rect(
+                painter,
+                panel,
+                10.0,
+                BG_PANEL,
+                Stroke::new(1.2, HAIRLINE_BRIGHT),
+            );
+            painter.text(
+                Pos2::new(panel.min.x + 28.0, panel.min.y + 30.0),
+                Align2::LEFT_CENTER,
+                i18n.get(locale, "tournament.bracket_title"),
+                font_display(28.0),
+                TEXT_PRIMARY,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(panel.min.x + 28.0, panel.min.y + 54.0),
+                    Pos2::new(panel.max.x - 28.0, panel.min.y + 54.0),
+                ],
+                Stroke::new(1.0, SIGNAL_ACCENT),
+            );
+
+            if let Some(ref tourn) = self.tournament_snapshot {
+                if let Some(champ) = tourn.champion() {
+                    let champ_name = format!(
+                        "{} ({})",
+                        pack.fighter_display_name_for(&champ.fighter_id, lang)
+                            .to_uppercase(),
+                        champ.display_label
+                    );
+                    let champ_txt = i18n.format(
+                        locale,
+                        "tournament.champion_banner",
+                        &[("fighter", &champ_name)],
+                    );
+                    let banner = Rect::from_min_size(
+                        Pos2::new(panel.min.x + 28.0, panel.min.y + 66.0),
+                        Vec2::new(panel_w - 56.0, 38.0),
+                    );
+                    draw_chamfered_rect(
+                        painter,
+                        banner,
+                        6.0,
+                        Color32::from_rgba_unmultiplied(255, 79, 23, 36),
+                        Stroke::new(1.5, SIGNAL_ACCENT),
+                    );
+                    painter.text(
+                        banner.center(),
+                        Align2::CENTER_CENTER,
+                        champ_txt,
+                        font_display(20.0),
+                        SIGNAL_ACCENT,
+                    );
+                }
+
+                let rounds = tourn.size.round_count();
+                let top_y = panel.min.y + if has_champion { 116.0 } else { 70.0 };
+                let area_h = (panel.max.y - top_y - 84.0).max(200.0);
+                let col_gap = 18.0;
+                let col_w = ((panel_w - 56.0 - col_gap * ((rounds - 1) as f32)) / (rounds as f32))
+                    .max(150.0);
+
+                for round in 0..rounds {
+                    let col_x = panel.min.x + 28.0 + (round as f32) * (col_w + col_gap);
+                    let r_key = if rounds == 3 && round == 0 {
+                        "tournament.round_qf"
+                    } else if round + 1 == rounds {
+                        "tournament.round_final"
+                    } else {
+                        "tournament.round_sf"
+                    };
+                    painter.text(
+                        Pos2::new(col_x, top_y),
+                        Align2::LEFT_TOP,
+                        i18n.get(locale, r_key),
+                        font_mono(10.5),
+                        TEXT_MUTED,
+                    );
+
+                    let round_matches: Vec<(usize, &crate::tournament::BracketMatch)> = tourn
+                        .matches
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.round == round)
+                        .collect();
+                    let count = round_matches.len().max(1);
+                    let slot_h = (area_h - 26.0) / (count as f32);
+
+                    for (ri, (m_idx, m)) in round_matches.iter().enumerate() {
+                        let box_h = 64.0_f32.min(slot_h - 10.0).max(46.0);
+                        let box_y = top_y + 24.0 + (ri as f32) * slot_h + (slot_h - box_h) * 0.5;
+                        let box_rect =
+                            Rect::from_min_size(Pos2::new(col_x, box_y), Vec2::new(col_w, box_h));
+                        let is_active = tourn.current_match_idx == Some(*m_idx);
+                        let stroke_col = if is_active {
+                            SIGNAL_ACCENT
+                        } else if m.winner.is_some() {
+                            HAIRLINE_BRIGHT
+                        } else {
+                            HAIRLINE
+                        };
+                        draw_chamfered_rect(
+                            painter,
+                            box_rect,
+                            6.0,
+                            BG_PANEL_ELEVATED,
+                            Stroke::new(if is_active { 1.6 } else { 1.0 }, stroke_col),
+                        );
+
+                        for (side_idx, slot_opt) in [m.p1, m.p2].into_iter().enumerate() {
+                            let row_y = box_rect.min.y
+                                + if side_idx == 0 {
+                                    box_h * 0.28
+                                } else {
+                                    box_h * 0.72
+                                };
+                            let is_win = slot_opt.is_some() && m.winner == slot_opt;
+                            let (lbl, col) = if let Some(s) = slot_opt
+                                && let Some(p) = tourn.participants.get(s)
+                            {
+                                let kind_tag = match p.control {
+                                    ParticipantControl::Human => {
+                                        i18n.get(locale, "tournament.human_badge")
+                                    }
+                                    ParticipantControl::Cpu(_) => {
+                                        i18n.get(locale, "tournament.cpu_badge")
+                                    }
+                                };
+                                (
+                                    format!("{} [{}]", p.display_label, kind_tag),
+                                    if is_win {
+                                        SIGNAL_ACCENT
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                )
+                            } else {
+                                (i18n.get(locale, "tournament.tbd").to_owned(), TEXT_MUTED)
+                            };
+                            painter.text(
+                                Pos2::new(box_rect.min.x + 10.0, row_y),
+                                Align2::LEFT_CENTER,
+                                lbl,
+                                font_mono(10.5),
+                                col,
+                            );
+                        }
+                    }
+                }
+            }
+
+            let btn_y = panel.max.y - 56.0;
+            let btn_gap = 12.0;
+            let btn_w = (panel_w - 56.0 - btn_gap * 2.0) / 3.0;
+            let primary_lbl = if has_champion {
+                i18n.get(locale, "tournament.new_bracket")
+            } else {
+                i18n.get(locale, "tournament.launch_next")
+            };
+            let btns = [
+                (primary_lbl, SIGNAL_ACCENT),
+                (i18n.get(locale, "tournament.new_bracket"), STAMINA_CYAN),
+                (i18n.get(locale, "tournament.exit_bracket"), TEXT_PRIMARY),
+            ];
+            for (i, (lbl, col)) in btns.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    Pos2::new(panel.min.x + 28.0 + (i as f32) * (btn_w + btn_gap), btn_y),
+                    Vec2::new(btn_w, 40.0),
+                );
+                let (clicked, hovered) = draw_menu_button(
+                    ui,
+                    &format!("tourn_brk_btn_{i}"),
+                    rect,
+                    lbl,
+                    None,
+                    cursor == i,
+                    if cursor == i { 1.0 } else { 0.0 },
+                    *col,
+                );
+                if hovered {
+                    cursor = i;
+                }
+                if clicked {
+                    cursor = i;
+                    trigger_btn = Some(i);
+                }
+            }
+        });
+
+        self.screen = AppScreen::TournamentBracket { cursor };
+        if let Some(choice) = trigger_btn {
+            match choice {
+                0 if !has_champion => {
+                    self.pending_actions
+                        .push(UiScreenAction::LaunchTournamentNextMatch);
+                }
+                0 | 1 => {
+                    self.enter_screen(AppScreen::TournamentSetup {
+                        size: BracketSize::Four,
+                        human_slots: 1,
+                        difficulty: self.cpu_difficulty,
+                        cursor: 0,
+                    });
+                }
+                _ => self.enter_screen(AppScreen::MainMenu),
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_combat_hud(
         &mut self,
         ctx: &egui::Context,
@@ -1606,6 +2237,9 @@ impl UiFlowState {
                     SessionMode::Spectating => i18n.get(locale, "hud.spectator_tag").to_owned(),
                     SessionMode::Replay | SessionMode::ReplayTakeover => {
                         i18n.get(locale, "hud.replay_tag").to_owned()
+                    }
+                    SessionMode::Local if self.watch_mode_active => {
+                        i18n.get(locale, "hud.watch_tag").to_owned()
                     }
                     SessionMode::Local
                         if state.rules.auto_regenerate
@@ -1931,6 +2565,31 @@ impl UiFlowState {
                         font_mono(10.0),
                         STAMINA_CYAN,
                     );
+                } else if self.watch_mode_active {
+                    let strip_w = (screen.width() - 48.0).clamp(360.0, 760.0);
+                    let strip = Rect::from_center_size(
+                        Pos2::new(center_x, screen.max.y - 30.0),
+                        Vec2::new(strip_w, 34.0),
+                    );
+                    draw_chamfered_rect(
+                        painter,
+                        strip,
+                        6.0,
+                        BG_PANEL,
+                        Stroke::new(1.0, SIGNAL_ACCENT),
+                    );
+                    let watch_line = i18n.format(
+                        locale,
+                        "hud.watch_controls",
+                        &[("cam", i18n.get(locale, self.watch_cam_key))],
+                    );
+                    painter.text(
+                        strip.center(),
+                        Align2::CENTER_CENTER,
+                        watch_line,
+                        font_mono(10.5),
+                        TEXT_PRIMARY,
+                    );
                 } else if settings.hud.show_footer_hints {
                     let cam_key = if self.cam_soft_lock {
                         "hud.cam_soft_lock"
@@ -2114,9 +2773,23 @@ impl UiFlowState {
                 );
             }
 
-            // 3 Action Buttons: Rematch / Change Fighters / Main Menu
+            // 3 Action Buttons: Next Bracket Match / Rematch / Change Fighters / Main Menu
+            let primary_label = if self.in_tournament_match {
+                let is_last = self
+                    .tournament_snapshot
+                    .as_ref()
+                    .and_then(|t| t.current_match_idx.zip(Some(t.matches.len())))
+                    .is_some_and(|(idx, len)| idx + 1 >= len);
+                if is_last {
+                    i18n.get(locale, "hud.tournament_view_champion")
+                } else {
+                    i18n.get(locale, "hud.tournament_next")
+                }
+            } else {
+                i18n.get(locale, "hud.rematch")
+            };
             let btns = [
-                (i18n.get(locale, "hud.rematch"), accent),
+                (primary_label, accent),
                 (i18n.get(locale, "hud.change_fighters"), STAMINA_CYAN),
                 (i18n.get(locale, "hud.return_menu"), TEXT_PRIMARY),
             ];
@@ -3164,6 +3837,13 @@ mod tests {
         crate::ui_theme::configure_theme_and_fonts(&ctx);
         let mut settings = AppSettings::default();
         let mut controls = ControlsConfig::default();
+        flow.tournament_snapshot = Some(crate::tournament::TournamentState::generate(
+            &["kuro", "kaze"],
+            crate::tournament::BracketSize::Four,
+            1,
+            CpuDifficulty::Normal,
+            0,
+        ));
         for screen in [
             AppScreen::MainMenu,
             AppScreen::CharacterSelect {
@@ -3173,6 +3853,13 @@ mod tests {
                 p2_ready: false,
                 active_slot: 1,
             },
+            AppScreen::TournamentSetup {
+                size: crate::tournament::BracketSize::Four,
+                human_slots: 1,
+                difficulty: CpuDifficulty::Normal,
+                cursor: 0,
+            },
+            AppScreen::TournamentBracket { cursor: 0 },
             AppScreen::Settings {
                 return_to_match: false,
                 tab: 3,

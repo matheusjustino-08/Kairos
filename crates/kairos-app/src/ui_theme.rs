@@ -2,27 +2,28 @@ use std::path::Path;
 
 use egui::Color32;
 
-/// Core Swiss-Brutalist palette tokens for KAIROS commercial menus and HUD.
-pub const BG_VOID: Color32 = Color32::from_rgba_premultiplied(8, 10, 14, 232);
-pub const BG_SCRIM: Color32 = Color32::from_rgba_premultiplied(10, 13, 18, 200);
-pub const BG_PANEL: Color32 = Color32::from_rgba_premultiplied(16, 20, 28, 224);
-pub const BG_PANEL_ELEVATED: Color32 = Color32::from_rgba_premultiplied(24, 29, 40, 238);
-pub const BG_BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(20, 24, 32, 220);
+/// Neo-Tactical Kinetic palette tokens for KAIROS commercial menus and HUD.
+pub const BG_VOID: Color32 = Color32::from_rgba_premultiplied(11, 12, 14, 238);
+pub const BG_SCRIM: Color32 = Color32::from_rgba_premultiplied(11, 12, 14, 212);
+pub const BG_PANEL: Color32 = Color32::from_rgba_premultiplied(18, 20, 24, 236);
+pub const BG_PANEL_ELEVATED: Color32 = Color32::from_rgba_premultiplied(24, 27, 33, 242);
+pub const BG_BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(22, 25, 32, 224);
 
-pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 42);
-pub const HAIRLINE_BRIGHT: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 115);
+pub const HAIRLINE: Color32 = Color32::from_rgb(37, 41, 50);
+pub const HAIRLINE_BRIGHT: Color32 = Color32::from_rgb(62, 69, 84);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 250);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(160, 170, 186);
-pub const TEXT_DARK: Color32 = Color32::from_rgb(12, 15, 20);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 245, 246);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(140, 147, 161);
+pub const TEXT_DARK: Color32 = Color32::from_rgb(11, 12, 14);
 
-pub const P1_DEFAULT_ACCENT: Color32 = Color32::from_rgb(0, 212, 170);
-pub const P2_DEFAULT_ACCENT: Color32 = Color32::from_rgb(230, 57, 70);
+pub const SIGNAL_ACCENT: Color32 = Color32::from_rgb(255, 79, 23);
+pub const P1_DEFAULT_ACCENT: Color32 = Color32::from_rgb(255, 79, 23);
+pub const P2_DEFAULT_ACCENT: Color32 = Color32::from_rgb(239, 68, 68);
 
-pub const HP_GOLD: Color32 = Color32::from_rgb(244, 196, 48);
+pub const HP_GOLD: Color32 = Color32::from_rgb(245, 196, 48);
 pub const HP_CRITICAL: Color32 = Color32::from_rgb(235, 64, 72);
-pub const HP_TRAIL: Color32 = Color32::from_rgba_premultiplied(240, 244, 250, 195);
-pub const STAMINA_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
+pub const HP_TRAIL: Color32 = Color32::from_rgba_premultiplied(244, 245, 246, 200);
+pub const STAMINA_CYAN: Color32 = Color32::from_rgb(186, 202, 224);
 pub const GUARD_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
 pub const DANGER_RED: Color32 = Color32::from_rgb(239, 68, 68);
 

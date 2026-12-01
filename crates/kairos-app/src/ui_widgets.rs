@@ -13,31 +13,58 @@ pub fn fullscreen_overlay_area(id_str: &'static str, order: egui::Order) -> egui
         .interactable(true)
 }
 
-/// Paints a smooth two-tone editorial gradient scrim over the live 3D arena without hiding it.
+/// Paints a Neo-Tactical carbon scrim over the live 3D arena with crisp orthographic corner ticks.
 pub fn draw_vignette_scrim(painter: &egui::Painter, screen: Rect, left_heavy: bool, alpha: f32) {
-    let a_strong = (alpha * 225.0).clamp(0.0, 255.0) as u8;
-    let a_mid = (alpha * 115.0).clamp(0.0, 255.0) as u8;
-    let a_edge = (alpha * 50.0).clamp(0.0, 255.0) as u8;
+    let a_strong = (alpha * 230.0).clamp(0.0, 255.0) as u8;
+    let a_mid = (alpha * 110.0).clamp(0.0, 255.0) as u8;
+    let a_edge = (alpha * 38.0).clamp(0.0, 255.0) as u8;
 
-    let top_strip = Rect::from_min_max(screen.min, Pos2::new(screen.max.x, screen.min.y + 88.0));
-    painter.rect_filled(top_strip, 0.0, Color32::from_rgba_unmultiplied(8, 10, 14, a_mid));
+    let top_strip = Rect::from_min_max(screen.min, Pos2::new(screen.max.x, screen.min.y + 84.0));
+    painter.rect_filled(top_strip, 0.0, Color32::from_rgba_unmultiplied(11, 12, 14, a_mid));
 
-    let bot_strip = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 54.0), screen.max);
-    painter.rect_filled(bot_strip, 0.0, Color32::from_rgba_unmultiplied(8, 10, 14, a_strong));
+    let bot_strip = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 52.0), screen.max);
+    painter.rect_filled(bot_strip, 0.0, Color32::from_rgba_unmultiplied(11, 12, 14, a_strong));
 
     if left_heavy {
         let left_panel = Rect::from_min_max(
             screen.min,
-            Pos2::new(screen.min.x + (screen.width() * 0.42).min(520.0), screen.max.y),
+            Pos2::new(screen.min.x + (screen.width() * 0.40).min(480.0), screen.max.y),
         );
-        painter.rect_filled(left_panel, 0.0, Color32::from_rgba_unmultiplied(8, 10, 14, a_strong));
+        painter.rect_filled(left_panel, 0.0, Color32::from_rgba_unmultiplied(11, 12, 14, a_strong));
+        painter.line_segment(
+            [
+                Pos2::new(left_panel.max.x, screen.min.y + 20.0),
+                Pos2::new(left_panel.max.x, screen.max.y - 20.0),
+            ],
+            Stroke::new(1.0, with_alpha(HAIRLINE, 180)),
+        );
         let mid_fade = Rect::from_min_max(
             Pos2::new(left_panel.max.x, screen.min.y),
             Pos2::new(screen.max.x, screen.max.y),
         );
-        painter.rect_filled(mid_fade, 0.0, Color32::from_rgba_unmultiplied(8, 10, 14, a_edge));
+        painter.rect_filled(mid_fade, 0.0, Color32::from_rgba_unmultiplied(11, 12, 14, a_edge));
     } else {
         painter.rect_filled(screen, 0.0, with_alpha(BG_SCRIM, a_mid));
+    }
+
+    // Minimalist architectural corner registration ticks
+    let tick = 14.0;
+    let m = 14.0;
+    let tick_stroke = Stroke::new(1.0, with_alpha(HAIRLINE, 170));
+    for (cx, cy, dx, dy) in [
+        (screen.min.x + m, screen.min.y + m, 1.0, 1.0),
+        (screen.max.x - m, screen.min.y + m, -1.0, 1.0),
+        (screen.min.x + m, screen.max.y - m, 1.0, -1.0),
+        (screen.max.x - m, screen.max.y - m, -1.0, -1.0),
+    ] {
+        painter.line_segment(
+            [Pos2::new(cx, cy), Pos2::new(cx + tick * dx, cy)],
+            tick_stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(cx, cy), Pos2::new(cx, cy + tick * dy)],
+            tick_stroke,
+        );
     }
 }
 
@@ -118,29 +145,29 @@ pub fn draw_menu_button(
     let response = ui.interact(rect, ui.make_persistent_id(id), Sense::click());
     let hovered = response.hovered();
     let anim = hover_anim.clamp(0.0, 1.0);
-    let slide_x = 10.0 * anim;
+    let slide_x = 5.0 * anim;
     let shifted = rect.translate(Vec2::new(slide_x, 0.0));
 
     let fill = mix_color(
-        Color32::from_rgba_unmultiplied(16, 20, 28, 205),
+        Color32::from_rgba_unmultiplied(18, 20, 24, 224),
         accent,
-        if focused { 0.88 * anim.max(0.55) } else { 0.14 * anim },
+        if focused { 0.92 * anim.max(0.65) } else { 0.16 * anim },
     );
     let border = if focused {
         accent
     } else {
-        mix_color(HAIRLINE, with_alpha(accent, 180), anim)
+        mix_color(HAIRLINE, with_alpha(accent, 190), anim)
     };
     draw_chamfered_rect(
         ui.painter(),
         shifted,
-        8.0,
+        6.0,
         fill,
         Stroke::new(1.0, border),
     );
 
-    // Animated left accent strip
-    let strip_w = 3.0 + 5.0 * anim;
+    // Kinetic left wipe rail
+    let strip_w = 2.5 + 4.5 * anim;
     let strip = Rect::from_min_max(
         shifted.min,
         Pos2::new(shifted.min.x + strip_w, shifted.max.y),
@@ -153,7 +180,7 @@ pub fn draw_menu_button(
         TEXT_PRIMARY
     };
     let sub_color = if focused && anim > 0.45 {
-        Color32::from_rgba_unmultiplied(12, 15, 20, 195)
+        Color32::from_rgba_unmultiplied(11, 12, 14, 210)
     } else {
         TEXT_MUTED
     };

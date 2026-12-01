@@ -433,6 +433,8 @@ impl KairosApp {
                 active_slot,
                 ..
             } => (2, p1_idx * 100 + p2_idx, active_slot),
+            AppScreen::TournamentSetup { cursor, .. } => (6, cursor, 0),
+            AppScreen::TournamentBracket { cursor } => (7, cursor, 0),
             AppScreen::Settings {
                 tab, row_cursor, ..
             } => (3, tab, row_cursor),
@@ -460,6 +462,7 @@ impl KairosApp {
         !self.session.ui_flow.is_menu_or_paused()
             && !self.session.technical_overlay_open()
             && self.session.active_mode() != SessionMode::Spectating
+            && !self.session.is_watch_only()
     }
 
     #[inline]
@@ -1140,26 +1143,41 @@ impl ApplicationHandler for KairosApp {
                 };
                 self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.session.active_mode() == SessionMode::Spectating
+                    if (self.session.active_mode() == SessionMode::Spectating
+                        || self.session.is_watch_only())
                         && event.state == winit::event::ElementState::Pressed
                         && !egui_wants_kb
                     {
                         match code {
                             winit::keyboard::KeyCode::Digit1 => {
-                                self.session.spectator_camera =
-                                    CameraMode::BehindShoulder { player_index: 0 };
+                                let cam = CameraMode::BehindShoulder { player_index: 0 };
+                                if self.session.active_mode() == SessionMode::Spectating {
+                                    self.session.spectator_camera = cam;
+                                } else {
+                                    self.session.watch_camera = cam;
+                                }
                                 return;
                             }
                             winit::keyboard::KeyCode::Digit2 => {
-                                self.session.spectator_camera =
-                                    CameraMode::BehindShoulder { player_index: 1 };
+                                let cam = CameraMode::BehindShoulder { player_index: 1 };
+                                if self.session.active_mode() == SessionMode::Spectating {
+                                    self.session.spectator_camera = cam;
+                                } else {
+                                    self.session.watch_camera = cam;
+                                }
                                 return;
                             }
                             winit::keyboard::KeyCode::Digit3 => {
-                                self.session.spectator_camera = CameraMode::Broadcast;
+                                if self.session.active_mode() == SessionMode::Spectating {
+                                    self.session.spectator_camera = CameraMode::Broadcast;
+                                } else {
+                                    self.session.watch_camera = CameraMode::Broadcast;
+                                }
                                 return;
                             }
-                            winit::keyboard::KeyCode::Escape => {
+                            winit::keyboard::KeyCode::Escape
+                                if self.session.active_mode() == SessionMode::Spectating =>
+                            {
                                 self.session.leave_spectator_mode();
                                 return;
                             }
