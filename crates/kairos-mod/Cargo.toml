@@ -7,13 +7,20 @@ license.workspace = true
 [dependencies]
 kairos-math = { path = "../kairos-math" }
 kairos-sim = { path = "../kairos-sim" }
+blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 gltf.workspace = true
 notify.workspace = true
 wasmi.workspace = true
+zip.workspace = true
+ureq.workspace = true
 
 [[bin]]
 name = "import-fighter"
 path = "src/bin/import_fighter.rs"
+
+[[bin]]
+name = "validate-mod"
+path = "src/bin/validate_mod.rs"

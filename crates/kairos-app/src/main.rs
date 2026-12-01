@@ -16,7 +16,7 @@ use kairos_app::settings::{
 };
 use kairos_app::training::TrainingUiAction;
 use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData};
-use kairos_mod::BaseModPack;
+use kairos_mod::{BaseModPack, KairosUri, ModProfile, ModVfs, default_profiles_dir, sanitize_profile_name};
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::{CameraMode, RenderInterp, fix_to_f32, vec3_fix_to_glam};
 use kairos_render::glam;
@@ -157,8 +157,11 @@ fn main() {
         return;
     }
 
-    let (pack, cfg) = load_mod_and_config(locale, &i18n);
-    let session = SessionCoordinator::new(
+    let profile_flag = parse_str_flag(&args, "--profile");
+    let uri_flag = parse_str_flag(&args, "--uri");
+
+    let (pack, cfg) = load_mod_and_config(locale, &i18n, profile_flag.as_deref());
+    let mut session = SessionCoordinator::new(
         pack,
         cfg,
         PathBuf::from("replays"),
@@ -170,6 +173,23 @@ fn main() {
             i18n.format(locale, "errors.synctest_init", &[("err", &err.to_string())])
         )
     });
+
+    if let Some(raw_uri) = uri_flag {
+        match KairosUri::parse(&raw_uri) {
+            Ok(KairosUri::JoinRoom { room_code }) => {
+                session.net_ui.room_code = room_code;
+                session.net_ui.open = true;
+            }
+            Ok(KairosUri::Mod { mod_id }) => {
+                session.net_ui.open = true;
+                session.net_ui.status_banner =
+                    Some(i18n.format(locale, "net.uri_mod_notice", &[("mod_id", &mod_id)]));
+            }
+            Err(err) => {
+                eprintln!("Invalid --uri argument '{raw_uri}': {err}");
+            }
+        }
+    }
 
     let event_loop = EventLoop::new().unwrap_or_else(|err| {
         panic!(
@@ -221,13 +241,46 @@ fn main() {
     }
 }
 
-fn load_mod_and_config(locale: Locale, i18n: &I18n) -> (BaseModPack, SimConfig) {
-    let pack = BaseModPack::load_default().unwrap_or_else(|err| {
-        panic!(
-            "{}",
-            i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
-        )
-    });
+fn load_mod_and_config(
+    locale: Locale,
+    i18n: &I18n,
+    profile_name: Option<&str>,
+) -> (BaseModPack, SimConfig) {
+    let pack = if let Some(name) = profile_name {
+        let slug = sanitize_profile_name(name).unwrap_or_else(|_| "default".to_owned());
+        let profile_path = default_profiles_dir(Path::new(".")).join(format!("{slug}.toml"));
+        if let Ok(prof) = ModProfile::load(&profile_path) {
+            let dirs = prof.active_mod_dirs(Path::new("."));
+            let dir_refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+            if !dir_refs.is_empty()
+                && let Ok(vfs) = ModVfs::from_mod_dirs(&dir_refs)
+                && let Ok(mounted) = BaseModPack::load_from_vfs(&vfs, &kairos_mod::BudgetConfig::default())
+            {
+                mounted
+            } else {
+                BaseModPack::load_default().unwrap_or_else(|err| {
+                    panic!(
+                        "{}",
+                        i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
+                    )
+                })
+            }
+        } else {
+            BaseModPack::load_default().unwrap_or_else(|err| {
+                panic!(
+                    "{}",
+                    i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
+                )
+            })
+        }
+    } else {
+        BaseModPack::load_default().unwrap_or_else(|err| {
+            panic!(
+                "{}",
+                i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
+            )
+        })
+    };
     let p1 = pack
         .fighter_ids()
         .into_iter()
@@ -276,7 +329,7 @@ fn run_headless_check(
     locale: Locale,
     i18n: &I18n,
 ) {
-    let (pack, default_cfg) = load_mod_and_config(locale, i18n);
+    let (pack, default_cfg) = load_mod_and_config(locale, i18n, None);
     let cfg = if fuzz {
         default_cfg
     } else {
@@ -633,8 +686,6 @@ impl KairosApp {
             let gamepad_count = self.input.connected_gamepad_count();
             let state_snapshot = session.render_state().clone();
             let logic_mods_snapshot = session.online.logic_mods.clone();
-            let cfg_ref = &session.runner.cfg;
-            let recorded_ref = &session.runner.recorded_inputs;
             let mut show_capsules = self
                 .renderer
                 .as_ref()
@@ -661,6 +712,38 @@ impl KairosApp {
                 );
 
                 session.net_ui.ui(ctx, locale, i18n, &mut session.online, &self.settings.network);
+                if let Some((room_code, extra_dirs)) = session.net_ui.downloaded_mods_ready.take() {
+                    let mut mount_dirs = vec![session.pack.root_dir.clone()];
+                    for d in extra_dirs {
+                        if !mount_dirs.contains(&d) {
+                            mount_dirs.push(d);
+                        }
+                    }
+                    let dir_refs: Vec<&Path> = mount_dirs.iter().map(PathBuf::as_path).collect();
+                    if let Ok(vfs) = ModVfs::from_mod_dirs(&dir_refs)
+                        && let Ok(new_pack) =
+                            BaseModPack::load_from_vfs(&vfs, &kairos_mod::BudgetConfig::default())
+                    {
+                        if let Ok((new_hash, new_mods)) =
+                            kairos_net::compute_logic_mods_hash(&dir_refs)
+                        {
+                            session.online.logic_hash = new_hash;
+                            session.online.logic_mods = new_mods;
+                        }
+                        if let Ok(new_cfg) = new_pack.to_sim_config() {
+                            session.online.cfg = new_cfg.clone();
+                            session.runner.cfg = new_cfg;
+                        }
+                        session.pack = new_pack;
+                        let mut net_cfg = self.settings.network.clone();
+                        net_cfg.signaling_url = session.net_ui.signaling_url.trim().to_owned();
+                        session.online.connect_with_network_config(
+                            &room_code,
+                            session.runner.state.seed,
+                            &net_cfg,
+                        );
+                    }
+                }
                 if !online_locked {
                     let ed_out = session.editor.ui(
                         ctx,
@@ -677,10 +760,10 @@ impl KairosApp {
                         ctx,
                         locale,
                         i18n,
-                        cfg_ref,
+                        &session.runner.cfg,
                         state_snapshot.seed,
                         state_snapshot.frame,
-                        recorded_ref,
+                        &session.runner.recorded_inputs,
                         &logic_mods_snapshot,
                     );
 
@@ -698,7 +781,7 @@ impl KairosApp {
                     locale,
                     i18n,
                     &state_snapshot,
-                    cfg_ref,
+                    &session.runner.cfg,
                     in_match_now,
                     online_locked,
                 );
@@ -718,7 +801,7 @@ impl KairosApp {
                         held_wasd: diag_wasd,
                         p1_raw: diag_p1_raw,
                         state: &state_snapshot,
-                        cfg: cfg_ref,
+                        cfg: &session.runner.cfg,
                         p1_anim_track: &diag_anim_track,
                     };
                     session

@@ -168,6 +168,9 @@ export function KairosLandingClient({
               <a href="#devlog" className="hover:text-[#F3F1EC] transition-colors">
                 {dict.nav.devlog}
               </a>
+              <a href={`/${locale}/mods/`} className="text-[#FF3B1D] hover:text-[#F3F1EC] transition-colors">
+                {dict.nav.modHub}
+              </a>
               <a href="#donations" className="hover:text-[#F3F1EC] transition-colors">
                 {dict.nav.donations}
               </a>

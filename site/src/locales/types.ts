@@ -64,6 +64,7 @@ export interface SiteDictionary {
     architecture: string;
     roster: string;
     roadmap: string;
+    modHub: string;
     devlog: string;
     donations: string;
     github: string;
@@ -179,6 +180,36 @@ export interface SiteDictionary {
       desc: string;
       cta: string;
     };
+  };
+  modHub: {
+    badge: string;
+    heading: string;
+    sub: string;
+    searchPlaceholder: string;
+    filterAll: string;
+    filterFighter: string;
+    filterArena: string;
+    filterVisual: string;
+    filterLogic: string;
+    filterModpack: string;
+    logicTag: string;
+    cosmeticTag: string;
+    logicHashLabel: string;
+    packageHashLabel: string;
+    copyHash: string;
+    copiedHash: string;
+    openInLauncher: string;
+    inspectMod: string;
+    backToHub: string;
+    backToHome: string;
+    emptyResult: string;
+    authorLabel: string;
+    apiLabel: string;
+    trisLabel: string;
+    sizeLabel: string;
+    downloadKpack: string;
+    cliTitle: string;
+    r2StatusNote: string;
   };
   footer: {
     copyright: string;

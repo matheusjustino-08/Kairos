@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-01T00:00:00Z",
+  "storageMode": "cloudflare-r2-compatible-ssg",
+  "mods": [
+    {
+      "id": "base",
+      "slug": "base",
+      "name": "KAIROS Core Pack (Kuro, Kaze & Octagon Dojo)",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "modpack",
+      "modType": "logic",
+      "author": "KAIROS Official",
+      "blake3LogicHash": "2de58d97430c74db03c8f7d305e373704ad88778090b9daa17f698a634413d2f",
+      "packageBlake3Hash": "44bd84c04d6a52d8070ca406be858a6531833e323df3a47079344f7ec6310d2f",
+      "maxGlbTriangles": 6952,
+      "sizeLabel": "1.9 MB",
+      "downloadUrl": "https://r2.kairos.example/mods/base-1.0.0.kpack",
+      "r2Key": "mods/base-1.0.0.kpack",
+      "launcherUri": "kairos://mod/base",
+      "summary": {
+        "en": "Official deterministic baseline: Kuro (zoner knight), Kaze (rushdown rogue), Octagon Dojo arena, trigger tables, baked 60Hz root motion, and trilingual locales.",
+        "pt-BR": "Pacote base determinístico oficial: Kuro (zoner), Kaze (rushdown), Arena Octagon Dojo, tabelas de gatilhos, root motion a 60Hz e traduções.",
+        "es": "Paquete base determinista oficial: Kuro (zoner), Kaze (rushdown), Arena Octagon Dojo, tablas de disparadores, root motion a 60Hz y traducciones."
+      },
+      "tags": ["base", "deterministic", "kuro", "kaze", "octagon-dojo"]
+    },
+    {
+      "id": "template_fighter",
+      "slug": "template-fighter",
+      "name": "KAIROS Fighter SDK Template",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "fighter",
+      "modType": "logic",
+      "author": "KAIROS SDK (MIT / CC0)",
+      "blake3LogicHash": "42ce5bf653c4ae7e9e3f04ca6aa04b93a6a9522fe40e98d23b4e57dd91916482",
+      "packageBlake3Hash": "1f9f6ee77e54aef1fd7df245c5c9436403fb7644c28b3d98f7cb50ecd37e300c",
+      "maxGlbTriangles": 108,
+      "sizeLabel": "180 KB",
+      "downloadUrl": "https://r2.kairos.example/mods/template_fighter-1.0.0.kpack",
+      "r2Key": "mods/template_fighter-1.0.0.kpack",
+      "launcherUri": "kairos://mod/template_fighter",
+      "summary": {
+        "en": "Reference fighter mod with commented TOML stats/moves, anim_map.toml skeleton normalizer, and stateless .wat hook ready for validate-mod.",
+        "pt-BR": "Mod de lutador de referência com TOMLs comentados de stats/golpes, normalizador anim_map.toml e script .wat stateless pronto para validate-mod.",
+        "es": "Mod de luchador de referencia con TOML comentados de stats/golpes, normalizador anim_map.toml y script .wat stateless listo para validate-mod."
+      },
+      "tags": ["sdk", "template", "wasm", "mit"]
+    },
+    {
+      "id": "swiss_noir_fx",
+      "slug": "swiss-noir-fx",
+      "name": "Swiss Noir Cel & Outline Preset",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "visual",
+      "modType": "cosmetic",
+      "author": "KAIROS Visual Studio",
+      "blake3LogicHash": "9e83c26e37a846b80d8f865d678b5663237eb5e6b9c07f338d86b2a2f78413a0",
+      "packageBlake3Hash": "114f8a2231c90f67ab4420f8892a701d9e0332b4f212e47aa9c0441e8a71b990",
+      "maxGlbTriangles": 0,
+      "sizeLabel": "12 KB",
+      "downloadUrl": "https://r2.kairos.example/mods/swiss_noir_fx-1.0.0.kpack",
+      "r2Key": "mods/swiss_noir_fx-1.0.0.kpack",
+      "launcherUri": "kairos://mod/swiss_noir_fx",
+      "summary": {
+        "en": "Purely cosmetic 2-band high-contrast Cel-Shading & bold 0.032 Toon outline visuals.toml layer. Zero effect on online BLAKE3 handshakes.",
+        "pt-BR": "Camada puramente cosmética visuals.toml com Cel-Shading 2 bandas e contorno Toon 0.032. Zero impacto no handshake BLAKE3 online.",
+        "es": "Capa puramente cosmética visuals.toml con Cel-Shading de 2 bandas y contorno Toon 0.032. Cero impacto en el handshake BLAKE3 online."
+      },
+      "tags": ["cosmetic", "cel-shading", "visuals", "client-safe"]
+    },
+    {
+      "id": "crimson_circuit_arena",
+      "slug": "crimson-circuit-arena",
+      "name": "Crimson Circuit Tournament Ring",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "arena",
+      "modType": "logic",
+      "author": "KAIROS Competitive Lab",
+      "blake3LogicHash": "4f809c2b17f6d242a81d2570221c33fe941068d08e294fa9a0b9cb187f6f99e4",
+      "packageBlake3Hash": "92d80c17f9e348a105c9a712b38f542e8cd08190b8d7215623fc74410d781223",
+      "maxGlbTriangles": 0,
+      "sizeLabel": "8 KB",
+      "downloadUrl": "https://r2.kairos.example/mods/crimson_circuit_arena-1.0.0.kpack",
+      "r2Key": "mods/crimson_circuit_arena-1.0.0.kpack",
+      "launcherUri": "kairos://mod/crimson_circuit_arena",
+      "summary": {
+        "en": "Compact 9.5m competitive octagonal ring with asymmetric Wall-Splat corners calibrated for faster neutral engagements.",
+        "pt-BR": "Ringue octogonal competitivo compacto de 9,5m com quinas Wall-Splat calibradas para neutral rápido e leitura clara.",
+        "es": "Ring octogonal competitivo compacto de 9,5m con esquinas Wall-Splat calibradas para neutral rápido."
+      },
+      "tags": ["arena", "competitive", "octagon", "logic"]
+    },
+    {
+      "id": "kairos_turbo_rules",
+      "slug": "kairos-turbo-rules",
+      "name": "Kairós Turbo Frame Ruleset",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "logic",
+      "modType": "logic",
+      "author": "KAIROS Balance Lab",
+      "blake3LogicHash": "7a4d2c9801f2b3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c",
+      "packageBlake3Hash": "3f9a1b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8",
+      "maxGlbTriangles": 0,
+      "sizeLabel": "14 KB",
+      "downloadUrl": "https://r2.kairos.example/mods/kairos_turbo_rules-1.0.0.kpack",
+      "r2Key": "mods/kairos_turbo_rules-1.0.0.kpack",
+      "launcherUri": "kairos://mod/kairos_turbo_rules",
+      "summary": {
+        "en": "Granular ModVfs balance patch increasing stamina regen and run velocity across the base cast for tournament exhibition brackets.",
+        "pt-BR": "Patch granular via ModVfs que acelera regeneração de stamina e corrida no elenco base para brackets de exibição.",
+        "es": "Parche granular por ModVfs que acelera la regeneración de stamina y velocidad en el elenco base para exhibiciones."
+      },
+      "tags": ["logic", "balance", "vfs-patch", "wasm"]
+    }
+  ]
+}

@@ -3,7 +3,11 @@
 
 pub mod anim_map;
 pub mod baker;
+pub mod downloader;
 pub mod glb_gen;
+pub mod package;
+pub mod profile;
+pub mod uri;
 pub mod vfs;
 pub mod wasm;
 pub mod watcher;
@@ -31,7 +35,18 @@ pub use baker::{
     bake_root_motion_60hz, bake_root_motion_60hz_with_anim_map, check_budgets,
     load_baked_motion_bin, save_baked_motion_bin,
 };
+pub use downloader::{MAX_DOWNLOAD_BYTES, download_and_install_mod, extract_verified_mod_archive};
 pub use glb_gen::{HumanoidStyle, generate_base_humanoid_glb, generate_styled_humanoid_glb};
+pub use package::{
+    FileClass, MAX_MOD_GLB_TRIANGLES, ModValidationReport, count_glb_triangles,
+    is_logic_rel_path, is_safe_archive_path, validate_mod_archive_bytes, validate_mod_dir,
+    validate_mod_path,
+};
+pub use profile::{
+    ModProfile, ModProfileEntry, compute_profile_logic_blake3, default_profiles_dir,
+    list_profiles, sanitize_profile_name,
+};
+pub use uri::KairosUri;
 pub use vfs::{ModLayer, ModVfs};
 pub use wasm::{
     CUSTOM_DATA_OFFSET, CompiledScript, DEFAULT_FUEL_PER_HOOK, ScriptFault, ScriptFaultReason,
