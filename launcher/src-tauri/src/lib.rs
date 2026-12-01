@@ -8,6 +8,7 @@ use kairos_mod::{
     validate_mod_dir,
 };
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalModInfo {
@@ -359,6 +360,14 @@ fn check_updates(manifest_url: String) -> UpdateStatus {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_profiles,
             save_profile,
