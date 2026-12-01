@@ -986,4 +986,103 @@ pub(crate) mod tests {
         assert_eq!(st.match_stats, [FighterMatchStats::default(); 2]);
         assert_eq!(st.fighters[0].hp, cfg.fighters[0].max_hp);
     }
+
+    #[test]
+    fn anti_infinite_hitstun_decay_proration_gravity_scaling_and_forced_knockdown() {
+        let mut cfg = fixture_config();
+        cfg.fighters[1].max_hp = 50_000;
+        // Rapid 1f startup, 1f active, 1f recovery launcher-jab to stress infinite loop protection.
+        let mut loop_jab = cfg.movesets[0].moves[0];
+        loop_jab.startup_frames = 1;
+        loop_jab.active_frames = 1;
+        loop_jab.recovery_frames = 1;
+        loop_jab.damage = 100;
+        loop_jab.hitstop_frames = 0;
+        loop_jab.hitstun_frames = 30;
+        loop_jab.pushback_on_hit = Fix::lit("0.04");
+        loop_jab.launch_vel_y = Fix::ZERO;
+        cfg.movesets[0].moves[0] = loop_jab;
+
+        let mut rules = MatchRules::sandbox();
+        rules.infinite_time = true;
+
+        let run_spam = || -> (Vec<i32>, bool, bool, [u8; 32]) {
+            let mut st = GameState::new_match(&cfg, 0xFACE_0001, rules);
+            st.fighters[0].pos.x = Fix::lit("-0.45");
+            st.fighters[1].pos.x = Fix::lit("0.45");
+            let mut damages = Vec::new();
+            let mut saw_knockdown = false;
+            let mut saw_wakeup_invuln = false;
+            for f in 0..240 {
+                // Keep closing tiny distance artificially as in corner pressure loop.
+                if (st.fighters[1].pos.x - st.fighters[0].pos.x) > Fix::lit("1.10") {
+                    st.fighters[0].pos.x = st.fighters[1].pos.x - Fix::lit("0.85");
+                }
+                let p1_inp = if f % 2 == 0 {
+                    RawInput(RawInput::ATTACK_LIGHT)
+                } else {
+                    RawInput::NONE
+                };
+                let prev_seq = st.events.total_emitted();
+                st.advance_frame(&cfg, [p1_inp, RawInput::NONE]);
+                for evt in st.events.iter() {
+                    if evt.seq >= prev_seq
+                        && let SimEventKind::AttackHit { damage, .. } = evt.kind
+                    {
+                        damages.push(damage);
+                    }
+                }
+                if matches!(st.fighters[1].state, FighterState::Knockdown { .. }) {
+                    saw_knockdown = true;
+                }
+                if st.fighters[1].wakeup_invuln_frames > 0 {
+                    saw_wakeup_invuln = true;
+                }
+            }
+            (damages, saw_knockdown, saw_wakeup_invuln, st.blake3_hash())
+        };
+
+        let (dmgs_a, kd_a, inv_a, hash_a) = run_spam();
+        let (_, _, _, hash_b) = run_spam();
+        assert_eq!(hash_a, hash_b, "determinism must hold identically");
+        assert!(kd_a, "rapid loop must force hard knockdown");
+        assert!(inv_a, "hard knockdown must grant wakeup invulnerability");
+        assert!(dmgs_a.len() >= 10, "expected >=10 hits before forced knockdown");
+        assert_eq!(dmgs_a[0], 100);
+        assert!(dmgs_a[4] < dmgs_a[0], "hit 5 should be prorated: {:?}", dmgs_a);
+        assert!(dmgs_a.iter().all(|&d| d >= 20), "proration floor is 20%: {:?}", dmgs_a);
+
+        // Verify airborne gravity scaling drops juggled defender noticeably faster at higher combo hits.
+        let mut air_low = GameState::new_match(&cfg, 0xFACE_0002, rules);
+        air_low.fighters[1].grounded = false;
+        air_low.fighters[1].pos.y = Fix::lit("2.0");
+        air_low.fighters[1].combo_hits_taken = 0;
+        let mut air_high = air_low.clone();
+        air_high.fighters[1].combo_hits_taken = 6;
+        air_low.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        air_high.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        assert!(
+            air_high.fighters[1].vel.y < air_low.fighters[1].vel.y,
+            "gravity scaling must accelerate fall speed on juggled defender"
+        );
+
+        // Rollback snapshot verification across 12 frames inside the decay/knockdown sequence.
+        let mut live = GameState::new_match(&cfg, 0xFACE_0001, rules);
+        live.fighters[0].pos.x = Fix::lit("-0.45");
+        live.fighters[1].pos.x = Fix::lit("0.45");
+        for _ in 0..60 {
+            live.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        }
+        let rollback_snap = live.clone();
+        for f in 0..12 {
+            let p1_inp = if f % 2 == 0 { RawInput(RawInput::ATTACK_LIGHT) } else { RawInput::NONE };
+            live.advance_frame(&cfg, [p1_inp, RawInput::NONE]);
+        }
+        let mut resim = rollback_snap;
+        for f in 0..12 {
+            let p1_inp = if f % 2 == 0 { RawInput(RawInput::ATTACK_LIGHT) } else { RawInput::NONE };
+            resim.advance_frame(&cfg, [p1_inp, RawInput::NONE]);
+        }
+        assert_eq!(live.blake3_hash(), resim.blake3_hash(), "zero desyncs after rollback");
+    }
 }

@@ -935,6 +935,7 @@ impl WireframeRenderer {
                         FighterState::Hitstun { .. }
                             | FighterState::Blockstun { .. }
                             | FighterState::GuardBreak { .. }
+                            | FighterState::Knockdown { .. }
                     ) {
                     let phase = (state.frame as f32) * 2.3 + (p as f32) * 1.1;
                     Vec3::new(phase.sin() * 0.026, 0.0, phase.cos() * 0.018)

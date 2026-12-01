@@ -104,7 +104,8 @@ impl DiagnosticsOverlayData<'_> {
         let p2_hitstun = match p2.state {
             kairos_sim::FighterState::Hitstun { remaining }
             | kairos_sim::FighterState::Blockstun { remaining }
-            | kairos_sim::FighterState::GuardBreak { remaining } => remaining,
+            | kairos_sim::FighterState::GuardBreak { remaining }
+            | kairos_sim::FighterState::Knockdown { remaining } => remaining,
             _ => 0,
         };
         let f2f = |v: kairos_math::Fix| (v.to_bits() as f32) / 65536.0;

@@ -111,7 +111,8 @@ impl TrainingState {
                 .unwrap_or(0),
             FighterState::Hitstun { remaining }
             | FighterState::Blockstun { remaining }
-            | FighterState::GuardBreak { remaining } => remaining as i32,
+            | FighterState::GuardBreak { remaining }
+            | FighterState::Knockdown { remaining } => remaining as i32,
             _ => 0,
         }
     }
@@ -498,6 +499,11 @@ fn format_fighter_state(fs: FighterState, locale: Locale, i18n: &I18n) -> String
         FighterState::GuardBreak { remaining } => i18n.format(
             locale,
             "training.state_guard_break",
+            &[("rem", &remaining.to_string())],
+        ),
+        FighterState::Knockdown { remaining } => i18n.format(
+            locale,
+            "training.state_knockdown",
             &[("rem", &remaining.to_string())],
         ),
     }

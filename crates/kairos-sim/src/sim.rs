@@ -4,10 +4,11 @@ use crate::SimConfig;
 use crate::input::{CleanInput, RawInput};
 use crate::script::{NoopScriptHost, SimHook, SimScriptHost};
 use crate::state::{
-    Fighter, FighterMatchStats, FighterMoveSet, FighterSimStats, FighterState, GameState,
-    KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KairosCancelKind, MAX_KAIROS_METER,
-    MAX_PROJECTILES, MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase,
-    SimEventKind, SimEventQueue, SimMoveData, TriggerContext,
+    COMBO_DECAY_KNOCKDOWN_LIMIT, Fighter, FighterMatchStats, FighterMoveSet, FighterSimStats,
+    FighterState, GameState, KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KNOCKDOWN_FRAMES,
+    KairosCancelKind, MAX_COMBO_HITS_BEFORE_KNOCKDOWN, MAX_KAIROS_METER, MAX_PROJECTILES,
+    MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase, SimEventKind,
+    SimEventQueue, SimMoveData, TriggerContext, WAKEUP_INVULN_FRAMES,
 };
 
 const ENGAGEMENT_RADIUS: Fix = Fix::lit("3.25");
@@ -289,9 +290,14 @@ impl GameState {
             }
         }
 
-        // Reset active combo streak cleanly once defender leaves Hitstun.
+        // Reset active combo streak & decay cleanly once defender leaves Hitstun / Knockdown.
         for p in 0..2 {
-            if !matches!(self.fighters[p].state, FighterState::Hitstun { .. }) {
+            if !matches!(
+                self.fighters[p].state,
+                FighterState::Hitstun { .. } | FighterState::Knockdown { .. }
+            ) {
+                self.fighters[p].combo_hits_taken = 0;
+                self.fighters[p].combo_decay_accum = Fix::ZERO;
                 self.match_stats[1 - p].current_combo = 0;
             }
         }
@@ -556,7 +562,8 @@ impl GameState {
                 | FighterState::Dodge { .. }
                 | FighterState::Hitstun { .. }
                 | FighterState::Blockstun { .. }
-                | FighterState::GuardBreak { .. } => {
+                | FighterState::GuardBreak { .. }
+                | FighterState::Knockdown { .. } => {
                     f.tracking_locked = false;
                 }
                 FighterState::Attack {
@@ -609,6 +616,9 @@ impl GameState {
 
             if !matches!(f.state, FighterState::Dash { .. }) {
                 f.dash_cooldown_frames = f.dash_cooldown_frames.saturating_sub(1);
+            }
+            if !matches!(f.state, FighterState::Knockdown { .. }) {
+                f.wakeup_invuln_frames = f.wakeup_invuln_frames.saturating_sub(1);
             }
 
             if !matches!(
@@ -795,6 +805,24 @@ impl GameState {
                             remaining: remaining - 1,
                         };
                         step_air_gravity_only(f, &stats);
+                        return;
+                    }
+                }
+                FighterState::Knockdown { remaining } => {
+                    if f.grounded {
+                        decay_ground_slide(f, stats.run_speed * Fix::lit("0.45"));
+                    }
+                    step_air_gravity_only(f, &stats);
+                    if remaining == 0 && f.grounded {
+                        f.state = FighterState::Idle;
+                        f.wakeup_invuln_frames = WAKEUP_INVULN_FRAMES;
+                        f.combo_hits_taken = 0;
+                        f.combo_decay_accum = Fix::ZERO;
+                        finish_action_early = true;
+                    } else {
+                        f.state = FighterState::Knockdown {
+                            remaining: remaining.saturating_sub(1),
+                        };
                         return;
                     }
                 }
@@ -1695,16 +1723,71 @@ impl GameState {
             }
             strike.pushback_on_block
         } else {
-            let def = &mut self.fighters[def_idx];
-            def.hp = (def.hp - strike.damage).max(0);
-            if strike.launch_vel_y > Fix::ZERO {
-                def.vel.y = strike.launch_vel_y;
-                def.grounded = false;
-            }
-            def.guard_frames = 0;
-            def.state = FighterState::Hitstun {
-                remaining: strike.hitstun_frames,
+            let (prorated_damage, scaled_pushback, forced_kd) = {
+                let def = &mut self.fighters[def_idx];
+                def.combo_hits_taken = def.combo_hits_taken.saturating_add(1);
+                let decay_step = Fix::lit("0.12")
+                    + if !def.grounded {
+                        Fix::lit("0.04")
+                    } else {
+                        Fix::ZERO
+                    };
+                def.combo_decay_accum += decay_step;
+
+                let hits = def.combo_hits_taken;
+                let decay_steps = hits.saturating_sub(2) as i32;
+                let dmg_scale = (Fix::ONE - Fix::lit("0.10") * Fix::from_num(decay_steps))
+                    .max(Fix::lit("0.20"));
+                let min_dmg = (strike.damage / 5).max(1);
+                let prorated_damage = if strike.damage > 0 {
+                    ((Fix::from_num(strike.damage) * dmg_scale).to_num::<i32>()).max(min_dmg)
+                } else {
+                    0
+                };
+
+                let stun_scale = (Fix::ONE - Fix::lit("0.08") * Fix::from_num(decay_steps))
+                    .max(Fix::lit("0.35"));
+                let scaled_hitstun = if decay_steps > 0 {
+                    ((Fix::from_num(strike.hitstun_frames as i32) * stun_scale).to_num::<i32>())
+                        .max(4) as u16
+                } else {
+                    strike.hitstun_frames
+                };
+
+                let push_scale = Fix::ONE + Fix::lit("0.14") * Fix::from_num(decay_steps);
+                let base_push = if decay_steps > 0 {
+                    strike.pushback_on_hit.max(Fix::lit("0.18"))
+                } else {
+                    strike.pushback_on_hit
+                };
+                let mut scaled_pushback = base_push * push_scale;
+
+                def.hp = (def.hp - prorated_damage).max(0);
+                if strike.launch_vel_y > Fix::ZERO {
+                    let launch_scale = (Fix::ONE
+                        - Fix::lit("0.12") * Fix::from_num(decay_steps.min(6)))
+                    .max(Fix::lit("0.30"));
+                    def.vel.y = strike.launch_vel_y * launch_scale;
+                    def.grounded = false;
+                }
+                def.guard_frames = 0;
+
+                let forced_kd = hits >= MAX_COMBO_HITS_BEFORE_KNOCKDOWN
+                    || def.combo_decay_accum >= COMBO_DECAY_KNOCKDOWN_LIMIT;
+                if forced_kd {
+                    def.state = FighterState::Knockdown {
+                        remaining: KNOCKDOWN_FRAMES,
+                    };
+                    def.vel.y = def.vel.y.min(Fix::lit("0.08"));
+                    scaled_pushback = scaled_pushback.max(Fix::lit("0.65"));
+                } else {
+                    def.state = FighterState::Hitstun {
+                        remaining: scaled_hitstun,
+                    };
+                }
+                (prorated_damage, scaled_pushback, forced_kd)
             };
+            let _ = forced_kd;
             let atk_stats = &mut self.match_stats[atk_idx];
             atk_stats.current_combo = atk_stats.current_combo.saturating_add(1);
             atk_stats.max_combo = atk_stats.max_combo.max(atk_stats.current_combo);
@@ -1714,11 +1797,11 @@ impl GameState {
                     attacker: atk_idx as u8,
                     defender: def_idx as u8,
                     move_id: strike.move_id,
-                    damage: strike.damage,
+                    damage: prorated_damage,
                 },
                 strike.contact_point,
             );
-            strike.pushback_on_hit
+            scaled_pushback
         };
 
         self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
@@ -1941,7 +2024,12 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
     if f.grounded && f.vel.y <= Fix::ZERO {
         return;
     }
-    f.vel.y -= stats.gravity;
+    let grav_scale = if f.combo_hits_taken >= 2 {
+        Fix::ONE + Fix::lit("0.15") * Fix::from_num((f.combo_hits_taken - 1).min(10) as i32)
+    } else {
+        Fix::ONE
+    };
+    f.vel.y -= stats.gravity * grav_scale;
     f.pos += f.vel;
     if f.pos.y <= Fix::ZERO {
         f.pos.y = Fix::ZERO;

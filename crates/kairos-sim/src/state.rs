@@ -26,6 +26,14 @@ pub const KAIROS_CANCEL_COST_MAIN: i32 = 50;
 pub const KAIROS_CANCEL_COST_STEP: i32 = 25;
 /// Fresh guard activation window (in frames) granting a risk-free Perfect Parry.
 pub const PERFECT_PARRY_WINDOW_FRAMES: u16 = 5;
+/// Maximum consecutive unblocked hits before forced hard knockdown ends the combo.
+pub const MAX_COMBO_HITS_BEFORE_KNOCKDOWN: u16 = 10;
+/// Maximum fixed-point combo decay accumulation before forced hard knockdown.
+pub const COMBO_DECAY_KNOCKDOWN_LIMIT: Fix = Fix::lit("1.20");
+/// Frames a knocked-down fighter remains grounded/unable to act before rising.
+pub const KNOCKDOWN_FRAMES: u16 = 26;
+/// Wakeup invulnerability frames granted upon rising cleanly from hard knockdown.
+pub const WAKEUP_INVULN_FRAMES: u16 = 12;
 
 /// Contextual flavor of the universal Kairós Cancel button.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -288,6 +296,9 @@ pub enum FighterState {
     GuardBreak {
         remaining: u16,
     },
+    Knockdown {
+        remaining: u16,
+    },
 }
 
 impl FighterState {
@@ -347,6 +358,10 @@ impl FighterState {
                 hasher.update(&[9u8]);
                 hasher.update(&remaining.to_le_bytes());
             }
+            Self::Knockdown { remaining } => {
+                hasher.update(&[10u8]);
+                hasher.update(&remaining.to_le_bytes());
+            }
         }
     }
 }
@@ -367,6 +382,9 @@ pub struct Fighter {
     pub grounded: bool,
     pub air_dashes_used: u8,
     pub dash_cooldown_frames: u16,
+    pub combo_hits_taken: u16,
+    pub combo_decay_accum: Fix,
+    pub wakeup_invuln_frames: u16,
     pub state: FighterState,
     pub tracking_locked: bool,
     pub input_buffer: InputBuffer,
@@ -389,6 +407,9 @@ impl Fighter {
             grounded: true,
             air_dashes_used: 0,
             dash_cooldown_frames: 0,
+            combo_hits_taken: 0,
+            combo_decay_accum: Fix::ZERO,
+            wakeup_invuln_frames: 0,
             state: FighterState::Idle,
             tracking_locked: false,
             input_buffer: InputBuffer::new(),
@@ -398,6 +419,9 @@ impl Fighter {
 
     #[inline]
     pub fn is_invulnerable(&self, stats: &FighterSimStats) -> bool {
+        if self.wakeup_invuln_frames > 0 || matches!(self.state, FighterState::Knockdown { .. }) {
+            return true;
+        }
         match self.state {
             FighterState::Dodge { elapsed, .. } => elapsed < stats.dodge_invuln_frames,
             FighterState::Dash {
@@ -469,6 +493,9 @@ impl Fighter {
         hasher.update(&self.kairos_meter.to_le_bytes());
         hasher.update(&[self.grounded as u8, self.air_dashes_used]);
         hasher.update(&self.dash_cooldown_frames.to_le_bytes());
+        hasher.update(&self.combo_hits_taken.to_le_bytes());
+        hasher.update(&self.combo_decay_accum.to_bits().to_le_bytes());
+        hasher.update(&self.wakeup_invuln_frames.to_le_bytes());
         self.state.hash_into(hasher);
         hasher.update(&[self.tracking_locked as u8]);
         self.input_buffer.hash_into(hasher);

@@ -719,7 +719,9 @@ impl SkinnedModelAsset {
 
         let base_color = if self.has_material_colors {
             match (player_idx, fighter.state) {
-                (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 0.56],
+                (_, FighterState::GuardBreak { .. }) | (_, FighterState::Knockdown { .. }) => {
+                    [1.0, 0.20, 0.38, 0.56]
+                }
                 (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 0.48],
                 (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => {
                     [0.95, 0.80, 0.22, 0.38]
@@ -730,7 +732,9 @@ impl SkinnedModelAsset {
             }
         } else {
             match (player_idx, fighter.state) {
-                (_, FighterState::GuardBreak { .. }) => [1.0, 0.20, 0.38, 1.0],
+                (_, FighterState::GuardBreak { .. }) | (_, FighterState::Knockdown { .. }) => {
+                    [1.0, 0.20, 0.38, 1.0]
+                }
                 (_, FighterState::Hitstun { .. }) => [1.0, 0.42, 0.25, 1.0],
                 (_, FighterState::Blockstun { .. }) | (_, FighterState::Guard) => {
                     [0.95, 0.80, 0.22, 1.0]
@@ -842,6 +846,14 @@ impl SkinnedModelAsset {
             FighterState::Hitstun { remaining } => ("hitstun", remaining as f32 / 60.0, true),
             FighterState::Blockstun { remaining } => ("blockstun", remaining as f32 / 60.0, true),
             FighterState::GuardBreak { remaining } => ("guard_break", remaining as f32 / 60.0, true),
+            FighterState::Knockdown { remaining } => {
+                let track = if self.animations.contains_key("knockdown") {
+                    "knockdown"
+                } else {
+                    "hitstun"
+                };
+                (track, remaining as f32 / 60.0, false)
+            }
         }
     }
 
@@ -1191,6 +1203,7 @@ pub fn fallback_anim_track_name(fighter: &Fighter, cfg: &SimConfig, player_idx: 
         FighterState::Hitstun { .. } => "hitstun".to_owned(),
         FighterState::Blockstun { .. } => "blockstun".to_owned(),
         FighterState::GuardBreak { .. } => "guard_break".to_owned(),
+        FighterState::Knockdown { .. } => "knockdown".to_owned(),
     }
 }
 
