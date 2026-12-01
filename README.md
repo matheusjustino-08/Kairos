@@ -2,17 +2,17 @@
 
 > **360° Arena Freedom · Fixed-Point `I48F16` Determinism · Ultra-Moddable (`TOML` + `ModVfs` + Stateless `wasmi`) · WebRTC P2P Rollback (`GGRS` + `Matchbox`)**
 
-**KAIROS** is a purpose-built **3D Arena Fighter** engine written in **Rust (`Edition 2024`)**. It pairs 360° spatial combat, camera-relative movement, aerial drift, stamina-gated homing dashes, guard pressure, and 3D projectiles with strict fixed-point determinism (`I48F16`), P2P rollback netcode, a Swiss-Brutalist UI + Cel-Shaded/Toon rendering pipeline, and data-first modding.
+**KAIROS** is an open-architecture **3D Rollback Arena Fighter** written in **Rust (`Edition 2024`)** — designed so players can bring their own rigged characters to the arena, fight solo/co-op/online, watch **CPU vs CPU** exhibitions, or run **4/8-fighter Tournaments**. It pairs 360° spatial combat, anti-infinite combo scaling, `I48F16` fixed-point determinism, P2P rollback + 16-player Arcade Lobbies, Neo-Tactical Cel-Shaded/Toon visuals, and data-first modding for characters, soundtracks, and combat VFX.
 
 ---
 
 ## Core Architectural Laws
 
-1. **Zero Floating-Point in Simulation:** `kairos-math` and `kairos-sim` contain zero `f32`, `f64`, `std::time`, `HashMap`, or non-deterministic RNG. All 360° movement, **Snap-Step** dashes (`12–16f`), melee magnetism + **Per-Hit Lunge**, **Posture** (*Stagger*) + 5-frame **Perfect Parry**, universal **Kairós Cancel** (Offensive / Defensive / Neutral), air physics, projectiles, and `Capsule3D` swept collisions run in fixed-point `I48F16` at a locked **60 Hz** tick rate.
-2. **Decoupled Render & Procedural Audio:** Rendering (`kairos-render`) runs at `60`, `120`, `144`, or `Unlimited` FPS with `VSync` toggle, an **Armored Core VI** hybrid camera (continuous 360° mouse orbit + smooth duel framing lock-on), `70ms` skeletal pose-to-pose `slerp` crossfading, multi-band Cel-Shading, inverted-hull Toon outlines, Bayer proximity dithering, **Impact Frames** & geometric 3D VFX (`PerfectParry`, `KairosCancel`), and native procedural SFX synthesis (`cpal`, zero external `.wav`/`.ogg` files) triggered exclusively by deduplicated `SimEvent`s without touching `GameState`.
+1. **Zero Floating-Point in Simulation:** `kairos-math` and `kairos-sim` contain zero `f32`, `f64`, `std::time`, `HashMap`, or non-deterministic RNG. All 360° movement, **Snap-Step** dashes (`12–16f`, max 1 air-dash per jump), melee magnetism + **Per-Hit Lunge**, **Posture** (*Stagger*) + 5-frame **Perfect Parry**, universal **Kairós Cancel**, **Anti-Infinite Combo Decay** (hitstun decay, gravity scaling, 20% proration floor, and forced Knockdown + 12f wakeup invuln), projectiles, and `Capsule3D` swept collisions run in fixed-point `I48F16` at a locked **60 Hz** tick rate.
+2. **Decoupled Render & Hybrid ModVfs Audio:** Rendering (`kairos-render`) runs at `60`, `120`, `144`, or `Unlimited` FPS with `VSync`, damped soft lock-on / anti-cross-up camera, `70ms` skeletal pose crossfading, Cel-Shading, Toon outlines, **Impact Frames** & geometric 3D VFX (`vfx.toml`), and a hybrid `cpal` audio engine decoding real CC0 `.ogg` / `.wav` SFX (`sfx.toml`) and looping BGM (`audio/soundtrack.toml`) through `ModVfs` with in-memory procedural synth fallback.
 3. **Flat Rollback-Safe State:** `GameState` is `Clone`-able without heap pointers; mod runtime state lives inside fixed `custom_data: [u8; 4096]` per fighter.
-4. **Logic Mods vs. Client Presentation:** Only deterministic gameplay mods (`type = "logic"`, excluding `locales/`, `profile.toml`, `visuals.toml`, `settings.toml`, and `controls.toml`) contribute to the pre-match **BLAKE3 handshake** in `kairos-net`.
-5. **Full Internationalization (`en`, `pt-BR`, `es`):** All user-facing text in the engine (`locales/`), mods (`mods/*/locales/`), and landing site (`site/src/locales/`) supports English, Brazilian Portuguese, and Spanish with automatic `en` fallback.
+4. **Logic Mods vs. Client Presentation:** Only deterministic gameplay mods (`type = "logic"`, excluding `locales/`, `audio/`, `profile.toml`, `visuals.toml`, `anim_map.toml`, `sfx.toml`, `soundtrack.toml`, `vfx.toml`, `settings.toml`, and `controls.toml`) contribute to the pre-match **BLAKE3 handshake** in `kairos-net`.
+5. **Full Internationalization (`en`, `pt-BR`, `es`):** All user-facing text in the engine (`locales/`), Launcher (`launcher/`), mods (`mods/*/locales/`), and site (`site/src/locales/`) supports English, Brazilian Portuguese, and Spanish with automatic `en` fallback.
 
 ---
 
@@ -37,7 +37,9 @@ Two balanced archetypes ship in [`mods/base/`](mods/base) using real CC0 3D huma
 
 - **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Armored tactical fighter (`Knight.glb`) with ranged kinetic blasts (`energy_blast`), solid guard integrity, and clean dash-cancels.
 - **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Dual-knife close-range specialist (`Rogue_Hooded.glb`) built around 5-frame starters, high-momentum dash chains, dive kicks, and upward combo launchers.
-- **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Local Versus** Best-of-3 (99s timer, 25% Kairós carryover between rounds, dramatic KO slow-mo/zoom/Impact Frames, and Victory Summary + Rematch), **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P** (`F4`), and **Replays** (`F3`).
+- **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Watch Mode (`CPU vs CPU`)** with Broadcast/Shoulder camera switching (`1`/`2`/`3`), **Tournament Mode (`4` or `8` fighters)** single-elimination brackets mixing Human & CPU slots, **Local Versus** Best-of-3, **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P & 16p Arcade** (`F4`), and **Replays** (`F3`).
+- **Official Mod Examples Included (`mods/` & `.kpack` downloads):** [`mods/template/`](mods/template), [`mods/examples/soundtrack_example/`](mods/examples/soundtrack_example), and [`mods/examples/vfx_sfx_example/`](mods/examples/vfx_sfx_example) — also available as packed `.kpack` files in `site/public/downloads/examples/`.
+- **Zero-Cost (`R$ 0`) Deploy & Launch Playbook:** Step-by-step hosting automation for GitHub Pages / Cloudflare R2 / Render / Fly.io / GitHub Releases in [`docs/DEPLOY_FREE_GUIDE.md`](docs/DEPLOY_FREE_GUIDE.md) and [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md).
 
 ---
 

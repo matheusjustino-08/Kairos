@@ -9,22 +9,27 @@
 
 ## Logic Mods vs. Cosmetic Mods (Online Handshake BLAKE3)
 - **`type = "logic"`:** Altera simulação (`stats.toml`, `arena.toml`, `moves/*.toml`, `baked_motion.bin`, `scripts/*.wasm`). Entra obrigatoriamente no hash BLAKE3 verificado entre P1 e P2 antes da partida P2P.
-- **`type = "cosmetic"`:** Altera apenas áudio, texturas ou visuais compatíveis de cliente. É ignorado no hash do handshake BLAKE3 para permitir customização visual online sem causar dessincronização ou incompatibilidade falsa.
-- **Traduções, Apresentação e Configurações Visuais/Locais (`locales/*.toml`, `profile.toml`, `visuals.toml`, `anim_map.toml`, `settings.toml`, `controls.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes joguem juntos normalmente e personalizações visuais/controles/shaders/aliases (`archetype`, `accent_color`, `cel_bands`, `filter_preset`, `model.glb`, sensibilidade de mouse) não afetem o determinismo nem o rollback (o Root Motion lógico validado entra via `baked_motion.bin`).
+- **`type = "cosmetic"`:** Altera apenas áudio, texturas, trilhas sonoras, partículas ou visuais compatíveis de cliente. É ignorado no hash do handshake BLAKE3 para permitir customização online sem causar dessincronização ou incompatibilidade falsa.
+- **Traduções, Áudio, VFX e Configurações Visuais/Locais (`locales/*.toml`, `audio/**`, `sfx.toml`, `soundtrack.toml`, `vfx.toml`, `profile.toml`, `visuals.toml`, `anim_map.toml`, `settings.toml`, `controls.toml`):** Ignorados no handshake BLAKE3 para que jogadores em idiomas diferentes, com trilhas musicais próprias ou partículas customizadas joguem juntos normalmente no rollback P2P (o Root Motion lógico validado entra exclusivamente via `baked_motion.bin`).
 
 ## Anatomia de um Mod
 ```text
 mods/<id_do_mod>/
-├── manifest.toml                 # id, version, mod_api = 1, dependencies, priority, type (logic|cosmetic)
-├── arena.toml                    # Polígono 2D convexo, spawns e propriedades de aresta (wall_splat|ring_out|wall_break)
-├── visuals.toml                  # Opcional: contorno Toon, Cel-Shading (bandas/rim/sombra) e filter_preset — cliente
+├── manifest.toml | mod.toml      # id, version, mod_api = 1, dependencies, priority, type (logic|cosmetic)
+├── arena.toml                    # Polígono 2D convexo, spawns e propriedades de aresta (logic)
+├── visuals.toml                  # Opcional: contorno Toon, Cel-Shading e filter_preset (cosmetic)
+├── soundtrack.toml               # ou audio/soundtrack.toml: menu, fighter_select, battle, victory, fighter_themes (cosmetic)
+├── sfx.toml                      # Opcional: sobrescrita de eventos SFX (.ogg/.wav via ModVfs, gain, pitch) (cosmetic)
+├── vfx.toml                      # Opcional: cores hex, formas (ring|diamond|cross|starburst), scale, Impact Frames (cosmetic)
+├── audio/**                      # Opcional: faixas .ogg (Vorbis) e .wav em stereo/mono (decodificado p/ 44.1 kHz)
 ├── locales/*.toml                # Opcional: en.toml, pt-BR.toml, es.toml (nomes, títulos, bios e descrições)
-├── CREDITS.md                    # Créditos de assets terceiros (ex: KayKit CC0 no /mods/base/)
+├── CREDITS.md                    # Créditos de assets terceiros (ex: KayKit / Kenney / OpenGameArt CC0)
 ├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
 │   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas
 │   ├── profile.toml              # Opcional: archetype, accent_color, portrait, ratings (1..=5) — somente UI
-│   ├── anim_map.toml             # Opcional: aliases, target_height, yaw_offset_deg, attachments — cosmético/rotação
-│   ├── locales/*.toml            # Opcional por lutador: [fighter] (name, title, bio) + [moves.<id>] (name, description)
+│   ├── anim_map.toml             # Opcional: aliases, target_height_m, facing_offset_deg, attachments — cosmético
+│   ├── sfx.toml / vfx.toml       # Opcional por lutador: sobrescreve global via effective_{sfx,vfx}_for()
+│   ├── locales/*.toml            # Opcional por lutador: [fighter] (name, title, bio) + [moves.<id>]
 │   ├── triggers.toml             # Tabela declarativa de gatilhos (button, context, move_id, from_move, priority)
 │   ├── model.glb                 # Malha 3D, esqueleto, texturas PBR, animações
 │   ├── baked_motion.bin          # Gerado pelo Asset Baker: Root Motion em ponto fixo I48F16 (60Hz)
@@ -41,6 +46,7 @@ mods/<id_do_mod>/
 ## VFS, Patching Granular, Validação (`validate-mod`), Sandbox & Documentação (`mdBook`)
 - Mods carregam em ordem de prioridade `(priority, id)` via `ModVfs` após validar `mod_api = 1` e dependências (com detecção de ciclos e erros estruturados mapeados para chaves i18n).
 - Tabelas TOML são mescladas recursivamente entre camadas: um mod de balanceamento pode sobrescrever apenas 1 golpe (`fighters/kuro/moves/jab.toml`) ou 1 propriedade (`damage = 70`) sem duplicar o lutador inteiro.
-- **Validação & Segurança (`validate-mod` + `downloader.rs`):** Execute `cargo run -j 2 -p kairos-mod --bin validate-mod -- <pasta_ou_kpack> --json` para auditar `mod_api = 1`, `<= 30.000` triângulos, proteção anti *zip-slip* (travessia `..`, caminhos absolutos) e gerar os hashes BLAKE3 lógico e do pacote. Downloads no Lobby ou Launcher verificam BLAKE3 antes de extrair para `mods/downloaded/<mod_id>/`.
+- **Validação & Empacotamento (`validate-mod --pack` + `downloader.rs`):** Execute `cargo run -j 2 -p kairos-mod --bin validate-mod -- <pasta> --pack dist/<mod>.kpack --json` para auditar `mod_api = 1`, `<= 30.000` triângulos, proteção anti *zip-slip* e gerar o arquivo `.kpack` + hashes BLAKE3 lógico e do pacote. Downloads no Lobby ou Launcher verificam BLAKE3 antes de extrair para `mods/downloaded/<mod_id>/`.
+- **Mods de Exemplo Oficiais:** [`mods/template/`](../mods/template), [`mods/examples/soundtrack_example/`](../mods/examples/soundtrack_example) e [`mods/examples/vfx_sfx_example/`](../mods/examples/vfx_sfx_example) estão disponíveis também em `.kpack` em `site/public/downloads/examples/`.
 - **Perfis & Protocolo `kairos://`:** Perfis salvos em `mods/profiles/*.toml` são selecionados via `--profile <nome>` ou pelo **Launcher Tauri v2**; links `kairos://join/<SALA>` e `kairos://mod/<MOD_ID>` permitem entrada direta em salas e instalação verificada de mods.
-- Guia completo de modding disponível em `docs/book/` e lutador de referência comentado em `mods/template/`.
+- Guia completo de modding disponível em `docs/book/`, lutador comentado em `mods/template/` e guia de publicação `R$ 0` em [`docs/DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md).

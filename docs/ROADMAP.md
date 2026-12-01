@@ -30,9 +30,13 @@
 - [x] Empacotamento portátil v1.0 (`tools/package_release.ps1` / `.sh` gerando `dist/kairos-v1.0-{windows,linux}`), CI no GitHub Actions (`.github/workflows/ci.yml`) e site (`site/`) sincronizado.
 - [ ] Distribuição externa em **itch.io** / GitHub Releases (artefatos locais `dist/` prontos; publicação requer conta/tag externa).
 
-## Fase 4: Ecossistema Completo (Concluída em Código — KAIROS v1.0)
-- [x] Launcher próprio em **Tauri v2** (`launcher/`, estética *Swiss-Brutalist* em Rust + TypeScript, perfis de modpack com hash BLAKE3 ao vivo, botão **JOGAR**, atalho `import-fighter`, aba Mod Hub, protocolo `kairos://` e verificador de `latest.json`).
-- [x] Hub de Mods no site (`site/` `/mods` e `/[locale]/mods` com adaptador Cloudflare R2 S3 SigV4 `site/src/lib/r2.ts` + CLI `validate-mod` em `kairos-mod` + modal de download automático em sandbox anti *zip-slip* + validação BLAKE3 antes de montar no `ModVfs`).
+## Fase 4: Ecossistema Completo (Concluída — KAIROS v1.0)
+- [x] Sistema anti-combo infinito em `I48F16` (*Hitstun Decay*, *Gravity Scaling*, *Proration* com piso 20% e *Knockdown* forçado + *wakeup invuln* de 12f).
+- [x] Motor de áudio híbrido `.ogg`/`.wav` + BGM contínuo via `ModVfs` (`hound` + `lewton`), VFX/SFX data-driven (`soundtrack.toml`, `sfx.toml`, `vfx.toml`), assets reais CC0 e 3 mods exemplo empacotáveis em `.kpack`.
+- [x] Modos **Assistir (`CPU vs CPU`)** e **Torneio (`4` ou `8` lutadores)** + redesign **Neo-Tactical Kinetic** unificado no Jogo, Site e Launcher.
+- [x] Launcher próprio em **Tauri v2** (`launcher/`, estética *Neo-Tactical* em Rust + TypeScript, perfis de modpack com hash BLAKE3 ao vivo, barra de progresso, filtros BGM/SFX+VFX, botão **JOGAR**, atalho `import-fighter`, aba Mod Hub, protocolo `kairos://` e verificador de `latest.json`).
+- [x] Hub de Mods no site (`site/` `/mods` e `/[locale]/mods` com adaptador Cloudflare R2 S3 SigV4 `site/src/lib/r2.ts` + CLI `validate-mod --pack` em `kairos-mod` + modal de download automático em sandbox anti *zip-slip* + validação BLAKE3 antes de montar no `ModVfs`).
 - [x] Fallback TURN (`coturn` configurável + `deploy/coturn.conf.example`), Salas de Fliperama (8–16 jogadores com fila *Winner-Stays* e rotação determinística em `kairos-signal`/`kairos-net`) e Modo Espectador determinístico (`SpectatorSession`, `CameraMode::Broadcast`, hotkeys `1`/`2`/`3`/`Esc`, testado em loopback BLAKE3 300f).
+- [x] Automação de Infraestrutura `R$ 0` (`deploy/signal/{Dockerfile,render.yaml,fly.toml}`, `deploy/r2/publish_mod.*`, `.github/workflows/{release,deploy-site}.yml`, `docs/DEPLOY_FREE_GUIDE.md` e `docs/LAUNCH_KIT.md`).
 
-> **Nota Operacional (Infraestrutura Externa):** Todo o código das Fases 1–4 está implementado e verificado por testes automatizados. Subir `coturn` em VPS pública, bucket real no Cloudflare R2, site em Pages/CDN e uploads públicos em GitHub Releases/itch.io depende apenas de credenciais e provisionamento externo (documentados em `deploy/` e `docs/AGENT_LOG.md`).
+> **Nota Operacional (Infraestrutura Externa):** Todo o código e as automações das Fases 1–4 estão implementados e verificados por testes automatizados. Subir o serviço no Render/Fly/Cloudflare R2 e disparar uma tag `v1.0.0` segue o passo a passo de [`docs/DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md).

@@ -361,3 +361,45 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **`coturn` (TURN Fallback):** Instale `coturn` em uma VPS Ubuntu com IP público, copie `deploy/coturn.conf.example` para `/etc/turnserver.conf`, substitua `realm`, `user=` e `external-ip`, libere `3478/udp+tcp` e faixa relay UDP no firewall e exporte `KAIROS_TURN_URLS`, `KAIROS_TURN_USER` e `KAIROS_TURN_PASS` nos clientes (ou `[network]` em `settings.toml`).
   - **Cloudflare R2 (`Mod Hub`):** Crie um bucket no R2, publique um domínio customizado/público (`R2_PUBLIC_BASE_URL`), gere chaves S3 API (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`), valide cada pacote com `validate-mod <pasta> --json`, faça upload dos `.kpack` e atualize `site/public/mods-index.json` antes do deploy estático do diretório `site/out/`.
   - **GitHub Releases + Auto-Updater:** Crie uma tag `v1.0.0`, anexe `dist/kairos-v1.0-windows.zip`, `dist/kairos-v1.0-linux.tar.gz` e os instaladores gerados por `cargo tauri build` em `launcher/`, e publique um `latest.json` baseado em `deploy/latest.json.example` com os hashes SHA-256 e assinaturas reais.
+
+
+---
+
+## [2026-12-01] — Prompt 14: Combate Anti-Infinito, Áudio/VFX CC0 Ultra-Moddáveis, CPU vs CPU, Torneios 4/8, Redesign Neo-Tactical & Infra R$ 0
+
+### 1. O que foi feito
+
+1. **Sistema Anti-Combo Infinito determinístico (`kairos-sim`, commit `cf55376`):**
+   - Adicionados ao `Fighter` e incluídos no hash BLAKE3: `combo_hits_taken: u16`, `combo_decay_accum: Fix`, `wakeup_invuln_frames: u16` e o estado `FighterState::Knockdown { remaining: u16 }`.
+   - Implementados em ponto fixo `I48F16`: *Hitstun Decay* (`-8%` por golpe a partir do 3º hit, piso de `35%` e mínimo `4` frames), *Damage Proration* (piso `20%`), escalonamento de *pushback* horizontal (`+14%` por hit), *Gravity Scaling* aéreo (`+15%` por acerto aéreo) e *Hard Knockdown* forçado ao atingir `combo_hits_taken >= 10` ou teto `1.20` de decaimento, seguido de `12` frames de invulnerabilidade de levantamento (*wakeup invuln*).
+2. **Áudio Real CC0 + BGM em Loop + VFX/SFX Data-Driven + 3 Mods de Exemplo (`kairos-mod`, `kairos-net`, `kairos-render`, `kairos-app`, commit `e41b486`):**
+   - Baixados 12 SFX CC0 reais da Kenney (`.ogg`/`.wav` em `mods/base/audio/sfx/`) e 2 faixas de trilha sonora CC0 em loop (`bgm_menu_01.ogg`, `bgm_arena_01.ogg`), mais faixas CC0 para os exemplos (`battle_theme_loop.ogg`, `alt_hit.ogg`, `alt_kairos_cancel.ogg`), tudo registrado em `CREDITS.md`.
+   - Adicionado `crates/kairos-mod/src/cosmetics.rs` (`SoundtrackConfig`, `SfxConfig`, `VfxConfig`) e exclusão explícita de `audio/`, `sfx.toml`, `soundtrack.toml` e `vfx.toml` tanto no `validate_entries` (`package.rs`) quanto no handshake P2P `compute_logic_mods_hash` (`kairos-net`), além de suporte a `--pack <arquivo.kpack>` em `validate-mod`.
+   - Evoluído `crates/kairos-app/src/audio.rs` com decodificador `.wav` (`hound`) e `.ogg` Vorbis (`lewton`) carregando via `ModVfs` (resampling para `44.1 kHz` mono), mixer contínuo em loop com *crossfade* suave (~`0,45s`) entre telas (`Menu`, `FighterSelect`, `Battle` com override por arena/lutador, `Victory`) e fallback automático para os sintetizadores procedurais.
+   - Evoluído `crates/kairos-render/src/vfx.rs` e `lib.rs` para aplicar `vfx.toml` (cores `#RRGGBB`, formas `ring | diamond | cross | starburst`, `scale`, `duration_scale` e `impact_frame_intensity`).
+   - Criados e empacotados em `.kpack` (`site/public/downloads/examples/`) os 3 mods exemplo oficiais: `template_fighter`, `soundtrack_example` e `vfx_sfx_example`, indexados no `site/public/mods-index.json`.
+3. **Posicionamento de Arena Aberta, Assistir (`CPU vs CPU`), Torneio 4/8 e Redesign Neo-Tactical (`kairos-app`, `site/`, `launcher/`, commits `6dfa6b7`, `e1ddcf6`, `2198317`):**
+   - Adicionado modo **Watch (`CPU vs CPU`)** com câmera Broadcast/Ombro (`1`/`2`/`3`/`Esc`) e modo **Torneio** (`crates/kairos-app/src/tournament.rs`) com chaves eliminatórias simples de `4` ou `8` lutadores misturando jogadores humanos e CPU com progressão automática até o Campeão.
+   - Aplicado o sistema visual **Neo-Tactical Kinetic** (`#0B0C0E` carbono, `#121418`/`#181B21` grafite, *hairlines* `#252932`, osso `#F4F5F6` e acento único `#FF4F17` Signal Orange) no menu do jogo (`ui_theme.rs`, `ui_widgets.rs`, `ui_screens.rs`), no `site/` (com pilares de Arena Aberta e seção de exemplos baixáveis) e no `launcher/` (barra de progresso linear, flash ao reordenar `ModVfs` e filtros `BGM` / `SFX & VFX`), com zero menções a engines concorrentes e 100% i18n (`en`, `pt-BR`, `es`).
+4. **Automação de Infraestrutura `R$ 0` & Kit de Lançamento (commit `eedb6f3`):**
+   - `kairos-signal` atualizado para ler `PORT` (além de `KAIROS_SIGNAL_ADDR`) e expor `/healthz` junto de `/health`.
+   - Criados `deploy/signal/{Dockerfile, render.yaml, fly.toml}`, `deploy/r2/publish_mod.{ps1, sh}`, `.github/workflows/{release.yml, deploy-site.yml}`, `docs/DEPLOY_FREE_GUIDE.md` (`pt-BR`) e `docs/LAUNCH_KIT.md`.
+
+### 2. Resultados medidos
+
+- **Suíte Workspace (`cargo test -j 2 --workspace`):** **128 testes passaram, 0 falhas, 0 ignorados, 0 warnings** (`kairos-app`: 25 lib + 2 `ggrs_synctest` + 9 `input_gameplay` + 6 `part1_game_feel_gate` + 1 `wasm_rollback` = **43**; `kairos-math`: **9**; `kairos-mod`: 23 lib + 2 `import_fighter` = **25**; `kairos-net`: 9 lib + 1 `spectator_loopback` + 2 `webrtc_loopback` = **12**; `kairos-render`: **13**; `kairos-signal`: **3**; `kairos-sim`: **23**).
+- **Launcher Backend (`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`):** **2/2 testes passaram, 0 falhas, 0 warnings**.
+- **Determinismo headless (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=121, blake3=f82ddcb8c6d178b72b6d3325cdb4927dc080874e5ac0604bfa1aae491f94c99b` (100% idêntico).
+- **Empacotamento e Hashes `validate-mod --pack --json`:**
+  - `mods/base`: `logic_blake3=5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58` (inalterado após adição dos áudios/configs CC0), `package_blake3=788fe959e12e83a382e70acfca1b6a1aa7f3442fe0162547413b979f95d7f626`, `valid=true`.
+  - `template_fighter.kpack` (`14 KB`): `logic_blake3=621b53c55708d3927b7218d5f56193f1b7e0a59f7eaec7d9d002fded1ad3a5d8`, `package_blake3=f525f514f2b6628e9cc7ac3ce0eb983f33903d8d83a7a120bd7ba0cc1e28084b`, `valid=true`.
+  - `soundtrack_example.kpack` (`2,38 MB`): `logic_file_count=0`, `logic_blake3=fc76f19a1dbab1f99ec0d5a79b2ba2045b61d507a3e24f52662663020a9c8d0b`, `package_blake3=50ee303d9d2fe4722403dbba0f1c29569ea9f6d6f7dadf211c7b76bb496298c8`, `valid=true`.
+  - `vfx_sfx_example.kpack` (`36 KB`): `logic_file_count=0`, `logic_blake3=fc76f19a1dbab1f99ec0d5a79b2ba2045b61d507a3e24f52662663020a9c8d0b`, `package_blake3=6f7c241f87b9677f60b8f52540735972886ffa05a0b6162f07bf8afafcb89adc`, `valid=true`.
+- **Auditoria de pureza determinística & palavra proibida:** zero usos de `f32`/`f64`/`HashMap`/`HashSet`/`std::time` em `kairos-math` e `kairos-sim`; zero ocorrências do termo proibido no repositório.
+- **Builds Web (`site/` & `launcher/`):** `npm --prefix site run typecheck` + `npm --prefix site run build` (**38/38 rotas estáticas SSG**) e `npm --prefix launcher run build` (`tsc --noEmit && vite build`, 183ms) passaram com código `0`.
+
+### 3. Opinião técnica honesta & Próximas refatorações recomendadas
+
+1. **Decodificação integral de BGM em memória vs. *Streaming*:** `AudioEngine::load_pack_audio` decodifica todas as faixas `.ogg` listadas em `soundtrack.toml` para `Vec<f32>` em `44.1 kHz` na troca de pack/luta. Para trilhas curtas (1–2 min) o uso de RAM é baixo (~10–20 MB), mas se um modpack adicionar dezenas de temas de 5+ minutos por personagem, será necessário migrar `BgmLayer` para *ring-buffer streaming* em thread separada.
+2. **Semeação do Modo Torneio:** O `TournamentState::generate` preenche chaves 4/8 ciclando automaticamente pelos lutadores instalados (excelente para o Core Pack de 2 lutadores), mas quando a comunidade instalar 10+ personagens, valerá adicionar seleção manual/arrastável de *slots* na tela `TournamentSetup`.
+3. **Cold-Start no Signaling Gratuito (`R$ 0`):** Tanto Render Free quanto Fly Scale-to-Zero hibernam o processo ociosamente (`~15–40s` no Render, `~2–4s` no Fly). Antes de lançar torneios públicos grandes, recomenda-se adicionar uma barra de estado *"Acordando servidor de sinalização..."* com retentativa exponencial no painel `F4` ou rodar na Oracle Cloud Always Free caso deseje latência zero de conexão inicial.
