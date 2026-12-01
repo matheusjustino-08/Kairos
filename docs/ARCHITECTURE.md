@@ -39,10 +39,17 @@ crates/
 - O jogador envia comandos relativos ao próprio `lock_dir/lock_right`, garantindo controle intuitivo para ambos os clientes sem afetar o determinismo do `GameState`.
 - No modo online (`online_visual_lock = true`), sobreposições de debug (*hitboxes*, *hurtboxes*, *pushbox*, editor e *frame data* ao vivo) são travadas como desligadas no código.
 
-## Rede & Replays (`kairos-net` + `kairos-signal`)
-- **Logic Mods vs. Cosmetic Mods:** O *handshake* BLAKE3 anterior à sessão `GGRS` inclui exclusivamente **Logic Mods** ordenados por prioridade (ignorando mods `cosmetic` e arquivos de idioma `locales/`). Divergência de hash aborta a conexão com erro i18n explícito.
+## Rede, Salas Arcade, TURN, Espectador & Replays (`kairos-net` + `kairos-signal`)
+- **Logic Mods vs. Cosmetic Mods:** O *handshake* BLAKE3 anterior à sessão `GGRS` inclui exclusivamente **Logic Mods** ordenados por prioridade (ignorando mods `cosmetic` e arquivos de idioma `locales/`). Divergência de hash dispara o modal de download automático em sandbox (`mods/downloaded/`) antes de entrar na sala.
+- **ICE / TURN Fallback (`coturn`):** Configurável via `settings.toml` (`[network]`) e variáveis `KAIROS_TURN_URLS`/`KAIROS_TURN_USER`/`KAIROS_TURN_PASS` com fallback automático para `deploy/coturn.conf.example`.
+- **Salas de Fliperama (8–16 jogadores):** `ArcadeLobbyState` em `kairos-signal` e `kairos-net` organiza fila *Winner-Stays*, próxima dupla, latência e lista de espectadores com rotação determinística.
+- **Modo Espectador Determinístico (`SpectatorSession`):** Recebe entradas confirmadas `[u16; 2]` em fluxo contínuo, reconstrói o `GameState` a 60 Hz com hash BLAKE3 idêntico ao dos jogadores (validado em teste E2E de 300 frames) e oferece câmera `CameraMode::Broadcast` com atalhos `1`/`2`/`3`/`Esc`.
 - **Replays `.krep` (`postcard`):** Armazenam `engine_version`, `mod_api_version`, `seed`, lista/hashes BLAKE3 de Logic Mods e inputs por frame `[u16; 2]`.
 - **Replay Takeover & Desync Report:** Reproduz o match determinístico com pausa, `-1f`/`+1f`, troca de câmera (`P1`, `P2`, `Free`), tomada de controle instantânea em qualquer frame (com retorno em 1 botão) e exportação em `reports/desync_<timestamp>/`.
+
+## Launcher Tauri v2, Hub de Mods R2 & Protocolo `kairos://` (`launcher/` + `site/`)
+- **`validate-mod` & Pacotes `.kpack`:** Valida `manifest.toml`, `mod_api = 1`, orçamento de `<= 30.000` triângulos por `.glb`, proteção anti *zip-slip* e emite o digest `logic_blake3` canônico consumido por `site/public/mods-index.json` e `site/src/lib/r2.ts`.
+- **Launcher (`launcher/` + `launcher/src-tauri/`):** Gerencia perfis de modpack (`mods/profiles/*.toml`) com cálculo BLAKE3 ao vivo, dispara `kairos-app --profile <nome> --lang <idioma> [--uri <kairos://...>]`, integra `import-fighter`, consome o Mod Hub e verifica `latest.json`.
 
 ## Internacionalização (`i18n`) & Presença Web (`site/`)
 - **Engine (`kairos-app`):** Catálogos externos em `/locales/{en,pt-BR,es}.toml` com fallback para `en`. Estritamente fora de `kairos-math` e `kairos-sim`.

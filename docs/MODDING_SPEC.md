@@ -38,7 +38,9 @@ mods/<id_do_mod>/
 - Ao importar `.glb`, o Baker extrai *Root Motion* a 60 Hz para ponto fixo `I48F16` (`baked_motion.bin`), garantindo determinismo absoluto entre máquinas e sistemas operacionais.
 - **Resource Budgets:** Aviso explícito no Baker e no Editor para malhas acima de 30.000 triângulos e limite configurável de ossos para sustentar 60 FPS estáveis no online.
 
-## VFS, Patching Granular & Documentação (`mdBook`)
+## VFS, Patching Granular, Validação (`validate-mod`), Sandbox & Documentação (`mdBook`)
 - Mods carregam em ordem de prioridade `(priority, id)` via `ModVfs` após validar `mod_api = 1` e dependências (com detecção de ciclos e erros estruturados mapeados para chaves i18n).
 - Tabelas TOML são mescladas recursivamente entre camadas: um mod de balanceamento pode sobrescrever apenas 1 golpe (`fighters/kuro/moves/jab.toml`) ou 1 propriedade (`damage = 70`) sem duplicar o lutador inteiro.
+- **Validação & Segurança (`validate-mod` + `downloader.rs`):** Execute `cargo run -j 2 -p kairos-mod --bin validate-mod -- <pasta_ou_kpack> --json` para auditar `mod_api = 1`, `<= 30.000` triângulos, proteção anti *zip-slip* (travessia `..`, caminhos absolutos) e gerar os hashes BLAKE3 lógico e do pacote. Downloads no Lobby ou Launcher verificam BLAKE3 antes de extrair para `mods/downloaded/<mod_id>/`.
+- **Perfis & Protocolo `kairos://`:** Perfis salvos em `mods/profiles/*.toml` são selecionados via `--profile <nome>` ou pelo **Launcher Tauri v2**; links `kairos://join/<SALA>` e `kairos://mod/<MOD_ID>` permitem entrada direta em salas e instalação verificada de mods.
 - Guia completo de modding disponível em `docs/book/` e lutador de referência comentado em `mods/template/`.

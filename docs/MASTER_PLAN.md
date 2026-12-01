@@ -15,8 +15,8 @@ Engine própria **3D Arena Fighter Competitivo** construída em **Rust**, unindo
 - **Modding:** `serde` + `toml` + `notify` (hot-reload) + `wasmi` (WASM *stateless* com *fuel metering* na Fase 3) + `blake3`
 - **Internacionalização (i18n):** `en` (fallback), `pt-BR` e `es` em arquivos externos TOML (`/locales/`, `mods/*/locales/*.toml`) para Engine e Mods, e dicionários TypeScript estritos no Site (sempre fora de `kairos-sim`)
 - **Site v1 (`site/`):** **Next.js (App Router) + React + TypeScript (`strict: true`) + Tailwind CSS + GSAP (ScrollTrigger) + Lenis**, compilado com `output: 'export'` para hospedagem estática instantânea (Cloudflare Pages / Vercel)
-- **Launcher (Fase 4):** Tauri (Rust) + protocolo `kairos://`
-- **Hub de Mods (Fase 4):** Cloudflare R2 (zero egress) + validação no backend + integração com o Launcher
+- **Launcher (v1.0):** Tauri v2 (`launcher/`) em Rust + TypeScript *Swiss-Brutalist* com perfis de modpack, protocolo `kairos://` (`--uri` / `--profile`) e verificação de atualização (`deploy/latest.json.example`)
+- **Hub de Mods & Rede v1.0:** Cloudflare R2 (`site/src/lib/r2.ts`, `/mods`), validador `validate-mod`, download automático seguro no lobby contra *zip-slip* + verificação BLAKE3, fallback TURN (`coturn` + `deploy/coturn.conf.example`), Salas Arcade (8–16 jogadores) e Modo Espectador determinístico (`SpectatorSession`)
 
 ## Licenciamento (Source-Available, Não Comercial)
 - **Engine, Launcher e Servidor:** PolyForm Noncommercial License 1.0.0 (apenas o autor detém direitos comerciais).

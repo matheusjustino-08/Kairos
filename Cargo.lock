@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "cpal",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-math"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fixed",
  "serde",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-mod"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "gltf",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-net"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "blake3",
@@ -2321,7 +2321,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-render"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-signal"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "futures",
@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-sim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "kairos-math",

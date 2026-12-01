@@ -315,3 +315,49 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   - **Testes `.png` de retrato e Blender em CI:** `profile.toml` já suporta campo `portrait`, mas ainda exibe emblemas vetoriais sem carregador de `.png` na UI; o empacotamento Linux (`package_release.sh`) e conversão `.fbx` via Blender precisam de validação em runner Linux/Docker.
   - **Publicação externa & Infraestrutura online:** Upload dos binários para **itch.io**, publicação do site e deploy do servidor `kairos-signal` + fallback TURN (`coturn`) permanecem fora do código local como próximos passos operacionais da Fase 4.
 
+
+---
+
+## [2026-12-01] — Prompt 12/13: Ultra Master Plan Unificado (Game Feel Definitivo + Ecossistema KAIROS v1.0)
+
+### 1. O que foi feito
+
+1. **Parte I — Game Feel Definitivo & Gate de Validação (Checkpoints 0 a 5, commit `dc0b53b`):**
+   - **Frame-Pacing Liso & Zero Alocações no Render Loop (`Cargo.toml`, `kairos-app`, `kairos-render`):** Habilitado `opt-level = 1` + `opt-level = 3` para dependências no perfil `dev`; limite de `dt <= 0.05s` e no máximo `2` passos lógicos por frame com interpolação visual `alpha = accumulator / (1.0 / 60.0)` entre estados visuais anterior e atual.
+   - **Câmera 3D Estável Anti-Cross-Up (`camera.rs`, `input_router.rs`):** Amortecimento exponencial independente de FPS (`1.0 - (-k * dt).exp()`), enquadramento `lerp(p1, p2, 0.62) + Vec3::Y * 1.15`, distância `4.2m–6.2m`, pitch `+14°..+22°`, piso rígido `y >= 0.6`, proteção de *cross-up* (`dist < 1.1m` amortece `yaw`) e alternância `Tab` entre *Soft Lock-On* (offset `±40°`/`±12°` com decaimento após `1.0s` parado) e Câmera Livre 360°.
+   - **Controles Enxutos, Fim do Voo no Air-Dash & Combate Calibrado (`controls.toml`, `kairos-sim`, `mods/base/`):** Mapeamento padrão limpo (`WASD`, `Mouse`, `LMB` Combo 1-2-3, `RMB` Defesa/5f Parry, `Shift` *Snap-Step*, `Space` Pulo, `F` Pesado/Quebra de Guarda, `E` Especial, `Q` *Kairós Cancel*, `Tab`); limite estrito `air_dashes_used: u8` (`<= 1` Air *Snap-Step* horizontal por pulo, reset apenas com `grounded == true`, zero impulso vertical) + `dash_cooldown_frames`; impacto em camadas (`hitstop` 3f/5f/7f/10–12f, tremor visual `2–4 cm` apenas no defensor, distinção Whiff/Block/Hit/Perfect Parry, crossfade `0.05s`/`0.08s`); `CpuController` com compromisso humano de `15–35` frames e 6 testes automatizados em `crates/kairos-app/tests/part1_game_feel_gate.rs`.
+2. **Parte II — TURN, Salas Arcade & Modo Espectador Determinístico (Checkpoints 6–7, commit `e462dc6`):**
+   - Suporte a `STUN`/`TURN` (`coturn` via `KAIROS_TURN_URLS`/`KAIROS_TURN_USER`/`KAIROS_TURN_PASS` ou `settings.toml` `[network]`) e template `deploy/coturn.conf.example`.
+   - Salas de Fliperama (8–16 jogadores) com fila *Winner-Stays*, propagação de hash BLAKE3 e HUD multi-assento em `kairos-signal` e `kairos-net`.
+   - `SpectatorSession` determinístico que simula entradas `[u16; 2]` a 60 Hz com `CameraMode::Broadcast` (`1`/`2`/`3`/`Esc`), validado pelo teste E2E `spectator_300_frame_input_relay_matches_players_blake3_hash`.
+3. **Parte II — Mod Hub R2, `validate-mod`, `kairos://` & Auto-Download em Sandbox (Checkpoints 8–9, commit `f92374d`):**
+   - Novo binário `validate-mod` em `kairos-mod` auditando `manifest.toml`, `mod_api = 1`, limite `<= 30.000` triângulos e proteção anti-*zip-slip* + `downloader.rs` verificando digest BLAKE3 antes de gravar em `mods/downloaded/<mod_id>/`.
+   - Cliente SigV4 compatível com Cloudflare R2 (`site/src/lib/r2.ts`), catálogo `/mods` e `/[locale]/mods` em `site/`, parser seguro `KairosUri` (`--uri`), seleção de perfil (`--profile`) e modal de download automático em `net_ui.rs` / `main.rs`.
+4. **Parte II — Launcher Tauri v2, CI, Release v1.0 & Sincronização Completa (Checkpoints 10–11):**
+   - **Launcher Swiss-Brutalist (`launcher/` + `launcher/src-tauri/`, commit `754ce0f`):** Gerenciamento de Perfis (`mods/profiles/*.toml`) com digest BLAKE3 combinado ao vivo, botão **JOGAR**, integração `import-fighter`, navegador Mod Hub, despachante `kairos://`, verificador de `latest.json` (`deploy/latest.json.example`) e i18n total (`en`, `pt-BR`, `es`).
+   - **Versão `1.0.0`, CI, Empacotamento & Docs/Site:** Bump para `1.0.0`, job `launcher-check` em `.github/workflows/ci.yml`, `tools/package_release.{ps1,sh}` empacotando `kairos-v1.0-{windows,linux}` (`kairos-app`, `kairos-signal`, `import-fighter`, `validate-mod`), novos capítulos no `mdBook` e devlog trilingue v1.0 no `site/`.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace` + `launcher/src-tauri`:** **124 testes passaram, 0 falhas, 0 ignorados, 0 warnings** (`kairos-app`: 23 unit + 2 `ggrs_synctest` + 9 `input_gameplay` + 6 `part1_game_feel_gate` + 1 `wasm_rollback` = **41**; `kairos-math`: **9**; `kairos-mod`: 22 lib + 2 `import_fighter` = **24**; `kairos-net`: 8 unit + 1 `spectator_loopback` + 2 `webrtc_loopback` = **11**; `kairos-render`: **12**; `kairos-signal`: **3**; `kairos-sim`: **22**; `kairos-launcher`: **2**).
+- **Determinismo headless (`--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=121, blake3=020232c4e7a86e60a1f8a414da05b5860d6882c29182cf2680417ae8f837f2b8` (100% idêntico).
+- **Hashes `validate-mod --json` (v1.0.0):**
+  - `mods/base`: `logic_blake3=5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58`, `package_blake3=7bf2b149d024987c789d0777195fd5f7e5b1d9cc97ebbd69e65a39e715f83013`, `max_glb_triangles=6952`, `valid=true`.
+  - `mods/template`: `logic_blake3=621b53c55708d3927b7218d5f56193f1b7e0a59f7eaec7d9d002fded1ad3a5d8`, `package_blake3=24725164a636c4356f31b0c3cfd042c8d399cc328278caaaa7daf9c6e0ef454d`, `max_glb_triangles=108`, `valid=true`.
+- **Auditoria anti-float (`crates/kairos-math/src`, `crates/kairos-sim/src`):** zero ocorrências de `f32`, `f64`, `HashMap`, `HashSet`, `std::time` ou `rand::` em código executável.
+- **Empacotamento Release Windows & Smoke Test:**
+  - `powershell -ExecutionPolicy Bypass -File tools/package_release.ps1` → `dist/kairos-v1.0-windows.zip` (**30,02 MB**).
+  - `.\dist\kairos-v1.0-windows\kairos-app.exe --headless-check 120 --lang pt-BR` → `blake3=3440a0b9239cbe2a5f2185eb073a0b0eac9cb6a33d29de20594c7468b9768f66` (código `0`).
+- **Frontend Launcher (`launcher/`) & Site (`site/`):** `npm --prefix launcher run build` (`vite` 175ms) e `npm --prefix site run typecheck && build` (**30 páginas estáticas SSG** geradas sem erros).
+
+### 3. Opinião técnica honesta & Guia de Deploy Externo
+
+- **Estado real do ecossistema v1.0:** A arquitetura central provou resiliência completa — determinismo `I48F16`, *rollback* P2P + Salas Arcade, Espectador por stream de entradas, validação anti-*zip-slip* + BLAKE3 e Launcher Tauri v2 funcionam de ponta a ponta sem comprometer o isolamento das crates. No toolchain `x86_64-pc-windows-gnu`, compilar o `launcher/src-tauri` como `cdylib` ultrapassou o limite de 65.535 ordinais de exportação DLL do `ld.exe` (`150083`); manter `crate-type = ["rlib"]` resolveu limpo para desktop sem perder nenhum recurso.
+- **Dívidas técnicas conhecidas (pós-v1.0):**
+  1. Falta BGM sintética/dinâmica dedicada na camada de áudio e carregamento de retratos `.png` na UI de seleção (`profile.toml` ainda usa emblema vetorial).
+  2. As janelas `F3` (Replay) e `F4` (Lobby Online/Arcade) continuam usando `egui::Window` em vez de telas integradas no padrão *Swiss-Brutalist* de `ui_screens.rs`.
+  3. O cliente R2 (`site/src/lib/r2.ts`), fallback `coturn` e auto-updater (`latest.json`) foram validados em código/testes unitários, mas testes de carga reais com NAT simétrico em VPS externa e entrega pública dependem do provisionamento abaixo.
+- **Guia rápido de Deploy Externo (Infraestrutura):**
+  - **`coturn` (TURN Fallback):** Instale `coturn` em uma VPS Ubuntu com IP público, copie `deploy/coturn.conf.example` para `/etc/turnserver.conf`, substitua `realm`, `user=` e `external-ip`, libere `3478/udp+tcp` e faixa relay UDP no firewall e exporte `KAIROS_TURN_URLS`, `KAIROS_TURN_USER` e `KAIROS_TURN_PASS` nos clientes (ou `[network]` em `settings.toml`).
+  - **Cloudflare R2 (`Mod Hub`):** Crie um bucket no R2, publique um domínio customizado/público (`R2_PUBLIC_BASE_URL`), gere chaves S3 API (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`), valide cada pacote com `validate-mod <pasta> --json`, faça upload dos `.kpack` e atualize `site/public/mods-index.json` antes do deploy estático do diretório `site/out/`.
+  - **GitHub Releases + Auto-Updater:** Crie uma tag `v1.0.0`, anexe `dist/kairos-v1.0-windows.zip`, `dist/kairos-v1.0-linux.tar.gz` e os instaladores gerados por `cargo tauri build` em `launcher/`, e publique um `latest.json` baseado em `deploy/latest.json.example` com os hashes SHA-256 e assinaturas reais.

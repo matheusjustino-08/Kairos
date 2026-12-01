@@ -6,9 +6,9 @@ id = "template_fighter"
 name = "KAIROS Template Fighter"
 
 # Semantic version string shown in replays, lobby handshakes, and mod tools.
-version = "0.1.0"
+version = "1.0.0"
 
-# Engine mod API compatibility version. Must equal 1 for KAIROS v0.1.x.
+# Engine mod API compatibility version. Must equal 1 for KAIROS v1.0.x.
 mod_api = 1
 
 # Load order priority: lower numbers load first; higher numbers override/patch earlier layers.

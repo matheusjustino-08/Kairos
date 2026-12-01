@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-math"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fixed",
  "serde",
@@ -1862,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-mod"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "gltf",
@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "kairos-sim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "kairos-math",

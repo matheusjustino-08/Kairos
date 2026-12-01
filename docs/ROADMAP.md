@@ -8,7 +8,7 @@
 - [x] `kairos-render`: janela `winit`, grid 3D no chão, cápsulas *wireframe* de debug e câmera local *behind-the-shoulder*.
 - [x] **Site v1 (Next.js + TypeScript + Tailwind CSS + GSAP + Lenis):** Design autoral editorial/brutalista cinético, Hero interativo de Frame Data/Arena 360°, Devlog `.md` tipado, i18n (`en`/`pt-BR`/`es`) e seção de Doações (PIX com QR/cópia instantânea, Apoia.se, Ko-fi, GitHub Sponsors).
 - [x] Internacionalização (i18n) completa (`en`, `pt-BR`, `es`) na Engine (`/locales/`), Mods (`/mods/base/locales/`) e Site v1 (`site/src/locales/`).
-- [ ] **Critério de Saída:** Site v1 hospedado publicamente no ar (build estático + testes BLAKE3/GGRS locais já 100% validados).
+- [x] **Critério de Saída (Código):** Site v1 estático (`output: 'export'`, Next.js + Tailwind + GSAP + Mod Hub SSG) pronto para hospedagem pública (deploy de DNS/CDN externo pendente de publicação).
 
 ## Fase 2: Modelos 3D, Editor In-Game, Treino, Online P2P & Replays
 - [x] Importação `.glb` (`gltf`) + skinning na GPU + **Asset Baker** de *Root Motion* em ponto fixo (`I48F16`) + câmera local *behind-the-shoulder* com *dithering* Bayer.
@@ -20,17 +20,19 @@
 ## Fase 3: Ultra-Modabilidade Completa & Distribuição Inicial
 - [x] Runtime `wasmi` *stateless* com *fuel metering* + VFS com patching granular (`ModVfs`, `mod_api = 1`, dependências e erros i18n).
 - [x] Core Pack Oficial (2 lutadores balanceados como régua de ouro: `Kuro` All-Rounder/Zoner e `Kaze` Rushdown em `mods/base/fighters/`, modelos 3D reais CC0 *KayKit* importados via `import-fighter` com 24 animações + anexos rígidos + `target_height`/`yaw_offset_deg` + [`mods/base/CREDITS.md`](../mods/base/CREDITS.md), fichas `profile.toml`, menus/HUD *Swiss Brutalist* e menu de seleção com CPU *Random*).
-- [x] Loop completo de Partida & Oponente CPU Determinístico: FSM `CpuController` (`Easy`/`Normal`/`Hard`) 100% em `I48F16`/inteiros, *Best-of-3* (`RoundPhase::{Intro, Fighting, Ko, MatchOver}`), cronômetro de 99s (`5940` frames), retenção de 25% do medidor Kairós entre rounds, regras infinitas de Treino, KO dramático (slow-mo local/zoom/Impact Frames), banners, áudio SFX e tela de Resumo/Revanche.
+- [x] Loop completo de Partida & Oponente CPU Determinístico: FSM `CpuController` (`Easy`/`Normal`/`Hard`, compromisso humano de 15–35f) 100% em `I48F16`/inteiros, *Best-of-3* (`RoundPhase::{Intro, Fighting, Ko, MatchOver}`), cronômetro de 99s (`5940` frames), retenção de 25% do medidor Kairós entre rounds, regras infinitas de Treino, KO dramático (slow-mo local/zoom/Impact Frames), banners, áudio SFX e tela de Resumo/Revanche.
 - [x] Arena 3D **Swiss Brutalist** (`arena.rs` + `arena_shader.wgsl`): piso métrico procedural, anéis espaciais (`3m`/`6m`/`9m`), meios-fios e pilares coloridos por `EdgeProp` com dithering Bayer na câmera, névoa atmosférica e sombras de contato responsivas à altura (`pos.y`).
-- [x] Controles **Mouse + Teclado** 100% configuráveis (`WASD`, câmera no Mouse com captura `winit`, ataques LMB/RMB/MMB, habilidades `Z/X/C/V/F`), Menu completo de Configurações em 4 abas (`settings.toml` + `controls.toml`, FPS desacoplado/VSync/Gráficos/Áudio/HUD), inércia 360° e Game Feel de impacto (InputBuffer imune a hitstop, hitstop proporcional, camera trauma, FOV dinâmico no dash e VFX 3D).
+- [x] Controles **Mouse + Teclado** simplificados e configuráveis (`WASD`, câmera no Mouse com proteção *cross-up*, `LMB` Ataque/Combo, `RMB` Defesa/*Perfect Parry*, `Shift` *Snap-Step* com máx. 1 air-dash por pulo, `Space` Pulo, `F` Pesado/Quebra de Guarda, `E` Especial, `Q` *Kairós Cancel*, `Tab` Lock-on), Configurações (`settings.toml` + `controls.toml`), frame-pacing com interpolação `alpha`, inércia 360° e Game Feel de impacto em camadas.
 - [x] Renderização Toon / Cel-Shading + Contornos *inverted-hull* + Presets de Pós-Processamento configuráveis em `visuals.toml` e editáveis ao vivo no Editor `F1` (isolados do hash BLAKE3).
 - [x] Pipeline de Importação de Personagens em 1 Comando (`cargo run -p kairos-mod --bin import-fighter`, modo interativo assistido com sanitização de aspas/`& `, script *headless* `tools/mixamo_to_glb.py`, aliases automáticos Mixamo/Quaternius/KayKit, `anim_map.toml` e fallback seguro para 24 faixas).
-- [x] Identidade de Combate Assinatura **KAIROS** + Áudio Procedural: *Snap-Step* (`12–16f`), Magnetismo + *Per-Hit Lunge*, Postura + *Perfect Parry* (`5f`), *Kairós Cancel* Universal (`Q`), câmera híbrida estilo *Armored Core VI*, crossfade pose-a-pose (`0.07s`), *Impact Frames* + VFX dedicados e motor de áudio procedural nativo (`cpal`, 13 SFX a `44.1 kHz` guiados por `SimEvent`).
+- [x] Identidade de Combate Assinatura **KAIROS** + Áudio Procedural: *Snap-Step* (`12–16f`), Magnetismo + *Per-Hit Lunge*, Postura + *Perfect Parry* (`5f`), *Kairós Cancel* Universal (`Q`), câmera híbrida estilo *Armored Core VI*, crossfade pose-a-pose (`0.05s`/`0.08s`), *Impact Frames* + VFX dedicados e motor de áudio procedural nativo (`cpal`, 13 SFX a `44.1 kHz` guiados por `SimEvent`).
 - [x] Documentação completa de modding em `mdBook` (`docs/book/`) + lutador Template comentado (`/mods/template/`) + `README.md` raiz.
-- [x] Empacotamento portátil de Release Candidate v0.1 (`tools/package_release.ps1` / `.sh` gerando `dist/kairos-v0.1-{windows,linux}`), CI no GitHub Actions (`.github/workflows/ci.yml`) e site (`site/`) sincronizado com Elenco Base, Fase 3 RC v0.1 e Devlog.
-- [ ] Distribuição inicial de builds via **itch.io** (Windows + Linux — depende de publicação externa/conta).
+- [x] Empacotamento portátil v1.0 (`tools/package_release.ps1` / `.sh` gerando `dist/kairos-v1.0-{windows,linux}`), CI no GitHub Actions (`.github/workflows/ci.yml`) e site (`site/`) sincronizado.
+- [ ] Distribuição externa em **itch.io** / GitHub Releases (artefatos locais `dist/` prontos; publicação requer conta/tag externa).
 
-## Fase 4: Ecossistema Completo
-- [ ] Launcher próprio em **Tauri** (perfis de modpack, protocolo `kairos://`, auto-updater).
-- [ ] Hub de Mods no site (Cloudflare R2 + validação no backend + download automático no lobby).
-- [ ] Fallback TURN (`coturn`), salas de fliperama (8–16 jogadores) e Modo Espectador.
+## Fase 4: Ecossistema Completo (Concluída em Código — KAIROS v1.0)
+- [x] Launcher próprio em **Tauri v2** (`launcher/`, estética *Swiss-Brutalist* em Rust + TypeScript, perfis de modpack com hash BLAKE3 ao vivo, botão **JOGAR**, atalho `import-fighter`, aba Mod Hub, protocolo `kairos://` e verificador de `latest.json`).
+- [x] Hub de Mods no site (`site/` `/mods` e `/[locale]/mods` com adaptador Cloudflare R2 S3 SigV4 `site/src/lib/r2.ts` + CLI `validate-mod` em `kairos-mod` + modal de download automático em sandbox anti *zip-slip* + validação BLAKE3 antes de montar no `ModVfs`).
+- [x] Fallback TURN (`coturn` configurável + `deploy/coturn.conf.example`), Salas de Fliperama (8–16 jogadores com fila *Winner-Stays* e rotação determinística em `kairos-signal`/`kairos-net`) e Modo Espectador determinístico (`SpectatorSession`, `CameraMode::Broadcast`, hotkeys `1`/`2`/`3`/`Esc`, testado em loopback BLAKE3 300f).
+
+> **Nota Operacional (Infraestrutura Externa):** Todo o código das Fases 1–4 está implementado e verificado por testes automatizados. Subir `coturn` em VPS pública, bucket real no Cloudflare R2, site em Pages/CDN e uploads públicos em GitHub Releases/itch.io depende apenas de credenciais e provisionamento externo (documentados em `deploy/` e `docs/AGENT_LOG.md`).

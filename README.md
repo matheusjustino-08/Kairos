@@ -16,17 +16,18 @@
 
 ---
 
-## Workspace Architecture (7 Crates)
+## Workspace Architecture (7 Core Crates + Tauri v2 Launcher)
 
-| Crate | Purpose | Key Stack |
+| Crate / App | Purpose | Key Stack |
 |---|---|---|
 | `kairos-math` | Fixed-point `I48F16` scalars, `Vec2Fix`, `Vec3Fix`, swept `Capsule3D`, `const fn` trig LUTs | `fixed`, `i128` |
-| `kairos-sim` | 60 Hz 360° Arena combat, freeze-aware `InputBuffer` (SOCD), deterministic `CpuController` AI FSM, Best-of-3 `RoundPhase`/timer rules, `MoveTrigger` table, weight-scaled hitstop, `SimScriptHost` | zero floats, `blake3` |
-| `kairos-mod` | Priority-ordered `ModVfs`, `wasmi` stateless VM (`50,000` fuel/hook), `.glb` Asset Baker (`I48F16`), `profile.toml`, `anim_map.toml`, `visuals.toml`, `notify` | `wasmi`, `gltf`, `serde`, `toml`, `notify` |
-| `kairos-render` | `wgpu` GPU skinning, procedural Swiss-Brutalist 3D Arena (`arena.rs`) + height-scaled contact shadows, Cel-Shading + Toon outline pass, offscreen post-filters, camera, 3D VFX, wireframe gizmos | `wgpu`, `glam`, `bytemuck` |
-| `kairos-signal` | WebSocket signaling server for 6-character P2P rooms with automatic room cleanup | `axum`, `tokio` |
-| `kairos-net` | `matchbox_socket` WebRTC + `ggrs` P2P rollback, BLAKE3 mod handshake, RFC 3550 Ping/Jitter, `.krep` replays, Takeover & Desync Reports | `ggrs`, `matchbox_socket`, `postcard` |
-| `kairos-app` | `winit` desktop host, Swiss-Brutalist Menus/Select/HUD/Victory/Settings (`settings.toml` & `controls.toml`), 13 procedural SFX (`cpal`), KBM + Gamepad router, Editor `F1`, Training `F2`, Replay `F3`, Lobby `F4` | `winit`, `egui`, `gilrs`, `cpal` |
+| `kairos-sim` | 60 Hz 360° Arena combat, freeze-aware `InputBuffer` (SOCD), 1-air-dash limit, human-commitment `CpuController` AI FSM, Best-of-3 `RoundPhase`, weight-scaled hitstop | zero floats, `blake3` |
+| `kairos-mod` | Priority-ordered `ModVfs`, `wasmi` stateless VM (`50,000` fuel/hook), `.glb` Asset Baker (`import-fighter`), package validator (`validate-mod`), `.kpack` sandbox downloader, `kairos://` URI & Mod Profiles | `wasmi`, `gltf`, `zip`, `ureq`, `blake3` |
+| `kairos-render` | `wgpu` GPU skinning (`alpha` visual interp), procedural Swiss-Brutalist 3D Arena + contact shadows, Cel-Shading + Toon outlines, damped duel/broadcast camera + anti-cross-up | `wgpu`, `glam`, `bytemuck` |
+| `kairos-signal` | WebSocket signaling server (`axum`) for 6-char P2P rooms + 8–16 player **Arcade Lobbies** (*Winner-Stays*, Spectator streams) & ICE/TURN discovery | `axum`, `tokio` |
+| `kairos-net` | `matchbox_socket` WebRTC (`STUN`/`TURN` `coturn`) + `ggrs` P2P rollback, Arcade Lobby state, deterministic `SpectatorSession`, BLAKE3 mod handshake, `.krep` Takeover | `ggrs`, `matchbox_socket`, `postcard` |
+| `kairos-app` | `winit` desktop host (`--profile`, `--uri`), Swiss-Brutalist UI/HUD, 13 procedural SFX (`cpal`), KBM + Gamepad, Missing-Mods auto-download modal, Editor `F1`, Training `F2`, Replay `F3`, Lobby `F4`, Broadcast Spectator (`1`/`2`/`3`/`Esc`) | `winit`, `egui`, `gilrs`, `cpal` |
+| `kairos-launcher` | Standalone **Tauri v2** Swiss-Brutalist Launcher (`launcher/`): Modpack Profiles + live BLAKE3, PLAY, `import-fighter`, Mod Hub browser, `kairos://` dispatcher, `latest.json` updater | `tauri 2`, TypeScript, Vite |
 
 ---
 
@@ -45,18 +46,19 @@ Two balanced archetypes ship in [`mods/base/`](mods/base) using real CC0 3D huma
 | Action | Keyboard + Mouse (P1 Default) | Gamepad (Standard) |
 |---|---|---|
 | Move 360° | `W` / `A` / `S` / `D` | Left Stick / D-Pad |
-| Camera Orbit / Aim | **Mouse Move** (captured during active fight) | — |
-| Light Attack / Combo | **Left Mouse Button (`LMB`)** or `F` / `J` | West / Face Left |
-| Guard / Heavy (configurable RMB mode) | **Right Mouse Button (`RMB`)** or `K` | R1 / RB |
-| Lock-On Toggle / Recenter | **Middle Mouse Button (`MMB`)** or `Tab` | — |
+| Camera Orbit / Soft Lock-On Offset | **Mouse Move** (captured during active fight) | — |
+| Attack / 3-Hit Combo | **Left Mouse Button (`LMB`)** | West / Face Left |
+| Guard / 5f Perfect Parry | **Right Mouse Button (`RMB`)** | R1 / RB |
+| Snap-Step Dash (Max 1 Air-Dash/Jump) | `Left Shift` | L1 / LB |
 | Jump | `Space` | South / Face Down |
-| Homing / Directional Snap-Step Dash | `Left Shift` | L1 / LB |
-| Dodge / Substitution Escape | `E` or `C` | East / Face Right |
+| Heavy / Guard Break | `F` | Triggers / North |
+| Signature Special | `E` | East / Face Right |
 | Kairós Cancel (Offense / Guard Push / Step) | `Q` | L2 / LT |
-| Guard Breaker (`Z`) / Projectile (`X`) / Specials (`V`) | `Z`, `X`, `V` | Triggers / North |
+| Toggle Soft Lock-On / 360° Free Camera | `Tab` (or `MMB`) | — |
+| Spectator Camera (`1` P1 / `2` P2 / `3` Broadcast) | `1` / `2` / `3` / `Esc` | — |
 | Pause / Menus | `Esc` | Start |
 
-Technical overlays (local / offline): `F1` In-Game Editor (moves, stats, 3D capsules, **Visuals & Shaders**), `F2` Training Mode, `F3` Replay Player & Takeover, `F4` Online P2P Lobby, `F10` Fighter Select, `F12` Live Telemetry Overlay.
+Technical overlays (local / offline): `F1` In-Game Editor (moves, stats, 3D capsules, **Visuals & Shaders**), `F2` Training Mode, `F3` Replay Player & Takeover, `F4` Online P2P / Arcade Lobby, `F10` Fighter Select, `F12` Live Telemetry Overlay.
 
 ---
 
@@ -79,7 +81,14 @@ cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lan
 # Start local WebRTC signaling server (for Online P2P)
 cargo run -j 2 -p kairos-signal
 
-# Build standalone portable Release Candidate bundle (Windows / Linux)
+# Validate any mod folder or .kpack archive before publishing to the Mod Hub
+cargo run -j 2 -p kairos-mod --bin validate-mod -- mods/base --json
+
+# Test Tauri v2 Launcher backend + frontend
+npm --prefix launcher ci && npm --prefix launcher run build
+cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml
+
+# Build standalone portable v1.0 release bundle (Windows / Linux)
 powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 # Or on Linux/macOS bash:
 ./tools/package_release.sh
