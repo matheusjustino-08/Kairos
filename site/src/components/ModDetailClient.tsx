@@ -43,19 +43,19 @@ export function ModDetailClient({
   const homeHref = `/${locale}/`;
 
   return (
-    <div className="min-h-screen bg-[#090A0D] text-[#F3F1EC]">
-      <header className="sticky top-0 z-50 border-b border-[#22262E] bg-[#090A0D]/95 backdrop-blur-xs">
+    <div className="min-h-screen bg-[#0B0C0E] text-[#F4F5F6]">
+      <header className="sticky top-0 z-50 border-b border-[#252932] bg-[#0B0C0E]/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6 py-3">
           <div className="flex items-center gap-4">
             <a
               href={homeHref}
-              className="border border-[#FF3B1D] bg-[#FF3B1D]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F3F1EC]"
+              className="border border-[#FF4F17] bg-[#FF4F17]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F4F5F6]"
             >
               {siteConfig.project}
             </a>
             <a
               href={hubHref}
-              className="font-mono text-xs uppercase tracking-[0.14em] text-[#00E5B3] hover:underline"
+              className="font-mono text-xs uppercase tracking-[0.14em] text-[#FF4F17] hover:underline"
             >
               {dict.modHub.backToHub}
             </a>
@@ -172,13 +172,14 @@ export function ModDetailClient({
           <div className="flex flex-wrap gap-3 pt-2">
             <a
               href={mod.launcherUri}
-              className="border border-[#FF3B1D] bg-[#FF3B1D] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#090A0D] hover:bg-[#FF553A] transition-colors"
+              className="border border-[#FF4F17] bg-[#FF4F17] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#0B0C0E] hover:bg-[#FF6938] transition-colors"
             >
               {dict.modHub.openInLauncher} ({mod.launcherUri})
             </a>
             <a
               href={mod.downloadUrl}
-              className="border border-[#2A303C] bg-[#090A0D] px-5 py-2.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F3F1EC] hover:border-[#00E5B3] transition-colors"
+              download
+              className="border border-[#252932] bg-[#121418] px-5 py-2.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F5F6] hover:border-[#FF4F17] transition-colors"
             >
               {dict.modHub.downloadKpack}
             </a>

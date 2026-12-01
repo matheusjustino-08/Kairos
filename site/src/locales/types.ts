@@ -78,6 +78,23 @@ export interface SiteDictionary {
     ctaDonate: string;
     specs: { label: string; value: string }[];
   };
+  openArena: {
+    index: string;
+    heading: string;
+    sub: string;
+    pillars: { code: string; title: string; body: string }[];
+    examplesTitle: string;
+    examplesSub: string;
+    downloadCta: string;
+    examples: {
+      id: string;
+      badge: string;
+      title: string;
+      summary: string;
+      href: string;
+      size: string;
+    }[];
+  };
   arenaLab: {
     title: string;
     subtitle: string;
@@ -190,6 +207,8 @@ export interface SiteDictionary {
     filterFighter: string;
     filterArena: string;
     filterVisual: string;
+    filterBgm: string;
+    filterSfxVfx: string;
     filterLogic: string;
     filterModpack: string;
     logicTag: string;

@@ -79,23 +79,25 @@ export function ModHubClient({
     { id: "all", label: dict.modHub.filterAll },
     { id: "fighter", label: dict.modHub.filterFighter },
     { id: "arena", label: dict.modHub.filterArena },
+    { id: "bgm", label: dict.modHub.filterBgm },
+    { id: "sfx_vfx", label: dict.modHub.filterSfxVfx },
     { id: "visual", label: dict.modHub.filterVisual },
     { id: "logic", label: dict.modHub.filterLogic },
     { id: "modpack", label: dict.modHub.filterModpack },
   ];
 
   return (
-    <div className="min-h-screen bg-[#090A0D] text-[#F3F1EC]">
-      <header className="sticky top-0 z-50 border-b border-[#22262E] bg-[#090A0D]/95 backdrop-blur-xs">
+    <div className="min-h-screen bg-[#0B0C0E] text-[#F4F5F6]">
+      <header className="sticky top-0 z-50 border-b border-[#252932] bg-[#0B0C0E]/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6 py-3">
           <div className="flex items-center gap-4">
             <a
               href={homeHref}
-              className="border border-[#FF3B1D] bg-[#FF3B1D]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F3F1EC]"
+              className="border border-[#FF4F17] bg-[#FF4F17]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F4F5F6]"
             >
               {siteConfig.project}
             </a>
-            <span className="font-mono text-xs uppercase tracking-[0.16em] text-[#00E5B3]">
+            <span className="font-mono text-xs uppercase tracking-[0.16em] text-[#FF4F17]">
               // {dict.nav.modHub}
             </span>
           </div>
@@ -167,8 +169,8 @@ export function ModHubClient({
                   onClick={() => setCategory(btn.id)}
                   className={`border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors ${
                     active
-                      ? "border-[#FF3B1D] bg-[#FF3B1D] text-[#090A0D] font-bold"
-                      : "border-[#2A303C] bg-[#090A0D] text-[#9AA3B2] hover:border-[#F3F1EC] hover:text-[#F3F1EC]"
+                      ? "border-[#FF4F17] bg-[#FF4F17] text-[#0B0C0E] font-bold"
+                      : "border-[#252932] bg-[#0B0C0E] text-[#8C93A1] hover:border-[#F4F5F6] hover:text-[#F4F5F6]"
                   }`}
                 >
                   {btn.label}
@@ -197,37 +199,37 @@ export function ModHubClient({
                       <span
                         className={`border px-2 py-0.5 ${
                           isLogic
-                            ? "border-[#FF3B1D] text-[#FF3B1D]"
-                            : "border-[#00E5B3] text-[#00E5B3]"
+                            ? "border-[#FF4F17] text-[#FF4F17]"
+                            : "border-[#8C93A1] text-[#F4F5F6]"
                         }`}
                       >
                         {isLogic ? dict.modHub.logicTag : dict.modHub.cosmeticTag}
                       </span>
-                      <span className="text-[#9AA3B2]">
+                      <span className="text-[#8C93A1]">
                         v{mod.version} · {mod.sizeLabel}
                       </span>
                     </div>
 
-                    <h2 className="text-lg font-bold tracking-tight text-[#F3F1EC]">
+                    <h2 className="text-lg font-bold tracking-tight text-[#F4F5F6]">
                       {mod.name}
                     </h2>
-                    <p className="text-xs leading-relaxed text-[#9AA3B2]">
+                    <p className="text-xs leading-relaxed text-[#8C93A1]">
                       {mod.summary[locale] ?? mod.summary.en}
                     </p>
                   </div>
 
-                  <div className="space-y-3 border-t border-[#1C2029] pt-3">
+                  <div className="space-y-3 border-t border-[#252932] pt-3">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-[#788296]">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[#8C93A1]">
                         <span>{dict.modHub.logicHashLabel}</span>
                         <span>API v{mod.modApi}</span>
                       </div>
-                      <div className="flex items-center justify-between gap-2 border border-[#1E2430] bg-[#090A0D] px-2.5 py-1.5 font-mono text-[11px] text-[#00E5B3]">
+                      <div className="flex items-center justify-between gap-2 border border-[#252932] bg-[#0B0C0E] px-2.5 py-1.5 font-mono text-[11px] text-[#F4F5F6]">
                         <span className="truncate">{mod.blake3LogicHash}</span>
                         <button
                           type="button"
                           onClick={() => copyDigest(mod.id, mod.blake3LogicHash)}
-                          className="shrink-0 border border-[#2A303C] px-2 py-0.5 text-[10px] uppercase text-[#F3F1EC] hover:border-[#00E5B3]"
+                          className="shrink-0 border border-[#252932] px-2 py-0.5 text-[10px] uppercase text-[#F4F5F6] hover:border-[#FF4F17]"
                         >
                           {isCopied ? dict.modHub.copiedHash : dict.modHub.copyHash}
                         </button>
@@ -237,13 +239,13 @@ export function ModHubClient({
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <a
                         href={mod.launcherUri}
-                        className="border border-[#FF3B1D] bg-[#FF3B1D] px-3 py-2 text-center font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#090A0D] hover:bg-[#FF553A] transition-colors"
+                        className="border border-[#FF4F17] bg-[#FF4F17] px-3 py-2 text-center font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#0B0C0E] hover:bg-[#FF6938] transition-colors"
                       >
                         {dict.modHub.openInLauncher}
                       </a>
                       <a
                         href={`${detailBase}/${mod.slug}/`}
-                        className="border border-[#2A303C] bg-[#090A0D] px-3 py-2 text-center font-mono text-[11px] uppercase tracking-[0.1em] text-[#F3F1EC] hover:border-[#00E5B3] transition-colors"
+                        className="border border-[#252932] bg-[#121418] px-3 py-2 text-center font-mono text-[11px] uppercase tracking-[0.1em] text-[#F4F5F6] hover:border-[#FF4F17] transition-colors"
                       >
                         {dict.modHub.inspectMod}
                       </a>

@@ -141,14 +141,14 @@ export function KairosLandingClient({
     : ["kofi", "sponsors", "pix", "apoiase"];
 
   return (
-    <div ref={rootRef} className="min-h-screen bg-[#090A0D] text-[#F3F1EC]">
+    <div ref={rootRef} className="min-h-screen bg-[#0B0C0E] text-[#F4F5F6]">
       {/* Architectural Top Bar */}
-      <header className="sticky top-0 z-50 border-b border-[#22262E] bg-[#090A0D]/95 backdrop-blur-xs">
+      <header className="sticky top-0 z-50 border-b border-[#252932] bg-[#0B0C0E]/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6 py-3">
           <div className="flex items-center gap-4">
             <a
               href="#top"
-              className="border border-[#FF3B1D] bg-[#FF3B1D]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F3F1EC]"
+              className="border border-[#FF4F17] bg-[#FF4F17]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F4F5F6]"
             >
               {siteConfig.project}
             </a>
@@ -261,6 +261,91 @@ export function KairosLandingClient({
 
             <div className="kairos-hero-stagger lg:col-span-6">
               <ArenaTelemetryHero labels={dict.arenaLab} />
+            </div>
+          </div>
+        </section>
+
+        {/* 00 // Open 3D Arena Pillars & Official Downloadable Examples */}
+        <section
+          id="open-arena"
+          className="kairos-reveal-section border-b border-[#252932] bg-[#0B0C0E] px-4 sm:px-8 py-14"
+        >
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#252932] pb-4">
+            <div>
+              <div className="font-mono text-xs tracking-[0.16em] text-[#FF4F17]">
+                {dict.openArena.index} //
+              </div>
+              <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[#F4F5F6]">
+                {dict.openArena.heading}
+              </h2>
+            </div>
+            <p className="max-w-md font-mono text-xs text-[#8C93A1]">{dict.openArena.sub}</p>
+          </div>
+
+          <div className="grid gap-px border border-[#252932] bg-[#252932] md:grid-cols-3">
+            {dict.openArena.pillars.map((pillar) => (
+              <article
+                key={pillar.code}
+                className="bg-[#121418] p-6 transition-colors hover:bg-[#181B21]"
+              >
+                <div className="font-mono text-[10px] tracking-[0.18em] text-[#FF4F17]">
+                  {pillar.code}
+                </div>
+                <h3 className="mt-2 text-lg font-bold text-[#F4F5F6]">{pillar.title}</h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-[#8C93A1]">{pillar.body}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="mt-8 border border-[#252932] bg-[#121418] p-6 space-y-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold tracking-tight text-[#F4F5F6]">
+                  {dict.openArena.examplesTitle}
+                </h3>
+                <p className="mt-1 font-mono text-xs text-[#8C93A1]">
+                  {dict.openArena.examplesSub}
+                </p>
+              </div>
+              <a
+                href={`/${locale}/mods/`}
+                className="border border-[#252932] bg-[#181B21] px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[#F4F5F6] hover:border-[#FF4F17] transition-colors"
+              >
+                {dict.nav.modHub} →
+              </a>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              {dict.openArena.examples.map((ex) => (
+                <div
+                  key={ex.id}
+                  className="flex flex-col justify-between border border-[#252932] bg-[#0B0C0E] p-4 space-y-4 hover:border-[#FF4F17] transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.14em]">
+                      <span className="text-[#FF4F17]">{ex.badge}</span>
+                      <span className="text-[#8C93A1]">{ex.size}</span>
+                    </div>
+                    <h4 className="text-base font-bold text-[#F4F5F6]">{ex.title}</h4>
+                    <p className="text-xs leading-relaxed text-[#8C93A1]">{ex.summary}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={ex.href}
+                      download
+                      className="border border-[#FF4F17] bg-[#FF4F17] px-3 py-2 text-center font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#0B0C0E] hover:bg-[#FF6938] transition-colors"
+                    >
+                      {dict.openArena.downloadCta}
+                    </a>
+                    <a
+                      href={`kairos://mod/${ex.id}`}
+                      className="border border-[#252932] bg-[#121418] px-3 py-2 text-center font-mono text-[11px] uppercase tracking-[0.1em] text-[#F4F5F6] hover:border-[#F4F5F6] transition-colors"
+                    >
+                      kairos://
+                    </a>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </section>

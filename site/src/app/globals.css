@@ -13,17 +13,24 @@
 
 :root {
   color-scheme: dark;
+  --kairos-bg: #0b0c0e;
+  --kairos-surface: #121418;
+  --kairos-elevated: #181b21;
+  --kairos-hairline: #252932;
+  --kairos-bone: #f4f5f6;
+  --kairos-muted: #8c93a1;
+  --kairos-accent: #ff4f17;
 }
 
 html,
 body {
-  background-color: #090a0d;
-  color: #f3f1ec;
+  background-color: #0b0c0e;
+  color: #f4f5f6;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background-color: #ff3b1d;
-  color: #090a0d;
+  background-color: #ff4f17;
+  color: #0b0c0e;
 }
