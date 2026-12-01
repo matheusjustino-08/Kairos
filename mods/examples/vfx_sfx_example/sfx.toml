@@ -1,0 +1,22 @@
+# Custom Digital Combat SFX Preset (`vfx_sfx_example`)
+# Overrides hit & Kairos Cancel cues via ModVfs while leaving all other cues inherited.
+
+[entries.hit_light]
+path = "audio/sfx/alt_hit.ogg"
+gain = 1.00
+pitch = 1.12
+
+[entries.hit_medium]
+path = "audio/sfx/alt_hit.ogg"
+gain = 1.05
+pitch = 1.00
+
+[entries.hit_heavy]
+path = "audio/sfx/alt_hit.ogg"
+gain = 1.15
+pitch = 0.86
+
+[entries.kairos_cancel]
+path = "audio/sfx/alt_kairos_cancel.ogg"
+gain = 1.12
+pitch = 1.00

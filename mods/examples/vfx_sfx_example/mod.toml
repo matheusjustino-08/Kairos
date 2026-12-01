@@ -1,0 +1,7 @@
+id = "vfx_sfx_example"
+name = "KAIROS Kinetic VFX & Digital SFX Preset"
+version = "1.0.0"
+mod_api = 1
+priority = 45
+type = "cosmetic"
+dependencies = []

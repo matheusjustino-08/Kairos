@@ -3,7 +3,14 @@ import path from "node:path";
 import type { SiteLocale } from "@/locales/types";
 import { getPublicModAssetUrl, isR2Configured } from "./r2";
 
-export type ModCategory = "fighter" | "arena" | "visual" | "logic" | "modpack";
+export type ModCategory =
+  | "fighter"
+  | "arena"
+  | "visual"
+  | "bgm"
+  | "sfx_vfx"
+  | "logic"
+  | "modpack";
 
 export interface ModCatalogEntry {
   id: string;

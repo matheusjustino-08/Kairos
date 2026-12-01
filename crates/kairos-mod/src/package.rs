@@ -63,7 +63,10 @@ pub fn is_safe_archive_path(raw: &str) -> bool {
 pub fn is_logic_rel_path(rel_path: &str) -> bool {
     let norm = rel_path.replace('\\', "/");
     let lower = norm.trim_start_matches("./").to_ascii_lowercase();
-    if lower.split('/').any(|seg| seg == "locales") {
+    if lower
+        .split('/')
+        .any(|seg| seg == "locales" || seg == "audio")
+    {
         return false;
     }
     let file_name = lower.rsplit('/').next().unwrap_or("");
@@ -73,6 +76,9 @@ pub fn is_logic_rel_path(rel_path: &str) -> bool {
             | "profile.toml"
             | "visuals.toml"
             | "anim_map.toml"
+            | "sfx.toml"
+            | "soundtrack.toml"
+            | "vfx.toml"
             | "settings.toml"
             | "controls.toml"
             | "credits.md"
@@ -84,7 +90,7 @@ pub fn is_logic_rel_path(rel_path: &str) -> bool {
     let ext = file_name.rsplit('.').next().unwrap_or("");
     if matches!(
         ext,
-        "glb" | "gltf" | "png" | "jpg" | "jpeg" | "webp" | "wav" | "ogg" | "mp3" | "md" | "txt"
+        "glb" | "gltf" | "png" | "jpg" | "jpeg" | "webp" | "wav" | "ogg" | "mp3" | "flac" | "md" | "txt"
     ) {
         return false;
     }
@@ -279,7 +285,7 @@ fn validate_entries(
             max_glb_triangles = max_glb_triangles.max(tris);
         }
 
-        if is_logic_rel_path(rel_path) {
+        if manifest.mod_type != ModType::Cosmetic && is_logic_rel_path(rel_path) {
             logic_file_count += 1;
             logic_hasher.update(rel_path.as_bytes());
             logic_hasher.update(&[0u8]);

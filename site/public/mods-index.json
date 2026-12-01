@@ -13,7 +13,7 @@
       "modType": "logic",
       "author": "KAIROS Official",
       "blake3LogicHash": "5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58",
-      "packageBlake3Hash": "7bf2b149d024987c789d0777195fd5f7e5b1d9cc97ebbd69e65a39e715f83013",
+      "packageBlake3Hash": "788fe959e12e83a382e70acfca1b6a1aa7f3442fe0162547413b979f95d7f626",
       "maxGlbTriangles": 6952,
       "sizeLabel": "1.9 MB",
       "downloadUrl": "https://r2.kairos.example/mods/base-1.0.0.kpack",
@@ -36,18 +36,64 @@
       "modType": "logic",
       "author": "KAIROS SDK (MIT / CC0)",
       "blake3LogicHash": "621b53c55708d3927b7218d5f56193f1b7e0a59f7eaec7d9d002fded1ad3a5d8",
-      "packageBlake3Hash": "24725164a636c4356f31b0c3cfd042c8d399cc328278caaaa7daf9c6e0ef454d",
+      "packageBlake3Hash": "f525f514f2b6628e9cc7ac3ce0eb983f33903d8d83a7a120bd7ba0cc1e28084b",
       "maxGlbTriangles": 108,
-      "sizeLabel": "180 KB",
-      "downloadUrl": "https://r2.kairos.example/mods/template_fighter-1.0.0.kpack",
-      "r2Key": "mods/template_fighter-1.0.0.kpack",
+      "sizeLabel": "14 KB",
+      "downloadUrl": "/downloads/examples/template_fighter.kpack",
+      "r2Key": "mods/examples/template_fighter-1.0.0.kpack",
       "launcherUri": "kairos://mod/template_fighter",
       "summary": {
-        "en": "Reference fighter mod with commented TOML stats/moves, anim_map.toml skeleton normalizer, and stateless .wat hook ready for validate-mod.",
-        "pt-BR": "Mod de lutador de referência com TOMLs comentados de stats/golpes, normalizador anim_map.toml e script .wat stateless pronto para validate-mod.",
-        "es": "Mod de luchador de referencia con TOML comentados de stats/golpes, normalizador anim_map.toml y script .wat stateless listo para validate-mod."
+        "en": "Reference fighter mod with commented TOML stats/moves, anim_map.toml skeleton normalizer, sfx/vfx templates, and stateless .wat hook ready for validate-mod.",
+        "pt-BR": "Mod de lutador de referência com TOMLs comentados de stats/golpes, normalizador anim_map.toml, exemplos sfx/vfx e script .wat stateless pronto para validate-mod.",
+        "es": "Mod de luchador de referencia con TOML comentados de stats/golpes, normalizador anim_map.toml, ejemplos sfx/vfx y script .wat stateless listo para validate-mod."
       },
-      "tags": ["sdk", "template", "wasm", "mit"]
+      "tags": ["sdk", "template", "example", "wasm", "mit"]
+    },
+    {
+      "id": "soundtrack_example",
+      "slug": "soundtrack-example",
+      "name": "KAIROS Soundtrack Example (16-Bit Battle Loop)",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "bgm",
+      "modType": "cosmetic",
+      "author": "HydroGene (CC0) + KAIROS",
+      "blake3LogicHash": "fc76f19a1dbab1f99ec0d5a79b2ba2045b61d507a3e24f52662663020a9c8d0b",
+      "packageBlake3Hash": "50ee303d9d2fe4722403dbba0f1c29569ea9f6d6f7dadf211c7b76bb496298c8",
+      "maxGlbTriangles": 0,
+      "sizeLabel": "2.3 MB",
+      "downloadUrl": "/downloads/examples/soundtrack_example.kpack",
+      "r2Key": "mods/examples/soundtrack_example-1.0.0.kpack",
+      "launcherUri": "kairos://mod/soundtrack_example",
+      "summary": {
+        "en": "Official downloadable BGM example pack mapping menu, fighter select, arena overrides, and battle playlist cues to CC0 Ogg Vorbis audio via ModVfs.",
+        "pt-BR": "Pacote oficial de exemplo de Trilha Sonora (BGM) mapeando menu, seleção, arena e luta para áudio CC0 Ogg Vorbis via ModVfs.",
+        "es": "Paquete oficial de ejemplo de Banda Sonora (BGM) que asigna menú, selección, arena y combate a audio CC0 Ogg Vorbis por ModVfs."
+      },
+      "tags": ["example", "bgm", "soundtrack", "cc0", "cosmetic"]
+    },
+    {
+      "id": "vfx_sfx_example",
+      "slug": "vfx-sfx-example",
+      "name": "KAIROS Kinetic VFX & Digital SFX Preset",
+      "version": "1.0.0",
+      "modApi": 1,
+      "category": "sfx_vfx",
+      "modType": "cosmetic",
+      "author": "Kenney (CC0) + KAIROS",
+      "blake3LogicHash": "fc76f19a1dbab1f99ec0d5a79b2ba2045b61d507a3e24f52662663020a9c8d0b",
+      "packageBlake3Hash": "6f7c241f87b9677f60b8f52540735972886ffa05a0b6162f07bf8afafcb89adc",
+      "maxGlbTriangles": 0,
+      "sizeLabel": "36 KB",
+      "downloadUrl": "/downloads/examples/vfx_sfx_example.kpack",
+      "r2Key": "mods/examples/vfx_sfx_example-1.0.0.kpack",
+      "launcherUri": "kairos://mod/vfx_sfx_example",
+      "summary": {
+        "en": "Official downloadable SFX + VFX example pack customizing starburst/diamond hit sparks, Impact Frame intensity, and CC0 digital combat sound effects.",
+        "pt-BR": "Pacote oficial de exemplo de SFX + VFX personalizando formas starburst/diamond, intensidade de Impact Frame e efeitos sonoros digitais CC0.",
+        "es": "Paquete oficial de ejemplo de SFX + VFX personalizando chispas starburst/diamond, intensidad de Impact Frame y sonidos digitales CC0."
+      },
+      "tags": ["example", "vfx", "sfx", "cc0", "cosmetic"]
     },
     {
       "id": "swiss_noir_fx",

@@ -1,0 +1,36 @@
+# Custom Kinetic VFX Preset (`vfx_sfx_example`)
+# Overrides hit/parry/cancel shapes & Impact Frame pulse cleanly on client only.
+
+impact_frame_intensity = 1.35
+
+[styles.clean_hit]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "cross"
+scale = 1.20
+duration_scale = 1.05
+impact_frame_intensity = 0.8
+
+[styles.heavy_hit]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "starburst"
+scale = 1.35
+duration_scale = 1.15
+impact_frame_intensity = 1.35
+
+[styles.perfect_parry]
+primary_color = "#F4F5F6"
+secondary_color = "#FF4F17"
+shape = "diamond"
+scale = 1.30
+duration_scale = 1.15
+impact_frame_intensity = 1.4
+
+[styles.kairos_cancel]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "starburst"
+scale = 1.45
+duration_scale = 1.25
+impact_frame_intensity = 1.45

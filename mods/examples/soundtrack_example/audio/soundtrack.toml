@@ -1,0 +1,16 @@
+# Example Soundtrack Pack — Drop `.ogg`/`.wav` tracks into `audio/` and map cues below.
+# Purely cosmetic (`type = "cosmetic"`): works online against any opponent without desyncs.
+
+menu = "audio/battle_theme_loop.ogg"
+fighter_select = "audio/battle_theme_loop.ogg"
+battle = "audio/battle_theme_loop.ogg"
+battle_playlist = ["audio/battle_theme_loop.ogg"]
+victory = "audio/battle_theme_loop.ogg"
+volume_scale = 0.90
+
+[arena_overrides]
+"Octagon Dojo" = "audio/battle_theme_loop.ogg"
+
+[fighter_themes]
+kuro = "audio/battle_theme_loop.ogg"
+kaze = "audio/battle_theme_loop.ogg"

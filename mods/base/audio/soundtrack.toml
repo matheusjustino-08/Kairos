@@ -1,0 +1,15 @@
+# KAIROS Core Pack — Client-only Soundtrack Mapping (CC0)
+# Excluded from deterministic BLAKE3 logic mod handshakes.
+
+menu = "audio/bgm/bgm_menu_01.ogg"
+fighter_select = "audio/bgm/bgm_menu_01.ogg"
+battle = "audio/bgm/bgm_arena_01.ogg"
+battle_playlist = ["audio/bgm/bgm_arena_01.ogg"]
+victory = "audio/bgm/bgm_menu_01.ogg"
+volume_scale = 0.85
+
+[arena_overrides]
+"Octagon Dojo" = "audio/bgm/bgm_arena_01.ogg"
+
+[fighter_themes]
+# Optional per-fighter battle override paths relative to mod root / ModVfs.

@@ -3,6 +3,7 @@
 
 pub mod anim_map;
 pub mod baker;
+pub mod cosmetics;
 pub mod downloader;
 pub mod glb_gen;
 pub mod package;
@@ -34,6 +35,9 @@ pub use baker::{
     BudgetConfig, BudgetReport, BudgetWarning, bake_glb_to_file, bake_glb_to_file_with_anim_map,
     bake_root_motion_60hz, bake_root_motion_60hz_with_anim_map, check_budgets,
     load_baked_motion_bin, save_baked_motion_bin,
+};
+pub use cosmetics::{
+    SfxConfig, SfxEntry, SoundtrackConfig, VfxBurstStyle, VfxConfig, VfxShape, parse_hex_rgb_f32,
 };
 pub use downloader::{MAX_DOWNLOAD_BYTES, download_and_install_mod, extract_verified_mod_archive};
 pub use glb_gen::{HumanoidStyle, generate_base_humanoid_glb, generate_styled_humanoid_glb};
@@ -573,7 +577,7 @@ impl VisualConfig {
 }
 
 /// Single playable fighter definition loaded from `fighters/<id>/` (or mod root).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FighterPack {
     pub id: String,
     pub stats: FighterStats,
@@ -581,6 +585,8 @@ pub struct FighterPack {
     pub locales: BTreeMap<String, ModLocaleFile>,
     pub moves: Vec<MoveDef>,
     pub triggers: Vec<MoveTriggerDef>,
+    pub sfx: SfxConfig,
+    pub vfx: VfxConfig,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
     pub model_glb_path: Option<PathBuf>,
     pub budget_report: Option<BudgetReport>,
@@ -693,6 +699,7 @@ impl FighterPack {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BaseModPack {
     pub root_dir: PathBuf,
+    pub vfs: ModVfs,
     pub manifest: ModManifest,
     pub stats: FighterStats,
     pub arena: ArenaDef,
@@ -701,6 +708,9 @@ pub struct BaseModPack {
     pub fighters: BTreeMap<String, FighterPack>,
     pub locales: BTreeMap<String, ModLocaleFile>,
     pub visuals: VisualConfig,
+    pub soundtrack: SoundtrackConfig,
+    pub sfx: SfxConfig,
+    pub vfx: VfxConfig,
     pub baked_motion: BTreeMap<String, Vec<Vec3Fix>>,
     pub budget_report: Option<BudgetReport>,
 }
@@ -769,8 +779,32 @@ impl BaseModPack {
             VisualConfig::default()
         };
 
+        let mut soundtrack = SoundtrackConfig::default();
+        let mut sfx = SfxConfig::default();
+        let mut vfx = VfxConfig::default();
+        for layer in vfs.layers() {
+            for rel in ["audio/soundtrack.toml", "soundtrack.toml"] {
+                let p = layer.root_dir.join(rel);
+                if p.is_file() {
+                    let parsed: SoundtrackConfig = read_toml(&p)?;
+                    soundtrack.overlay(parsed.clamped());
+                }
+            }
+            let sfx_path = layer.root_dir.join("sfx.toml");
+            if sfx_path.is_file() {
+                let parsed: SfxConfig = read_toml(&sfx_path)?;
+                sfx.overlay(parsed.clamped());
+            }
+            let vfx_path = layer.root_dir.join("vfx.toml");
+            if vfx_path.is_file() {
+                let parsed: VfxConfig = read_toml(&vfx_path)?;
+                vfx.overlay(parsed.clamped());
+            }
+        }
+
         Ok(Self {
             root_dir: base_layer.root_dir.clone(),
+            vfs: vfs.clone(),
             manifest,
             stats: primary.stats,
             arena,
@@ -779,9 +813,48 @@ impl BaseModPack {
             fighters,
             locales,
             visuals,
+            soundtrack,
+            sfx,
+            vfx,
             baked_motion: primary.baked_motion,
             budget_report: primary.budget_report,
         })
+    }
+
+    /// Reads an audio file (`.ogg` / `.wav`) via [`ModVfs`], checking both `rel` and `audio/<rel>`.
+    pub fn resolve_audio_bytes(&self, rel: &str) -> Option<(String, Vec<u8>)> {
+        let clean = rel.trim().replace('\\', "/");
+        if clean.is_empty() {
+            return None;
+        }
+        for cand in [clean.clone(), format!("audio/{}", clean.trim_start_matches("./"))] {
+            if let Ok(bytes) = self.vfs.read_bytes(&cand) {
+                return Some((cand, bytes));
+            }
+        }
+        None
+    }
+
+    /// Returns global `VfxConfig` merged with optional fighter override (`fighters/<id>/vfx.toml`).
+    pub fn effective_vfx_for(&self, fighter_id: Option<&str>) -> VfxConfig {
+        let mut out = self.vfx.clone();
+        if let Some(fid) = fighter_id
+            && let Some(fp) = self.fighters.get(fid)
+        {
+            out.overlay(fp.vfx.clone());
+        }
+        out
+    }
+
+    /// Returns global `SfxConfig` merged with optional fighter override (`fighters/<id>/sfx.toml`).
+    pub fn effective_sfx_for(&self, fighter_id: Option<&str>) -> SfxConfig {
+        let mut out = self.sfx.clone();
+        if let Some(fid) = fighter_id
+            && let Some(fp) = self.fighters.get(fid)
+        {
+            out.overlay(fp.sfx.clone());
+        }
+        out
     }
 
     pub fn jab(&self) -> &MoveDef {
@@ -1209,6 +1282,26 @@ fn load_fighter_pack_from_vfs(
         BTreeMap::new()
     };
 
+    let mut fighter_sfx = SfxConfig::default();
+    let sfx_rel = join_vfs_rel(prefix, "sfx.toml");
+    for layer in vfs.layers() {
+        let p = layer.root_dir.join(&sfx_rel);
+        if p.is_file() {
+            let parsed: SfxConfig = read_toml(&p)?;
+            fighter_sfx.overlay(parsed.clamped());
+        }
+    }
+
+    let mut fighter_vfx = VfxConfig::default();
+    let vfx_rel = join_vfs_rel(prefix, "vfx.toml");
+    for layer in vfs.layers() {
+        let p = layer.root_dir.join(&vfx_rel);
+        if p.is_file() {
+            let parsed: VfxConfig = read_toml(&p)?;
+            fighter_vfx.overlay(parsed.clamped());
+        }
+    }
+
     Ok(FighterPack {
         id: stats.fighter_id.clone(),
         stats,
@@ -1216,6 +1309,8 @@ fn load_fighter_pack_from_vfs(
         locales: fighter_locales,
         moves,
         triggers,
+        sfx: fighter_sfx,
+        vfx: fighter_vfx,
         baked_motion,
         model_glb_path: glb_path,
         budget_report,
@@ -1713,6 +1808,82 @@ mod tests {
         assert!(tracks.contains_key("idle"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn example_audio_vfx_and_template_mods_pack_cleanly_without_changing_logic_hash() {
+        let base_dir = BaseModPack::find_base_mod_dir().expect("mods/base");
+        let mods_root = base_dir.parent().expect("mods root");
+        let template_dir = mods_root.join("template");
+        let soundtrack_dir = mods_root.join("examples").join("soundtrack_example");
+        let vfx_dir = mods_root.join("examples").join("vfx_sfx_example");
+
+        let base_pack = BaseModPack::load_from_dir(&base_dir).expect("mods/base");
+        let base_report = crate::package::validate_mod_dir(&base_dir).expect("base validates");
+        assert!(base_pack.soundtrack.menu.is_some());
+        assert!(base_pack.sfx.entries.contains_key("whoosh"));
+        assert!(base_pack.vfx.style_for("kairos_cancel").is_some());
+
+        // Mounting cosmetic soundtrack + VFX examples on top of base must preserve logic BLAKE3
+        // while overriding soundtrack, SFX, and VFX layers via ModVfs.
+        let vfs = ModVfs::from_mod_dirs(&[
+            base_dir.as_path(),
+            soundtrack_dir.as_path(),
+            vfx_dir.as_path(),
+        ])
+        .expect("vfs mounts base + cosmetic examples");
+        let overlaid =
+            BaseModPack::load_from_vfs(&vfs, &BudgetConfig::default()).expect("overlaid loads");
+        let base_again = crate::package::validate_mod_dir(&base_dir).expect("base revalidates");
+        assert_eq!(base_again.logic_blake3, base_report.logic_blake3);
+        assert_eq!(
+            overlaid.soundtrack.battle.as_deref(),
+            Some("audio/battle_theme_loop.ogg")
+        );
+        assert_eq!(
+            overlaid
+                .effective_sfx_for(Some("kuro"))
+                .entries
+                .get("hit_heavy")
+                .map(|e| e.path.as_str()),
+            Some("audio/sfx/alt_hit.ogg")
+        );
+        assert_eq!(
+            overlaid
+                .effective_vfx_for(Some("kuro"))
+                .style_for("kairos_cancel")
+                .map(|s| s.shape),
+            Some(VfxShape::Starburst)
+        );
+        assert!(overlaid
+            .resolve_audio_bytes("audio/battle_theme_loop.ogg")
+            .is_some());
+        assert!(overlaid
+            .resolve_audio_bytes("audio/sfx/alt_kairos_cancel.ogg")
+            .is_some());
+
+        // All 3 downloadable example mods must inspect/pack cleanly with zero logic contamination on cosmetics.
+        let expected_cosmetic_logic_hash = blake3::hash(b"COSMETIC_NO_LOGIC").to_hex().to_string();
+        let st_bytes = crate::package::pack_dir_to_kpack_bytes(&soundtrack_dir).expect("pack bgm");
+        let st_report =
+            crate::package::validate_mod_archive_bytes(&st_bytes).expect("validate bgm kpack");
+        assert!(st_report.valid);
+        assert_eq!(st_report.logic_file_count, 0);
+        assert_eq!(st_report.logic_blake3, expected_cosmetic_logic_hash);
+
+        let vfx_bytes = crate::package::pack_dir_to_kpack_bytes(&vfx_dir).expect("pack vfx");
+        let vfx_report =
+            crate::package::validate_mod_archive_bytes(&vfx_bytes).expect("validate vfx kpack");
+        assert!(vfx_report.valid);
+        assert_eq!(vfx_report.logic_file_count, 0);
+        assert_eq!(vfx_report.logic_blake3, expected_cosmetic_logic_hash);
+
+        let tpl_bytes =
+            crate::package::pack_dir_to_kpack_bytes(&template_dir).expect("pack template");
+        let tpl_report =
+            crate::package::validate_mod_archive_bytes(&tpl_bytes).expect("validate tpl kpack");
+        assert!(tpl_report.valid);
+        assert!(tpl_report.logic_file_count >= 1);
     }
 }
 

@@ -467,6 +467,10 @@ impl SessionCoordinator {
                             );
                         }
                     }
+                    renderer.apply_vfx_config(
+                        self.pack
+                            .effective_vfx_for(Some(&self.fighter_select.p1_id)),
+                    );
                 }
             }
             Err(err) => {
@@ -482,7 +486,7 @@ impl SessionCoordinator {
         &mut self,
         toml_changed: bool,
         glb_changed: bool,
-        renderer: Option<&mut WireframeRenderer>,
+        mut renderer: Option<&mut WireframeRenderer>,
         locale: Locale,
         i18n: &I18n,
     ) -> bool {
@@ -496,6 +500,12 @@ impl SessionCoordinator {
                         self.pack = new_pack;
                         self.runner.cfg = cfg.clone();
                         self.online.cfg = cfg;
+                        if let Some(r) = renderer.as_deref_mut() {
+                            r.apply_vfx_config(
+                                self.pack
+                                    .effective_vfx_for(Some(&self.fighter_select.p1_id)),
+                            );
+                        }
                         if let Ok((h, mods)) =
                             compute_logic_mods_hash(&[self.pack.root_dir.as_path()])
                         {
@@ -585,6 +595,7 @@ impl SessionCoordinator {
                     self.fighter_select.p2_id = p2_id;
                     self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
                     batch.title_dirty = true;
+                    batch.audio_reload = true;
                 }
                 UiScreenAction::EnterMatch {
                     p1_id,
@@ -622,6 +633,7 @@ impl SessionCoordinator {
                     self.ui_flow.reset_match_hud();
                     batch.title_dirty = true;
                     batch.match_started = true;
+                    batch.audio_reload = true;
                 }
                 UiScreenAction::Rematch => {
                     let seed = self.runner.state.seed.wrapping_add(1);
@@ -706,4 +718,5 @@ pub struct UiActionBatch {
     pub save_settings: bool,
     pub save_controls: bool,
     pub match_started: bool,
+    pub audio_reload: bool,
 }

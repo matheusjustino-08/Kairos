@@ -1,6 +1,7 @@
 use std::f32::consts::PI;
 
 use glam::Vec3;
+use kairos_mod::{VfxBurstStyle, VfxConfig, VfxShape};
 use kairos_sim::{FighterState, GameState, KairosCancelKind, SimEvent, SimEventKind};
 
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
@@ -16,6 +17,21 @@ enum BurstKind {
     GuardBreak,
     KairosCancel(KairosCancelKind),
     ProjClash,
+}
+
+impl BurstKind {
+    fn style_key(self) -> &'static str {
+        match self {
+            Self::WhiffArc => "whiff",
+            Self::CleanHit => "clean_hit",
+            Self::HeavyHit => "heavy_hit",
+            Self::Blocked => "blocked",
+            Self::PerfectParry => "perfect_parry",
+            Self::GuardBreak => "guard_break",
+            Self::KairosCancel(_) => "kairos_cancel",
+            Self::ProjClash => "proj_clash",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +58,7 @@ pub struct VfxSystem {
     bursts: Vec<ImpactBurst>,
     streaks: Vec<DashStreak>,
     pub density: f32,
+    pub config: VfxConfig,
 }
 
 impl Default for VfxSystem {
@@ -56,7 +73,27 @@ impl VfxSystem {
             bursts: Vec::new(),
             streaks: Vec::new(),
             density: 1.0,
+            config: VfxConfig::default(),
         }
+    }
+
+    fn style_for(&self, kind: BurstKind) -> Option<&VfxBurstStyle> {
+        self.config.style_for(kind.style_key())
+    }
+
+    fn push_burst(&mut self, pos: Vec3, kind: BurstKind, base_lifetime: f32, seed: u32) {
+        let dur_scale = self
+            .style_for(kind)
+            .map(|s| s.duration_scale)
+            .unwrap_or(1.0)
+            .clamp(0.25, 3.0);
+        self.bursts.push(ImpactBurst {
+            pos,
+            kind,
+            age: 0.0,
+            lifetime: base_lifetime * dur_scale,
+            seed,
+        });
     }
 
     pub fn ingest_events(&mut self, events: &[SimEvent]) {
@@ -66,59 +103,37 @@ impl VfxSystem {
         for evt in events {
             let pos = vec3_fix_to_glam(evt.pos);
             match evt.kind {
-                SimEventKind::AttackStarted { .. } => self.bursts.push(ImpactBurst {
-                    pos: pos + Vec3::new(0.0, 1.05, 0.0),
-                    kind: BurstKind::WhiffArc,
-                    age: 0.0,
-                    lifetime: 0.12,
-                    seed: evt.seq,
-                }),
-                SimEventKind::AttackHit { damage, .. } => self.bursts.push(ImpactBurst {
-                    pos,
-                    kind: if damage >= 110 {
-                        BurstKind::HeavyHit
-                    } else {
-                        BurstKind::CleanHit
-                    },
-                    age: 0.0,
-                    lifetime: if damage >= 110 { 0.34 } else { 0.26 },
-                    seed: evt.seq,
-                }),
-                SimEventKind::AttackBlocked { .. } => self.bursts.push(ImpactBurst {
-                    pos,
-                    kind: BurstKind::Blocked,
-                    age: 0.0,
-                    lifetime: 0.22,
-                    seed: evt.seq,
-                }),
-                SimEventKind::PerfectParry { .. } => self.bursts.push(ImpactBurst {
-                    pos: pos + Vec3::new(0.0, 1.05, 0.0),
-                    kind: BurstKind::PerfectParry,
-                    age: 0.0,
-                    lifetime: 0.34,
-                    seed: evt.seq,
-                }),
-                SimEventKind::GuardBroken { .. } => self.bursts.push(ImpactBurst {
-                    pos: pos + Vec3::new(0.0, 1.0, 0.0),
-                    kind: BurstKind::GuardBreak,
-                    age: 0.0,
-                    lifetime: 0.45,
-                    seed: evt.seq,
-                }),
-                SimEventKind::KairosCancel { kind, .. } => self.bursts.push(ImpactBurst {
-                    pos: pos + Vec3::new(0.0, 0.95, 0.0),
-                    kind: BurstKind::KairosCancel(kind),
-                    age: 0.0,
-                    lifetime: 0.38,
-                    seed: evt.seq,
-                }),
-                SimEventKind::ProjectileClash { .. } => self.bursts.push(ImpactBurst {
-                    pos,
-                    kind: BurstKind::ProjClash,
-                    age: 0.0,
-                    lifetime: 0.26,
-                    seed: evt.seq,
-                }),
+                SimEventKind::AttackStarted { .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 1.05, 0.0), BurstKind::WhiffArc, 0.12, evt.seq);
+                }
+                SimEventKind::AttackHit { damage, .. } => {
+                    let heavy = damage >= 110;
+                    self.push_burst(
+                        pos,
+                        if heavy {
+                            BurstKind::HeavyHit
+                        } else {
+                            BurstKind::CleanHit
+                        },
+                        if heavy { 0.34 } else { 0.26 },
+                        evt.seq,
+                    );
+                }
+                SimEventKind::AttackBlocked { .. } => {
+                    self.push_burst(pos, BurstKind::Blocked, 0.22, evt.seq);
+                }
+                SimEventKind::PerfectParry { .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 1.05, 0.0), BurstKind::PerfectParry, 0.34, evt.seq);
+                }
+                SimEventKind::GuardBroken { .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 1.0, 0.0), BurstKind::GuardBreak, 0.45, evt.seq);
+                }
+                SimEventKind::KairosCancel { kind, .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 0.95, 0.0), BurstKind::KairosCancel(kind), 0.38, evt.seq);
+                }
+                SimEventKind::ProjectileClash { .. } => {
+                    self.push_burst(pos, BurstKind::ProjClash, 0.26, evt.seq);
+                }
                 _ => {}
             }
         }
@@ -171,6 +186,34 @@ impl VfxSystem {
         for b in &self.bursts {
             let t = (b.age / b.lifetime).clamp(0.0, 1.0);
             let alpha = 1.0 - t;
+            if let Some(style) = self.style_for(b.kind) {
+                let scale = style.scale.clamp(0.25, 3.0);
+                let p = style.primary_rgb_f32();
+                let s = style.secondary_rgb_f32();
+                let col1 = [p[0], p[1], p[2], alpha];
+                let col2 = [s[0], s[1], s[2], alpha];
+                let base_r = match b.kind {
+                    BurstKind::WhiffArc => (0.28 + t * 0.42) * scale,
+                    BurstKind::CleanHit => (0.22 + t * 0.95) * scale,
+                    BurstKind::HeavyHit => (0.28 + t * 1.35) * scale,
+                    BurstKind::Blocked => (0.25 + t * 0.65) * scale,
+                    BurstKind::PerfectParry => (0.28 + t * 1.15) * scale,
+                    BurstKind::GuardBreak => (0.30 + t * 1.65) * scale,
+                    BurstKind::KairosCancel(_) => (0.32 + t * 1.55) * scale,
+                    BurstKind::ProjClash => (0.20 + t * 0.85) * scale,
+                };
+                push_styled_burst(
+                    out,
+                    b.pos,
+                    base_r,
+                    style.shape,
+                    col1,
+                    col2,
+                    self.density,
+                    b.seed,
+                );
+                continue;
+            }
             match b.kind {
                 BurstKind::WhiffArc => {
                     let r = 0.28 + t * 0.42;
@@ -256,6 +299,54 @@ impl VfxSystem {
                 pos: s.b.to_array(),
                 color: col,
             });
+        }
+    }
+}
+
+fn push_styled_burst(
+    out: &mut Vec<LineVertex>,
+    center: Vec3,
+    radius: f32,
+    shape: VfxShape,
+    col1: [f32; 4],
+    col2: [f32; 4],
+    density: f32,
+    seed: u32,
+) {
+    match shape {
+        VfxShape::Ring => {
+            push_ring(out, center, radius, 12, col1);
+            push_ring(out, center + Vec3::Y * 0.05, radius * 0.68, 8, col2);
+            let rays = ((8.0 * density).round() as usize).max(4);
+            push_radial_sparks(out, center, radius * 0.25, radius * 1.05, rays, seed, col2);
+        }
+        VfxShape::Diamond => {
+            push_ring(out, center, radius, 4, col1);
+            push_ring(out, center + Vec3::Y * 0.08, radius * 0.62, 4, col2);
+            let rays = ((6.0 * density).round() as usize).max(4);
+            push_radial_sparks(out, center, radius * 0.18, radius * 0.95, rays, seed, col2);
+        }
+        VfxShape::Cross => {
+            push_ring(out, center, radius * 0.65, 4, col2);
+            for (ax, az) in [(1.0_f32, 0.35_f32), (-1.0_f32, -0.35_f32)] {
+                let d = Vec3::new(ax * 0.72, 0.68, az).normalize() * radius;
+                out.push(LineVertex {
+                    pos: (center - d).to_array(),
+                    color: col1,
+                });
+                out.push(LineVertex {
+                    pos: (center + d).to_array(),
+                    color: col1,
+                });
+            }
+            let rays = ((6.0 * density).round() as usize).max(4);
+            push_radial_sparks(out, center, radius * 0.2, radius * 0.9, rays, seed, col2);
+        }
+        VfxShape::Starburst => {
+            push_ring(out, center, radius, 10, col1);
+            push_ring(out, center + Vec3::Y * 0.04, radius * 0.52, 5, col2);
+            let rays = ((14.0 * density).round() as usize).max(8);
+            push_radial_sparks(out, center, radius * 0.12, radius * 1.30, rays, seed, col1);
         }
     }
 }
@@ -364,5 +455,34 @@ mod tests {
         lines.clear();
         vfx.build_lines(&mut lines);
         assert!(lines.is_empty(), "all VFX bursts must expire after lifetime");
+    }
+
+    #[test]
+    fn vfx_config_overrides_colors_shape_and_duration() {
+        let mut vfx = VfxSystem::new();
+        vfx.config.styles.insert(
+            "kairos_cancel".to_owned(),
+            VfxBurstStyle {
+                primary_color: "#FF4F17".to_owned(),
+                secondary_color: "#F4F5F6".to_owned(),
+                shape: VfxShape::Starburst,
+                scale: 1.5,
+                duration_scale: 1.5,
+                impact_frame_intensity: 1.4,
+            },
+        );
+        vfx.ingest_events(&[SimEvent {
+            frame: 5,
+            seq: 9,
+            kind: SimEventKind::KairosCancel {
+                player: 0,
+                kind: KairosCancelKind::Offensive,
+            },
+            pos: Vec3Fix::ZERO,
+        }]);
+        let mut lines = Vec::new();
+        vfx.build_lines(&mut lines);
+        assert!(lines.len() >= 30, "starburst style should emit multi-ring + rays");
+        assert!((lines[0].color[0] - 1.0).abs() < 0.02);
     }
 }

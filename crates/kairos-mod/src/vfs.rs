@@ -30,7 +30,12 @@ impl ModVfs {
 
         let mut by_id = BTreeMap::<String, ModLayer>::new();
         for &dir in dirs {
-            let manifest: ModManifest = read_toml(&dir.join("manifest.toml"))?;
+            let manifest_path = if dir.join("manifest.toml").is_file() {
+                dir.join("manifest.toml")
+            } else {
+                dir.join("mod.toml")
+            };
+            let manifest: ModManifest = read_toml(&manifest_path)?;
             if manifest.mod_api != CURRENT_MOD_API {
                 return Err(ModError::IncompatibleApi {
                     mod_id: manifest.id,

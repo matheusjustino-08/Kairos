@@ -1,0 +1,18 @@
+# KAIROS Mod Template — Per-Fighter SFX Override Example (`sfx.toml`)
+# Client-only cosmetic override: zero impact on online BLAKE3 handshakes.
+# Paths are resolved cleanly through ModVfs (supports .ogg Vorbis and .wav).
+
+[entries.whoosh]
+path = "audio/sfx/whoosh.ogg"
+gain = 0.95
+pitch = 1.05
+
+[entries.hit_heavy]
+path = "audio/sfx/hit_heavy.ogg"
+gain = 1.10
+pitch = 0.92
+
+[entries.kairos_cancel]
+path = "audio/sfx/kairos_cancel.ogg"
+gain = 1.08
+pitch = 1.00

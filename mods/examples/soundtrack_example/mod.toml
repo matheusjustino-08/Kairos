@@ -1,0 +1,7 @@
+id = "soundtrack_example"
+name = "KAIROS Soundtrack Example (16-Bit Battle Loop)"
+version = "1.0.0"
+mod_api = 1
+priority = 40
+type = "cosmetic"
+dependencies = []

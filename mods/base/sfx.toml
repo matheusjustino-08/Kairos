@@ -1,0 +1,62 @@
+# KAIROS Core Pack — Real CC0 Combat & UI Sound Effects (ModVfs)
+# Client-only cosmetic layer; zero impact on online BLAKE3 handshakes.
+
+[entries.whoosh]
+path = "audio/sfx/whoosh.ogg"
+gain = 0.90
+pitch = 1.00
+
+[entries.hit_light]
+path = "audio/sfx/hit_light.ogg"
+gain = 0.95
+pitch = 1.05
+
+[entries.hit_medium]
+path = "audio/sfx/hit_medium.ogg"
+gain = 1.00
+pitch = 1.00
+
+[entries.hit_heavy]
+path = "audio/sfx/hit_heavy.ogg"
+gain = 1.10
+pitch = 0.96
+
+[entries.block]
+path = "audio/sfx/block.ogg"
+gain = 0.95
+pitch = 1.00
+
+[entries.perfect_parry]
+path = "audio/sfx/perfect_parry.ogg"
+gain = 1.05
+pitch = 1.02
+
+[entries.guard_break]
+path = "audio/sfx/guard_break.ogg"
+gain = 1.12
+pitch = 0.95
+
+[entries.snap_step]
+path = "audio/sfx/snap_step.ogg"
+gain = 0.85
+pitch = 1.06
+
+[entries.kairos_cancel]
+path = "audio/sfx/kairos_cancel.ogg"
+gain = 1.08
+pitch = 1.00
+
+[entries.ko_boom]
+path = "audio/sfx/ko_boom.ogg"
+gain = 1.15
+pitch = 0.94
+
+[entries.ui_hover]
+path = "audio/sfx/ui_hover.wav"
+gain = 0.72
+pitch = 1.04
+
+[entries.ui_confirm]
+path = "audio/sfx/ui_confirm.wav"
+gain = 0.84
+pitch = 1.00

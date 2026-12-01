@@ -708,8 +708,14 @@ impl WireframeRenderer {
         self.ko_dramatic_timer > 0.0
     }
 
+    pub fn apply_vfx_config(&mut self, cfg: kairos_mod::VfxConfig) {
+        self.vfx.config = cfg.clamped();
+    }
+
     pub fn ingest_sim_events(&mut self, events: &[SimEvent]) {
-        if !self.impact_frames_enabled {
+        let impact_intensity = self.vfx.config.impact_frame_intensity;
+        let impact_active = self.impact_frames_enabled && impact_intensity > 0.05;
+        if !impact_active {
             self.impact_frame_queue.clear();
         }
         if events.is_empty() {
@@ -721,27 +727,39 @@ impl WireframeRenderer {
                 SimEventKind::AttackHit { damage, .. } => {
                     let heavy = damage >= 100;
                     self.camera.add_trauma(if heavy { 0.55 } else { 0.34 });
-                    if heavy && self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                    if heavy && impact_active && self.impact_frame_queue.is_empty() {
                         self.impact_frame_queue.extend([1, 2, 2]);
+                        if impact_intensity >= 1.3 {
+                            self.impact_frame_queue.push_back(2);
+                        }
                     }
                 }
                 SimEventKind::AttackBlocked { .. } => self.camera.add_trauma(0.18),
                 SimEventKind::PerfectParry { .. } => {
                     self.camera.add_trauma(0.30);
-                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                    if impact_active && self.impact_frame_queue.is_empty() {
                         self.impact_frame_queue.extend([1, 3]);
+                        if impact_intensity >= 1.3 {
+                            self.impact_frame_queue.push_back(1);
+                        }
                     }
                 }
                 SimEventKind::GuardBroken { .. } => {
                     self.camera.add_trauma(0.82);
-                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                    if impact_active && self.impact_frame_queue.is_empty() {
                         self.impact_frame_queue.extend([1, 2, 2]);
+                        if impact_intensity >= 1.3 {
+                            self.impact_frame_queue.push_back(2);
+                        }
                     }
                 }
                 SimEventKind::KairosCancel { .. } => {
                     self.camera.add_trauma(0.38);
-                    if self.impact_frames_enabled && self.impact_frame_queue.is_empty() {
+                    if impact_active && self.impact_frame_queue.is_empty() {
                         self.impact_frame_queue.extend([1, 3, 3]);
+                        if impact_intensity >= 1.3 {
+                            self.impact_frame_queue.push_back(3);
+                        }
                     }
                 }
                 SimEventKind::ProjectileClash { .. } => self.camera.add_trauma(0.28),
@@ -749,9 +767,12 @@ impl WireframeRenderer {
                     self.ko_dramatic_timer = 0.80;
                     self.camera.dramatic_zoom_timer = 0.85;
                     self.camera.add_trauma(0.86);
-                    if self.impact_frames_enabled {
+                    if impact_active {
                         self.impact_frame_queue.clear();
                         self.impact_frame_queue.extend([1, 2, 2, 1]);
+                        if impact_intensity >= 1.3 {
+                            self.impact_frame_queue.push_back(2);
+                        }
                     }
                 }
                 _ => {}

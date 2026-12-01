@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kairos_app::audio::{AudioEngine, SfxId};
+use kairos_app::audio::{AudioEngine, BgmCue, SfxId};
 use kairos_app::egui_bridge::EguiBridge;
 use kairos_app::i18n::{I18n, Locale};
 use kairos_app::input_router::{InputRouter, NavAction};
@@ -201,10 +201,12 @@ fn main() {
 
     let initial_visual = VisualFrameSnapshots::from_state(session.render_state());
     let applied_window_mode = settings.video.window_mode;
+    let mut audio = AudioEngine::new();
+    audio.load_pack_audio(&session.pack, Some(&session.fighter_select.p1_id));
     let mut app = KairosApp {
         window: None,
         renderer: None,
-        audio: AudioEngine::new(),
+        audio,
         egui: EguiBridge::new(),
         input: InputRouter::new(),
         session,
@@ -527,6 +529,31 @@ impl KairosApp {
         }
     }
 
+    fn reload_pack_audio(&mut self) {
+        self.audio.load_pack_audio(
+            &self.session.pack,
+            Some(&self.session.fighter_select.p1_id),
+        );
+    }
+
+    fn current_bgm_cue(&self) -> BgmCue {
+        match self.session.ui_flow.screen {
+            AppScreen::InMatch { .. } => {
+                if self.session.ui_flow.victory_active {
+                    BgmCue::Victory
+                } else {
+                    BgmCue::Battle {
+                        arena_id: self.session.pack.arena.name.clone(),
+                        fighter_id: Some(self.session.fighter_select.p1_id.clone()),
+                        round_seed: self.session.render_state().seed,
+                    }
+                }
+            }
+            AppScreen::CharacterSelect { .. } => BgmCue::FighterSelect,
+            _ => BgmCue::Menu,
+        }
+    }
+
     fn handle_ui_batch(&mut self, batch: UiActionBatch) {
         let mut played_confirm = false;
         match batch.outcome {
@@ -552,6 +579,9 @@ impl KairosApp {
                 .controls
                 .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
             played_confirm = true;
+        }
+        if batch.audio_reload {
+            self.reload_pack_audio();
         }
         if batch.match_started {
             self.ko_slowmo_timer = 0.0;
@@ -825,6 +855,7 @@ impl KairosApp {
         if apply_matchup {
             self.session
                 .apply_fighter_matchup(self.renderer.as_mut(), self.locale, &self.i18n);
+            self.reload_pack_audio();
             let st = self.session.render_state();
             self.input.reset_camera_for_match(st, local_idx);
             self.visual_snapshots.snap_to_state(st);
@@ -946,6 +977,11 @@ impl ApplicationHandler for KairosApp {
             }
         }
 
+        renderer.apply_vfx_config(
+            self.session
+                .pack
+                .effective_vfx_for(Some(&self.session.fighter_select.p1_id)),
+        );
         self.egui.init(&window, &renderer);
         renderer.set_vsync(self.settings.video.vsync);
         self.session.start_watcher();
@@ -1179,8 +1215,11 @@ impl ApplicationHandler for KairosApp {
                 self.locale,
                 &self.i18n,
             );
-            if title_dirty && let Some(window) = &self.window {
-                window.set_title(&self.window_title());
+            if title_dirty {
+                self.reload_pack_audio();
+                if let Some(window) = &self.window {
+                    window.set_title(&self.window_title());
+                }
             }
         }
 
@@ -1267,6 +1306,9 @@ impl ApplicationHandler for KairosApp {
             event_loop.exit();
             return;
         }
+        let cue = self.current_bgm_cue();
+        self.audio
+            .update_bgm(&cue, &self.settings.audio, self.window_focused);
         self.sync_cursor_grab();
 
         let local_idx = self.local_player_index();

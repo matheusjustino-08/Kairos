@@ -1,0 +1,60 @@
+# KAIROS Core Pack — Geometric Combat VFX & Impact Frames (Client-only)
+# Colors in #RRGGBB hex; shapes: "ring" | "diamond" | "cross" | "starburst".
+
+impact_frame_intensity = 1.0
+
+[styles.whiff]
+primary_color = "#C8D0DC"
+secondary_color = "#8C93A1"
+shape = "ring"
+scale = 0.92
+duration_scale = 1.00
+impact_frame_intensity = 0.0
+
+[styles.clean_hit]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "starburst"
+scale = 1.00
+duration_scale = 1.00
+impact_frame_intensity = 0.4
+
+[styles.heavy_hit]
+primary_color = "#FF4F17"
+secondary_color = "#FFD166"
+shape = "starburst"
+scale = 1.18
+duration_scale = 1.05
+impact_frame_intensity = 1.0
+
+[styles.blocked]
+primary_color = "#70D6FF"
+secondary_color = "#F4F5F6"
+shape = "diamond"
+scale = 0.95
+duration_scale = 1.00
+impact_frame_intensity = 0.0
+
+[styles.perfect_parry]
+primary_color = "#F4F5F6"
+secondary_color = "#00E5C3"
+shape = "cross"
+scale = 1.15
+duration_scale = 1.05
+impact_frame_intensity = 1.1
+
+[styles.guard_break]
+primary_color = "#FF2E4C"
+secondary_color = "#FFB703"
+shape = "starburst"
+scale = 1.25
+duration_scale = 1.15
+impact_frame_intensity = 1.2
+
+[styles.kairos_cancel]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "diamond"
+scale = 1.22
+duration_scale = 1.10
+impact_frame_intensity = 1.15

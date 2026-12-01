@@ -1,14 +1,20 @@
+use std::collections::BTreeMap;
 use std::f32::consts::TAU;
+use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
+use kairos_mod::{BaseModPack, SfxConfig, SoundtrackConfig};
 use kairos_sim::{SimEvent, SimEventKind};
+use lewton::inside_ogg::OggStreamReader;
 
 use crate::settings::{AudioChannel, AudioSettings};
 
 pub const SYNTH_SAMPLE_RATE: u32 = 44_100;
 const MAX_ACTIVE_VOICES: usize = 16;
+const MAX_DECODED_SAMPLES: usize = (SYNTH_SAMPLE_RATE as usize) * 600;
+const BGM_CROSSFADE_SECS: f32 = 0.45;
 
 /// Procedural combat and UI SFX catalog synthesized entirely in memory at startup.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,6 +94,8 @@ impl SfxId {
 
 struct SfxBank {
     buffers: [Arc<[f32]>; 14],
+    gains: [f32; 14],
+    pitches: [f32; 14],
 }
 
 impl SfxBank {
@@ -109,12 +117,60 @@ impl SfxBank {
                 Arc::from(synth_ui_hover()),
                 Arc::from(synth_ui_confirm()),
             ],
+            gains: [1.0; 14],
+            pitches: [1.0; 14],
         }
     }
 
     pub fn buffer(&self, id: SfxId) -> Arc<[f32]> {
         Arc::clone(&self.buffers[id.bank_index()])
     }
+
+    pub fn entry_scale(&self, id: SfxId) -> (f32, f32) {
+        let idx = id.bank_index();
+        (self.gains[idx], self.pitches[idx])
+    }
+
+    pub fn with_overrides(&self, pack: &BaseModPack, sfx_cfg: &SfxConfig) -> Self {
+        let mut out = Self {
+            buffers: self.buffers.clone(),
+            gains: [1.0; 14],
+            pitches: [1.0; 14],
+        };
+        for id in SfxId::ALL {
+            let full_slug = id.slug();
+            let short_slug = full_slug.strip_prefix("sfx_").unwrap_or(full_slug);
+            let entry = sfx_cfg
+                .entries
+                .get(short_slug)
+                .or_else(|| sfx_cfg.entries.get(full_slug));
+            if let Some(entry) = entry {
+                if !entry.path.is_empty()
+                    && let Some((_, bytes)) = pack.resolve_audio_bytes(&entry.path)
+                    && let Some(decoded) = decode_audio_bytes_to_mono_44k(&bytes)
+                {
+                    out.buffers[id.bank_index()] = Arc::from(decoded);
+                }
+                out.gains[id.bank_index()] = entry.gain.clamp(0.0, 2.0);
+                out.pitches[id.bank_index()] = entry.pitch.clamp(0.5, 2.0);
+            }
+        }
+        out
+    }
+}
+
+/// High-level screen/combat soundtrack selection state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BgmCue {
+    Silent,
+    Menu,
+    FighterSelect,
+    Battle {
+        arena_id: String,
+        fighter_id: Option<String>,
+        round_seed: u64,
+    },
+    Victory,
 }
 
 struct ActiveVoice {
@@ -124,13 +180,51 @@ struct ActiveVoice {
     gain: f32,
 }
 
-/// Lock-guarded polyphonic resampler + soft limiter fed by both gameplay events and UI interactions.
-#[derive(Default)]
+struct BgmLayer {
+    samples: Arc<[f32]>,
+    cursor: f64,
+    step: f64,
+    env: f32,
+    fading_out: bool,
+}
+
+/// Lock-guarded polyphonic resampler + looping BGM mixer + soft limiter.
 pub struct VoiceMixer {
     voices: Vec<ActiveVoice>,
+    bgm_active: Option<BgmLayer>,
+    bgm_fading: Option<BgmLayer>,
+    bgm_current_key: Option<String>,
+    bgm_target_gain: f32,
+    bgm_current_gain: f32,
+    out_sample_rate: u32,
+}
+
+impl Default for VoiceMixer {
+    fn default() -> Self {
+        Self {
+            voices: Vec::new(),
+            bgm_active: None,
+            bgm_fading: None,
+            bgm_current_key: None,
+            bgm_target_gain: 0.56,
+            bgm_current_gain: 0.56,
+            out_sample_rate: SYNTH_SAMPLE_RATE,
+        }
+    }
 }
 
 impl VoiceMixer {
+    pub fn set_out_sample_rate(&mut self, sr: u32) {
+        self.out_sample_rate = sr.max(8_000);
+        let step = (SYNTH_SAMPLE_RATE as f64) / (self.out_sample_rate as f64);
+        if let Some(layer) = &mut self.bgm_active {
+            layer.step = step;
+        }
+        if let Some(layer) = &mut self.bgm_fading {
+            layer.step = step;
+        }
+    }
+
     pub fn push_voice(&mut self, samples: Arc<[f32]>, out_sample_rate: u32, pitch: f32, gain: f32) {
         if samples.is_empty() || gain <= 0.0001 {
             return;
@@ -148,15 +242,85 @@ impl VoiceMixer {
         });
     }
 
+    pub fn set_bgm_gain(&mut self, gain: f32) {
+        self.bgm_target_gain = if gain.is_finite() {
+            gain.clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+    }
+
+    pub fn switch_bgm(&mut self, key: &str, samples: Option<Arc<[f32]>>) {
+        if self.bgm_current_key.as_deref() == Some(key) {
+            return;
+        }
+        self.bgm_current_key = Some(key.to_owned());
+        if let Some(mut old) = self.bgm_active.take() {
+            old.fading_out = true;
+            self.bgm_fading = Some(old);
+        }
+        if let Some(buf) = samples.filter(|b| !b.is_empty()) {
+            let step = (SYNTH_SAMPLE_RATE as f64) / (self.out_sample_rate.max(8_000) as f64);
+            self.bgm_active = Some(BgmLayer {
+                samples: buf,
+                cursor: 0.0,
+                step,
+                env: 0.0,
+                fading_out: false,
+            });
+        }
+    }
+
     pub fn active_voice_count(&self) -> usize {
         self.voices.len()
     }
 
-    pub fn render_mono_sample(&mut self) -> f32 {
-        if self.voices.is_empty() {
-            return 0.0;
+    pub fn has_active_bgm(&self) -> bool {
+        self.bgm_active.is_some()
+    }
+
+    fn step_bgm_layer(layer: &mut BgmLayer, fade_delta: f32) -> (f32, bool) {
+        if layer.samples.is_empty() {
+            return (0.0, true);
         }
+        if layer.fading_out {
+            layer.env = (layer.env - fade_delta).max(0.0);
+        } else {
+            layer.env = (layer.env + fade_delta).min(1.0);
+        }
+        let len = layer.samples.len();
+        let idx = (layer.cursor as usize) % len;
+        let next_idx = (idx + 1) % len;
+        let frac = (layer.cursor - (layer.cursor.floor())) as f32;
+        let s0 = layer.samples[idx];
+        let s1 = layer.samples[next_idx];
+        let sample = (s0 + (s1 - s0) * frac) * layer.env;
+        layer.cursor += layer.step;
+        if layer.cursor >= len as f64 {
+            layer.cursor -= len as f64;
+        }
+        let finished = layer.fading_out && layer.env <= 0.0001;
+        (sample, finished)
+    }
+
+    pub fn render_mono_sample(&mut self) -> f32 {
         let mut sum = 0.0_f32;
+        let gain_slew = 1.0 / ((self.out_sample_rate as f32) * 0.05).max(1.0);
+        self.bgm_current_gain += (self.bgm_target_gain - self.bgm_current_gain) * gain_slew;
+
+        let fade_delta = 1.0 / ((self.out_sample_rate as f32) * BGM_CROSSFADE_SECS).max(1.0);
+        if let Some(layer) = &mut self.bgm_active {
+            let (s, _) = Self::step_bgm_layer(layer, fade_delta);
+            sum += s * self.bgm_current_gain * 0.55;
+        }
+        if let Some(layer) = &mut self.bgm_fading {
+            let (s, done) = Self::step_bgm_layer(layer, fade_delta);
+            sum += s * self.bgm_current_gain * 0.55;
+            if done {
+                self.bgm_fading = None;
+            }
+        }
+
         let mut i = 0usize;
         while i < self.voices.len() {
             let v = &mut self.voices[i];
@@ -176,13 +340,123 @@ impl VoiceMixer {
                 i += 1;
             }
         }
-        (sum * 0.85).tanh()
+        if sum.abs() < 1e-6 {
+            0.0
+        } else {
+            (sum * 0.85).tanh()
+        }
     }
 }
 
-/// Lightweight native audio synthesizer & mixer backed by `cpal` (falls back silently when headless).
+/// Decodes `.wav` (`hound`) or `.ogg` Vorbis (`lewton`) into mono 44.1 kHz `f32` PCM.
+pub fn decode_audio_bytes_to_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+    if bytes.len() < 16 {
+        return None;
+    }
+    if bytes.starts_with(b"RIFF") {
+        decode_wav_mono_44k(bytes)
+    } else if bytes.starts_with(b"OggS") {
+        decode_ogg_mono_44k(bytes)
+    } else {
+        decode_ogg_mono_44k(bytes).or_else(|| decode_wav_mono_44k(bytes))
+    }
+}
+
+fn decode_wav_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+    let reader = hound::WavReader::new(Cursor::new(bytes)).ok()?;
+    let spec = reader.spec();
+    let channels = (spec.channels as usize).max(1);
+    let src_rate = spec.sample_rate.max(8_000);
+    let mut mono = Vec::new();
+    match spec.sample_format {
+        hound::SampleFormat::Float => {
+            let mut acc = 0.0_f32;
+            let mut ch = 0usize;
+            for s in reader.into_samples::<f32>().flatten() {
+                acc += if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                ch += 1;
+                if ch == channels {
+                    mono.push(acc / (channels as f32));
+                    acc = 0.0;
+                    ch = 0;
+                    if mono.len() >= MAX_DECODED_SAMPLES {
+                        break;
+                    }
+                }
+            }
+        }
+        hound::SampleFormat::Int => {
+            let max_val = ((1_i64 << (spec.bits_per_sample.clamp(8, 31) - 1)) as f32).max(1.0);
+            let mut acc = 0.0_f32;
+            let mut ch = 0usize;
+            for s in reader.into_samples::<i32>().flatten() {
+                acc += ((s as f32) / max_val).clamp(-1.0, 1.0);
+                ch += 1;
+                if ch == channels {
+                    mono.push(acc / (channels as f32));
+                    acc = 0.0;
+                    ch = 0;
+                    if mono.len() >= MAX_DECODED_SAMPLES {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if mono.is_empty() {
+        return None;
+    }
+    Some(resample_mono_linear(&mono, src_rate, SYNTH_SAMPLE_RATE))
+}
+
+fn decode_ogg_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+    let mut reader = OggStreamReader::new(Cursor::new(bytes)).ok()?;
+    let channels = (reader.ident_hdr.audio_channels as usize).max(1);
+    let src_rate = reader.ident_hdr.audio_sample_rate.max(8_000);
+    let mut mono = Vec::new();
+    while let Some(pkt) = reader.read_dec_packet_itl().ok()? {
+        for frame in pkt.chunks_exact(channels) {
+            let sum: f32 = frame.iter().map(|&s| (s as f32) / 32768.0).sum();
+            mono.push((sum / (channels as f32)).clamp(-1.0, 1.0));
+            if mono.len() >= MAX_DECODED_SAMPLES {
+                break;
+            }
+        }
+        if mono.len() >= MAX_DECODED_SAMPLES {
+            break;
+        }
+    }
+    if mono.is_empty() {
+        return None;
+    }
+    Some(resample_mono_linear(&mono, src_rate, SYNTH_SAMPLE_RATE))
+}
+
+fn resample_mono_linear(src: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+    if src.is_empty() || src_rate == dst_rate {
+        return src.to_vec();
+    }
+    let ratio = (src_rate as f64) / (dst_rate as f64);
+    let out_len = ((src.len() as f64) / ratio)
+        .round()
+        .clamp(1.0, MAX_DECODED_SAMPLES as f64) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = (i as f64) * ratio;
+        let idx = (pos as usize).min(src.len() - 1);
+        let next = (idx + 1).min(src.len() - 1);
+        let frac = (pos - (idx as f64)) as f32;
+        out.push(src[idx] + (src[next] - src[idx]) * frac);
+    }
+    out
+}
+
+/// Hybrid audio engine decoding mod `.wav`/`.ogg` assets via `ModVfs` with procedural fallback.
 pub struct AudioEngine {
+    synth_bank: SfxBank,
     bank: SfxBank,
+    soundtrack: SoundtrackConfig,
+    bgm_cache: BTreeMap<String, Arc<[f32]>>,
     mixer: Arc<Mutex<VoiceMixer>>,
     _stream: Option<Stream>,
     device_sample_rate: u32,
@@ -191,14 +465,27 @@ pub struct AudioEngine {
 impl AudioEngine {
     /// Initializes audio output using the default system device, falling back cleanly to silent mode if unavailable.
     pub fn new() -> Self {
-        let bank = SfxBank::generate();
+        let synth_bank = SfxBank::generate();
+        let bank = SfxBank {
+            buffers: synth_bank.buffers.clone(),
+            gains: synth_bank.gains,
+            pitches: synth_bank.pitches,
+        };
         let mixer = Arc::new(Mutex::new(VoiceMixer::default()));
         let (stream, device_sample_rate) = match init_cpal_stream(Arc::clone(&mixer)) {
-            Some((s, sr)) => (Some(s), sr),
+            Some((s, sr)) => {
+                if let Ok(mut guard) = mixer.lock() {
+                    guard.set_out_sample_rate(sr);
+                }
+                (Some(s), sr)
+            }
             None => (None, SYNTH_SAMPLE_RATE),
         };
         Self {
+            synth_bank,
             bank,
+            soundtrack: SoundtrackConfig::default(),
+            bgm_cache: BTreeMap::new(),
             mixer,
             _stream: stream,
             device_sample_rate,
@@ -207,12 +494,130 @@ impl AudioEngine {
 
     /// Creates an offline/silent audio engine without opening hardware output devices (ideal for headless tests/CI).
     pub fn new_headless() -> Self {
+        let synth_bank = SfxBank::generate();
+        let bank = SfxBank {
+            buffers: synth_bank.buffers.clone(),
+            gains: synth_bank.gains,
+            pitches: synth_bank.pitches,
+        };
         Self {
-            bank: SfxBank::generate(),
+            synth_bank,
+            bank,
+            soundtrack: SoundtrackConfig::default(),
+            bgm_cache: BTreeMap::new(),
             mixer: Arc::new(Mutex::new(VoiceMixer::default())),
             _stream: None,
             device_sample_rate: SYNTH_SAMPLE_RATE,
         }
+    }
+
+    /// Loads SFX overrides (`sfx.toml`) and soundtrack `.wav`/`.ogg` tracks from `ModVfs`.
+    pub fn load_pack_audio(&mut self, pack: &BaseModPack, active_fighter_id: Option<&str>) {
+        let sfx_cfg = pack.effective_sfx_for(active_fighter_id);
+        self.bank = self.synth_bank.with_overrides(pack, &sfx_cfg);
+        self.soundtrack = pack.soundtrack.clone().clamped();
+        self.bgm_cache.clear();
+
+        let mut paths: Vec<String> = Vec::new();
+        for opt in [
+            self.soundtrack.menu.as_ref(),
+            self.soundtrack.fighter_select.as_ref(),
+            self.soundtrack.battle.as_ref(),
+            self.soundtrack.victory.as_ref(),
+        ] {
+            if let Some(p) = opt {
+                paths.push(p.clone());
+            }
+        }
+        paths.extend(self.soundtrack.battle_playlist.iter().cloned());
+        paths.extend(self.soundtrack.arena_overrides.values().cloned());
+        paths.extend(self.soundtrack.fighter_themes.values().cloned());
+        paths.sort();
+        paths.dedup();
+
+        for rel in paths {
+            if let Some((_, bytes)) = pack.resolve_audio_bytes(&rel)
+                && let Some(decoded) = decode_audio_bytes_to_mono_44k(&bytes)
+            {
+                self.bgm_cache.insert(rel, Arc::from(decoded));
+            }
+        }
+        if let Ok(mut mixer) = self.mixer.lock() {
+            mixer.bgm_current_key = None;
+        }
+    }
+
+    pub fn decoded_bgm_count(&self) -> usize {
+        self.bgm_cache.len()
+    }
+
+    fn resolve_bgm_path(&self, cue: &BgmCue) -> Option<&str> {
+        match cue {
+            BgmCue::Silent => None,
+            BgmCue::Menu => self
+                .soundtrack
+                .menu
+                .as_deref()
+                .or(self.soundtrack.fighter_select.as_deref()),
+            BgmCue::FighterSelect => self
+                .soundtrack
+                .fighter_select
+                .as_deref()
+                .or(self.soundtrack.menu.as_deref()),
+            BgmCue::Victory => self
+                .soundtrack
+                .victory
+                .as_deref()
+                .or(self.soundtrack.menu.as_deref()),
+            BgmCue::Battle {
+                arena_id,
+                fighter_id,
+                round_seed,
+            } => {
+                if let Some(fid) = fighter_id
+                    && let Some(theme) = self.soundtrack.fighter_themes.get(fid)
+                    && self.bgm_cache.contains_key(theme)
+                {
+                    return Some(theme.as_str());
+                }
+                if let Some(arena_bgm) = self.soundtrack.arena_overrides.get(arena_id)
+                    && self.bgm_cache.contains_key(arena_bgm)
+                {
+                    return Some(arena_bgm.as_str());
+                }
+                if !self.soundtrack.battle_playlist.is_empty() {
+                    let idx = (*round_seed as usize) % self.soundtrack.battle_playlist.len();
+                    let cand = &self.soundtrack.battle_playlist[idx];
+                    if self.bgm_cache.contains_key(cand) {
+                        return Some(cand.as_str());
+                    }
+                }
+                self.soundtrack
+                    .battle
+                    .as_deref()
+                    .filter(|p| self.bgm_cache.contains_key(*p))
+            }
+        }
+    }
+
+    /// Updates continuous looping soundtrack playback and smooth crossfade for the active screen/focus.
+    pub fn update_bgm(&self, cue: &BgmCue, audio: &AudioSettings, window_focused: bool) {
+        let gain = audio.effective_gain(AudioChannel::Bgm, window_focused)
+            * self.soundtrack.volume_scale.clamp(0.0, 2.0);
+        let target_path = self.resolve_bgm_path(cue);
+        let key = target_path.unwrap_or("__silent__");
+        let buf = target_path.and_then(|p| self.bgm_cache.get(p).cloned());
+        if let Ok(mut mixer) = self.mixer.lock() {
+            mixer.set_bgm_gain(gain);
+            mixer.switch_bgm(key, buf);
+        }
+    }
+
+    pub fn has_bgm_playing(&self) -> bool {
+        self.mixer
+            .lock()
+            .map(|m| m.has_active_bgm())
+            .unwrap_or(false)
     }
 
     pub fn has_output_device(&self) -> bool {
@@ -237,7 +642,7 @@ impl AudioEngine {
             .unwrap_or(0.0)
     }
 
-    /// Plays a synthesized SFX routed through the specified [`AudioChannel`] and `AudioSettings`.
+    /// Plays a decoded or synthesized SFX routed through [`AudioChannel`] and `AudioSettings`.
     pub fn play_sfx(
         &self,
         id: SfxId,
@@ -246,13 +651,14 @@ impl AudioEngine {
         window_focused: bool,
         pitch: f32,
     ) {
-        let gain = audio.effective_gain(channel, window_focused);
+        let (entry_gain, entry_pitch) = self.bank.entry_scale(id);
+        let gain = audio.effective_gain(channel, window_focused) * entry_gain;
         if gain <= 0.0001 {
             return;
         }
         let buf = self.bank.buffer(id);
         if let Ok(mut mixer) = self.mixer.lock() {
-            mixer.push_voice(buf, self.device_sample_rate, pitch, gain);
+            mixer.push_voice(buf, self.device_sample_rate, pitch * entry_pitch, gain);
         }
     }
 
@@ -794,5 +1200,58 @@ mod tests {
             max_out = max_out.max(s.abs());
         }
         assert!(max_out > 0.05, "mixed combat voices must render audible output");
+    }
+
+    #[test]
+    fn decodes_cc0_wav_and_ogg_from_base_mod_pack_and_loops_bgm() {
+        let pack = BaseModPack::load_default().expect("mods/base");
+        let (_, wav_bytes) = pack
+            .resolve_audio_bytes("audio/sfx/ui_confirm.wav")
+            .expect("cc0 wav must exist via ModVfs");
+        let wav_pcm = decode_audio_bytes_to_mono_44k(&wav_bytes).expect("wav decode");
+        assert!(wav_pcm.len() > 2000 && wav_pcm.iter().all(|s| s.is_finite()));
+
+        let (_, ogg_bytes) = pack
+            .resolve_audio_bytes("audio/sfx/whoosh.ogg")
+            .expect("cc0 ogg must exist via ModVfs");
+        let ogg_pcm = decode_audio_bytes_to_mono_44k(&ogg_bytes).expect("ogg decode");
+        assert!(ogg_pcm.len() > 1000 && ogg_pcm.iter().all(|s| s.is_finite()));
+
+        let mut engine = AudioEngine::new_headless();
+        engine.load_pack_audio(&pack, Some("kuro"));
+        assert!(
+            engine.decoded_bgm_count() >= 2,
+            "base pack should decode at least menu and battle CC0 BGM tracks"
+        );
+
+        let settings = AudioSettings::default();
+        engine.update_bgm(&BgmCue::Menu, &settings, true);
+        assert!(engine.has_bgm_playing());
+        let mut menu_peak = 0.0_f32;
+        for _ in 0..1024 {
+            let s = engine.render_sample_for_test();
+            assert!(s.is_finite() && (-1.0..=1.0).contains(&s));
+            menu_peak = menu_peak.max(s.abs());
+        }
+        assert!(menu_peak > 0.0005, "looping BGM must produce audible output");
+
+        engine.update_bgm(
+            &BgmCue::Battle {
+                arena_id: "default".to_owned(),
+                fighter_id: Some("kuro".to_owned()),
+                round_seed: 7,
+            },
+            &settings,
+            true,
+        );
+        assert!(engine.has_bgm_playing());
+        for _ in 0..512 {
+            let s = engine.render_sample_for_test();
+            assert!(s.is_finite() && (-1.0..=1.0).contains(&s));
+        }
+
+        // Unfocused window fades BGM target gain down cleanly.
+        engine.update_bgm(&BgmCue::Menu, &settings, false);
+        assert!(engine.has_bgm_playing());
     }
 }

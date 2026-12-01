@@ -1,0 +1,22 @@
+# KAIROS Mod Template — Combat VFX & Impact Frame Example (`vfx.toml`)
+# Client-only cosmetic override: safe in online ranked lobbies.
+# Available burst keys: whiff, clean_hit, heavy_hit, blocked, perfect_parry, guard_break, kairos_cancel, proj_clash
+# Available shapes: "ring" | "diamond" | "cross" | "starburst"
+
+impact_frame_intensity = 1.0
+
+[styles.clean_hit]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "starburst"
+scale = 1.05
+duration_scale = 1.00
+impact_frame_intensity = 0.5
+
+[styles.kairos_cancel]
+primary_color = "#FF4F17"
+secondary_color = "#F4F5F6"
+shape = "diamond"
+scale = 1.25
+duration_scale = 1.10
+impact_frame_intensity = 1.2

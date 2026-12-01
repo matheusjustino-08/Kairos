@@ -46,6 +46,8 @@ cpal = "0.18.2"
 png = "0.17"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+hound = "3.5"
+lewton = "0.10.2"
 
 [profile.dev]
 opt-level = 1

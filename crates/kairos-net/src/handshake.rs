@@ -58,7 +58,11 @@ pub fn compute_logic_mods_hash(mod_dirs: &[&Path]) -> Result<([u8; 32], Vec<Logi
     let mut logic_manifests: Vec<(i32, String, ModManifest, &Path)> = Vec::new();
 
     for &dir in mod_dirs {
-        let manifest_path = dir.join("manifest.toml");
+        let manifest_path = if dir.join("manifest.toml").is_file() {
+            dir.join("manifest.toml")
+        } else {
+            dir.join("mod.toml")
+        };
         let text = fs::read_to_string(&manifest_path).map_err(|e| NetError::Io {
             path: manifest_path.clone(),
             msg: e.to_string(),
@@ -139,19 +143,23 @@ fn collect_logic_files(
         let path = entry.path();
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
-            // Skip client-only translation directories during simulation logic hashing.
-            if file_name.eq_ignore_ascii_case("locales") {
+            // Skip client-only translation and audio directories during simulation logic hashing.
+            if file_name.eq_ignore_ascii_case("locales")
+                || file_name.eq_ignore_ascii_case("audio")
+            {
                 continue;
             }
             collect_logic_files(root, &path, out)?;
         } else if path.is_file() {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            // Skip client-side visual mesh model.glb (logic Root Motion lives in baked_motion.bin)
-            // and presentation/local config files (profile.toml, visuals.toml, settings.toml, controls.toml).
+            // Skip client-side visual/audio mesh & presentation configs from simulation logic hashing.
             if file_name.eq_ignore_ascii_case("model.glb")
                 || file_name.eq_ignore_ascii_case("profile.toml")
                 || file_name.eq_ignore_ascii_case("visuals.toml")
                 || file_name.eq_ignore_ascii_case("anim_map.toml")
+                || file_name.eq_ignore_ascii_case("sfx.toml")
+                || file_name.eq_ignore_ascii_case("soundtrack.toml")
+                || file_name.eq_ignore_ascii_case("vfx.toml")
                 || file_name.eq_ignore_ascii_case("settings.toml")
                 || file_name.eq_ignore_ascii_case("controls.toml")
             {
@@ -205,4 +213,30 @@ pub fn verify_handshake(local: &HandshakePacket, remote: &HandshakePacket) -> Re
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairos_mod::BaseModPack;
+
+    #[test]
+    fn cosmetic_audio_vfx_and_soundtrack_mods_never_change_logic_handshake_hash() {
+        let base_dir = BaseModPack::find_base_mod_dir().expect("mods/base");
+        let mods_root = base_dir.parent().expect("mods root");
+        let soundtrack_dir = mods_root.join("examples").join("soundtrack_example");
+        let vfx_dir = mods_root.join("examples").join("vfx_sfx_example");
+
+        let (base_hash, base_entries) =
+            compute_logic_mods_hash(&[base_dir.as_path()]).expect("base hash");
+        let (layered_hash, layered_entries) = compute_logic_mods_hash(&[
+            base_dir.as_path(),
+            soundtrack_dir.as_path(),
+            vfx_dir.as_path(),
+        ])
+        .expect("layered hash");
+
+        assert_eq!(base_hash, layered_hash);
+        assert_eq!(base_entries, layered_entries);
+    }
 }

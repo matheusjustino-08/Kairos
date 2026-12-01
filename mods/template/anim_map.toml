@@ -1,0 +1,24 @@
+# KAIROS Fighter Animation Normalizer (`anim_map.toml`)
+# Client-only cosmetic mapping: NEVER affects deterministic simulation or BLAKE3 handshakes.
+
+# Global root yaw rotation applied to match KAIROS arena +X facing direction (degrees).
+facing_offset_deg = 90.0
+
+# Uniform height scaling target when baking custom skeletons via `import-fighter`.
+target_height_m = 1.75
+
+# Map custom GLB clip names on the left to canonical KAIROS animation slots on the right,
+# or override any canonical slot name with an alternate GLB clip name.
+[aliases]
+Idle_A = "idle"
+Running_A = "run"
+Jump_Full_Short = "jump"
+1H_Melee_Attack_Slice_Diagonal = "jab"
+Blocking = "guard"
+Hit_B = "hitstun"
+Death_B = "ko"
+
+# Joint attachments keep rigid weapons/shields aligned with hands during combat.
+# [attachments]
+# right_hand_bone = "handslot.r"
+# left_hand_bone = "handslot.l"
