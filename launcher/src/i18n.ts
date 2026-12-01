@@ -44,6 +44,13 @@ export interface LauncherDict {
     hubIndexUrl: string;
     searchMods: string;
     allTypes: string;
+    allCategories: string;
+    catFighter: string;
+    catArena: string;
+    catBgm: string;
+    catSfxVfx: string;
+    examplesBannerTitle: string;
+    examplesBannerHint: string;
     importTitle: string;
     glbPath: string;
     fighterId: string;
@@ -65,7 +72,7 @@ export interface LauncherDict {
 }
 
 const EN: LauncherDict = {
-  brandSub: "DETERMINISTIC 60HZ LAUNCHER",
+  brandSub: "OPEN 3D ARENA // 60HZ ROLLBACK LAUNCHER",
   tabs: {
     profiles: "MODPACK PROFILES",
     modHub: "MOD HUB",
@@ -108,6 +115,13 @@ const EN: LauncherDict = {
     hubIndexUrl: "MOD HUB INDEX URL",
     searchMods: "FILTER BY ID, NAME OR TAG...",
     allTypes: "ALL CLASSES",
+    allCategories: "ALL CATEGORIES",
+    catFighter: "FIGHTERS",
+    catArena: "ARENAS",
+    catBgm: "SOUNDTRACK (BGM)",
+    catSfxVfx: "SFX & VFX",
+    examplesBannerTitle: "OFFICIAL MOD EXAMPLES INCLUDED IN HUB",
+    examplesBannerHint: "Filter BGM or SFX & VFX to install 1-click verified CC0 example packs.",
     importTitle: "FIGHTER ASSET BAKER (import-fighter)",
     glbPath: "SOURCE .GLB FILE",
     fighterId: "FIGHTER SLUG",
@@ -130,7 +144,7 @@ const EN: LauncherDict = {
 };
 
 const PT_BR: LauncherDict = {
-  brandSub: "LAUNCHER DETERMINÍSTICO 60HZ",
+  brandSub: "ARENA 3D ABERTA // LAUNCHER ROLLBACK 60HZ",
   tabs: {
     profiles: "PERFIS DE MODPACK",
     modHub: "MOD HUB",
@@ -173,6 +187,13 @@ const PT_BR: LauncherDict = {
     hubIndexUrl: "URL DO ÍNDICE MOD HUB",
     searchMods: "FILTRAR POR ID, NOME OU TAG...",
     allTypes: "TODAS AS CLASSES",
+    allCategories: "TODAS AS CATEGORIAS",
+    catFighter: "LUTADORES",
+    catArena: "ARENAS",
+    catBgm: "TRILHA SONORA (BGM)",
+    catSfxVfx: "SFX & VFX",
+    examplesBannerTitle: "EXEMPLOS OFICIAIS DISPONÍVEIS NO HUB",
+    examplesBannerHint: "Filtre por Trilha (BGM) ou SFX & VFX para testar pacotes CC0 em 1 clique.",
     importTitle: "BAKER DE LUTADOR (import-fighter)",
     glbPath: "ARQUIVO .GLB FONTE",
     fighterId: "ID DO LUTADOR",
@@ -195,7 +216,7 @@ const PT_BR: LauncherDict = {
 };
 
 const ES: LauncherDict = {
-  brandSub: "LANZADOR DETERMINISTA 60HZ",
+  brandSub: "ARENA 3D ABIERTA // LANZADOR ROLLBACK 60HZ",
   tabs: {
     profiles: "PERFILES DE MODPACK",
     modHub: "MOD HUB",
@@ -238,6 +259,13 @@ const ES: LauncherDict = {
     hubIndexUrl: "URL DEL ÍNDICE MOD HUB",
     searchMods: "FILTRAR POR ID, NOMBRE O TAG...",
     allTypes: "TODAS LAS CLASES",
+    allCategories: "TODAS LAS CATEGORÍAS",
+    catFighter: "LUCHADORES",
+    catArena: "ARENAS",
+    catBgm: "MÚSICA (BGM)",
+    catSfxVfx: "SFX Y VFX",
+    examplesBannerTitle: "EJEMPLOS OFICIALES INCLUIDOS EN EL HUB",
+    examplesBannerHint: "Filtra por Música (BGM) o SFX y VFX para probar paquetes CC0 verificados.",
     importTitle: "BAKER DE LUCHADOR (import-fighter)",
     glbPath: "ARCHIVO .GLB ORIGEN",
     fighterId: "ID DEL LUCHADOR",

@@ -33,6 +33,8 @@ interface LauncherState {
   hubMods: HubModItem[];
   hubSearch: string;
   hubFilterType: string;
+  hubFilterCategory: string;
+  lastReorderedModId: string | null;
   installingModId: string | null;
   importGlbPath: string;
   importFighterId: string;
@@ -53,6 +55,8 @@ const state: LauncherState = {
   hubMods: [],
   hubSearch: "",
   hubFilterType: "all",
+  hubFilterCategory: "all",
+  lastReorderedModId: null,
   installingModId: null,
   importGlbPath: "mods/template/fighters/template/model.glb",
   importFighterId: "custom_fighter",
@@ -234,7 +238,7 @@ function renderProfilesTab(prof: ModProfile): string {
                         ? `<span class="badge badge-cosmetic">${esc(d.labels.cosmeticBadge)}</span>`
                         : `<span class="badge badge-logic">${esc(d.labels.logicBadge)}</span>`;
                     return `
-                    <tr>
+                    <tr class="${state.lastReorderedModId === entry.mod_id ? "row-flash" : ""}">
                       <td class="mono">${entry.priority}</td>
                       <td class="mono">${esc(entry.mod_id)}<div class="muted">${esc(entry.path)}</div></td>
                       <td>${clsBadge}</td>
@@ -284,12 +288,14 @@ function renderModHubTab(): string {
   const query = state.hubSearch.trim().toLowerCase();
   const filtered = state.hubMods.filter((item) => {
     const matchesType = state.hubFilterType === "all" || item.modType === state.hubFilterType;
+    const matchesCat =
+      state.hubFilterCategory === "all" || item.category === state.hubFilterCategory;
     const matchesSearch =
       !query ||
       item.id.toLowerCase().includes(query) ||
       item.name.toLowerCase().includes(query) ||
       item.tags.some((t) => t.toLowerCase().includes(query));
-    return matchesType && matchesSearch;
+    return matchesType && matchesCat && matchesSearch;
   });
 
   return `
@@ -299,9 +305,28 @@ function renderModHubTab(): string {
         <button id="btn-fetch-hub" class="btn btn-primary">${esc(d.actions.refresh)}</button>
       </div>
       <div class="panel-body">
+        <div class="examples-banner">
+          <div>
+            <div class="panel-title">${esc(d.labels.examplesBannerTitle)}</div>
+            <div class="muted">${esc(d.labels.examplesBannerHint)}</div>
+          </div>
+          <div class="row">
+            <button class="btn" data-quick-cat="bgm">${esc(d.labels.catBgm)}</button>
+            <button class="btn" data-quick-cat="sfx_vfx">${esc(d.labels.catSfxVfx)}</button>
+            <button class="btn" data-quick-cat="all">${esc(d.labels.allCategories)}</button>
+          </div>
+        </div>
+
         <div class="row-wrap">
           <input id="hub-url-input" class="input grow mono" value="${esc(state.hubIndexUrl)}" placeholder="${esc(d.labels.hubIndexUrl)}" />
           <input id="hub-search-input" class="input grow" value="${esc(state.hubSearch)}" placeholder="${esc(d.labels.searchMods)}" />
+          <select id="hub-cat-select" class="select">
+            <option value="all" ${state.hubFilterCategory === "all" ? "selected" : ""}>${esc(d.labels.allCategories)}</option>
+            <option value="fighter" ${state.hubFilterCategory === "fighter" ? "selected" : ""}>${esc(d.labels.catFighter)}</option>
+            <option value="arena" ${state.hubFilterCategory === "arena" ? "selected" : ""}>${esc(d.labels.catArena)}</option>
+            <option value="bgm" ${state.hubFilterCategory === "bgm" ? "selected" : ""}>${esc(d.labels.catBgm)}</option>
+            <option value="sfx_vfx" ${state.hubFilterCategory === "sfx_vfx" ? "selected" : ""}>${esc(d.labels.catSfxVfx)}</option>
+          </select>
           <select id="hub-type-select" class="select">
             <option value="all" ${state.hubFilterType === "all" ? "selected" : ""}>${esc(d.labels.allTypes)}</option>
             <option value="logic" ${state.hubFilterType === "logic" ? "selected" : ""}>${esc(d.labels.logicBadge)}</option>
@@ -328,6 +353,7 @@ function renderModHubTab(): string {
                 </div>
                 <p class="muted">${esc(summary)}</p>
                 <div class="hash-val mono muted">BLAKE3 ${esc(m.blake3LogicHash.slice(0, 20))}...</div>
+                ${isBusy ? `<div class="progress-track"><div class="progress-bar-indeterminate"></div></div>` : ""}
                 <div class="row">
                   <button
                     class="btn ${isInstalled ? "" : "btn-primary"}"
@@ -501,7 +527,12 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-move-up]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      reorderProfileMod(btn.dataset.moveUp!, -1);
+      const id = btn.dataset.moveUp!;
+      reorderProfileMod(id, -1);
+      state.lastReorderedModId = id;
+      window.setTimeout(() => {
+        if (state.lastReorderedModId === id) state.lastReorderedModId = null;
+      }, 550);
       await refreshHash();
       render();
     });
@@ -509,7 +540,12 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-move-down]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      reorderProfileMod(btn.dataset.moveDown!, 1);
+      const id = btn.dataset.moveDown!;
+      reorderProfileMod(id, 1);
+      state.lastReorderedModId = id;
+      window.setTimeout(() => {
+        if (state.lastReorderedModId === id) state.lastReorderedModId = null;
+      }, 550);
       await refreshHash();
       render();
     });
@@ -545,6 +581,23 @@ function bindEvents(): void {
   hubTypeSelect?.addEventListener("change", () => {
     state.hubFilterType = hubTypeSelect.value;
     render();
+  });
+
+  const hubCatSelect = document.getElementById("hub-cat-select") as HTMLSelectElement | null;
+  hubCatSelect?.addEventListener("change", () => {
+    state.hubFilterCategory = hubCatSelect.value;
+    render();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-quick-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.hubFilterCategory = btn.dataset.quickCat ?? "all";
+      if (state.hubMods.length === 0) {
+        void loadHub();
+      } else {
+        render();
+      }
+    });
   });
 
   document.getElementById("btn-fetch-hub")?.addEventListener("click", () => {
