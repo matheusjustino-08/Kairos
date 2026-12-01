@@ -1,0 +1,119 @@
+name: KAIROS Release & Auto-Updater
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Package Windows v1.0 Bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - name: Build Launcher web assets
+        run: |
+          npm --prefix launcher ci
+          npm --prefix launcher run build
+      - name: Run Tauri backend checks
+        run: cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml
+      - name: Build portable Windows release archive
+        shell: pwsh
+        run: ./tools/package_release.ps1
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kairos-windows-bundle
+          path: dist/kairos-v1.0-windows.zip
+
+  build-linux:
+    name: Package Linux v1.0 Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - name: Build Launcher web assets
+        run: |
+          npm --prefix launcher ci
+          npm --prefix launcher run build
+      - name: Build portable Linux release archive
+        run: ./tools/package_release.sh
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kairos-linux-bundle
+          path: dist/kairos-v1.0-linux.tar.gz
+
+  publish-release:
+    name: Generate latest.json & Publish GitHub Release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kairos-windows-bundle
+          path: release-assets/
+      - uses: actions/download-artifact@v4
+        with:
+          name: kairos-linux-bundle
+          path: release-assets/
+      - name: Generate SHA256 checksums and updater latest.json
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$VERSION" = "main" ] || [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
+          WIN_SHA="$(sha256sum release-assets/kairos-v1.0-windows.zip | awk '{print $1}')"
+          LIN_SHA="$(sha256sum release-assets/kairos-v1.0-linux.tar.gz | awk '{print $1}')"
+          TAG="v${VERSION}"
+          BASE_DL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          cat > release-assets/latest.json <<JSON
+          {
+            "version": "${VERSION}",
+            "notes": "KAIROS ${TAG} — Portable Windows & Linux release bundles + Mod Hub + Open 3D Arena.",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "windows-x86_64": {
+                "signature": "${WIN_SHA}",
+                "url": "${BASE_DL}/kairos-v1.0-windows.zip",
+                "sha256": "${WIN_SHA}"
+              },
+              "linux-x86_64": {
+                "signature": "${LIN_SHA}",
+                "url": "${BASE_DL}/kairos-v1.0-linux.tar.gz",
+                "sha256": "${LIN_SHA}"
+              }
+            }
+          }
+          JSON
+          (cd release-assets && sha256sum kairos-v1.0-windows.zip kairos-v1.0-linux.tar.gz > SHA256SUMS.txt)
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/kairos-v1.0-windows.zip
+            release-assets/kairos-v1.0-linux.tar.gz
+            release-assets/latest.json
+            release-assets/SHA256SUMS.txt
+          generate_release_notes: true

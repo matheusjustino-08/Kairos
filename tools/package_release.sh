@@ -22,6 +22,9 @@ done
 
 cp -r "$ROOT/mods/base" "$BUNDLE_DIR/mods/base"
 cp -r "$ROOT/mods/template" "$BUNDLE_DIR/mods/template"
+if [ -d "$ROOT/mods/examples" ]; then
+  cp -r "$ROOT/mods/examples" "$BUNDLE_DIR/mods/examples"
+fi
 cp -r "$ROOT/locales" "$BUNDLE_DIR/locales"
 cp -r "$ROOT/deploy" "$BUNDLE_DIR/deploy"
 cp "$ROOT/README.md" "$BUNDLE_DIR/README.md"

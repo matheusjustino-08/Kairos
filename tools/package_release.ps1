@@ -28,6 +28,9 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $BundleDir "mods") | Out-Null
     Copy-Item -Recurse -Force (Join-Path $Root "mods\base") (Join-Path $BundleDir "mods\base")
     Copy-Item -Recurse -Force (Join-Path $Root "mods\template") (Join-Path $BundleDir "mods\template")
+    if (Test-Path (Join-Path $Root "mods\examples")) {
+        Copy-Item -Recurse -Force (Join-Path $Root "mods\examples") (Join-Path $BundleDir "mods\examples")
+    }
     Copy-Item -Recurse -Force (Join-Path $Root "locales") (Join-Path $BundleDir "locales")
     Copy-Item -Recurse -Force (Join-Path $Root "deploy") (Join-Path $BundleDir "deploy")
     Copy-Item (Join-Path $Root "README.md") (Join-Path $BundleDir "README.md")

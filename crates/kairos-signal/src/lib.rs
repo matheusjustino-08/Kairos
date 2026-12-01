@@ -449,6 +449,7 @@ pub fn build_router(state: SignalState) -> Router {
         .route("/lobbies/{room_code}", get(handle_get_lobby))
         .route("/ws/lobby/{room_code}", get(handle_lobby_ws_upgrade))
         .route("/health", get(|| async { "ok" }))
+        .route("/healthz", get(|| async { "ok" }))
         .with_state(state)
 }
 

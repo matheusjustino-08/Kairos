@@ -1,0 +1,24 @@
+# Fly.io Scale-to-Zero WebSocket Signaling App (R$ 0 / Free Allowance Friendly)
+app = "kairos-signal"
+primary_region = "gru"
+
+[build]
+  dockerfile = "deploy/signal/Dockerfile"
+
+[env]
+  PORT = "8787"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/healthz"

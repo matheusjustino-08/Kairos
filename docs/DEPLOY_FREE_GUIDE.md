@@ -1,0 +1,93 @@
+# Guia de Deploy 100% Gratuito (`R$ 0`) — Ecossistema KAIROS v1.0
+
+Este guia mostra como colocar **Site**, **Hub de Mods**, **Servidor de Sinalização (`kairos-signal`)** e **Auto-Updater de Releases** no ar pagando **R$ 0/mês**, usando apenas tiers gratuitos oficiais e as automações já incluídas neste repositório.
+
+---
+
+## 1. Site Oficial + Catálogo Estático (`site/` -> GitHub Pages ou Cloudflare Pages)
+
+O frontend Next.js (`site/`) gera **HTML/JS 100% estático** em `site/out/`.
+
+### Opção A — GitHub Pages (Automático via GitHub Actions)
+1. No GitHub, acesse **Settings -> Pages** do repositório.
+2. Em **Source**, selecione **GitHub Actions**.
+3. O workflow [.github/workflows/deploy-site.yml](../.github/workflows/deploy-site.yml) faz `npm ci && npm run typecheck && npm run build` em todo push na branch `main` que alterar `site/**`.
+4. Sua URL pública ficará ativa imediatamente em `https://<usuario>.github.io/<repo>/`.
+
+### Opção B — Cloudflare Pages (CDN Global sem limites práticos)
+1. Crie uma conta gratuita na Cloudflare e conecte o repositório em **Workers & Pages -> Create -> Pages**.
+2. Configure:
+   - **Build command:** `cd site && npm ci && npm run build`
+   - **Build output directory:** `site/out`
+3. Domínio `.pages.dev` gratuito com HTTPS automático.
+
+---
+
+## 2. Hub de Mods `.kpack` (Cloudflare R2 Free Tier — 10 GB + Zero Egress)
+
+O Cloudflare R2 oferece **10 GB de armazenamento gratuito/mês** e **zero taxa de tráfego (egress gratuito)** para os downloads de `.kpack` do Launcher e do Site.
+
+1. No painel da Cloudflare, abra **R2 Object Storage -> Create Bucket** e crie o bucket `kairos-mods`.
+2. Ative o acesso público (`Public Development URL` ou domínio próprio) e anote a URL (ex: `https://pub-xxxx.r2.dev`).
+3. Em **Settings -> CORS Policy** do bucket `kairos-mods`, aplique esta política para permitir leitura direta pelo Launcher e Site:
+   ```json
+   [
+     {
+       "AllowedOrigins": ["*"],
+       "AllowedMethods": ["GET", "HEAD"],
+       "AllowedHeaders": ["*"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+4. Autentique o CLI uma vez: `npx wrangler login`.
+5. Para validar, empacotar com hash **BLAKE3**, enviar ao R2 e atualizar `site/public/mods-index.json` em **um único comando**:
+   ```powershell
+   $env:R2_BUCKET = "kairos-mods"
+   $env:R2_PUBLIC_URL = "https://pub-xxxx.r2.dev"
+   .\deploy\r2\publish_mod.ps1 -ModDir mods\examples\soundtrack_example -Category bgm
+   ```
+   *(No Linux/macOS: `R2_BUCKET=kairos-mods R2_PUBLIC_URL=https://pub-xxxx.r2.dev ./deploy/r2/publish_mod.sh mods/examples/soundtrack_example bgm`.)*
+6. Faça `git add site/public/mods-index.json && git commit && git push` para publicar o novo índice no Site.
+
+---
+
+## 3. Servidor de Sinalização & Salas Arcade (`kairos-signal` em `R$ 0`)
+
+O binário `kairos-signal` coordena matchcodes WebRTC P2P (`ws://<host>/ws/<SALA>`) e Salas Arcade de 8–16 jogadores (`ws://<host>/ws/lobby/<SALA>`). Ele **não** processa tráfego de combate após o handshake WebRTC — consome pouquíssima RAM (< 30 MB).
+
+### Opção A — Render.com (Free Web Service via Blueprint)
+1. Crie uma conta gratuita em `render.com`.
+2. Clique em **New -> Blueprint** e conecte este repositório; o Render lerá automaticamente [deploy/signal/render.yaml](../deploy/signal/render.yaml) + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
+3. Use a URL `wss://<seu-servico>.onrender.com` no menu Online (F4) e no `KairosClient`.
+> Nota: O plano gratuito do Render hiberna após ~15 min sem tráfego e leva ~20–40s para acordar na primeira conexão (`/healthz`).
+
+### Opção B — Fly.io (Scale-to-Zero com wake-up em segundos)
+1. Instale `flyctl` e execute `fly auth login`.
+2. Na raiz do repositório, lance com o manifest já configurado em [deploy/signal/fly.toml](../deploy/signal/fly.toml):
+   ```bash
+   fly launch --config deploy/signal/fly.toml --copy-config --no-deploy
+   fly deploy --config deploy/signal/fly.toml
+   ```
+3. `min_machines_running = 0` e `auto_stop_machines = "stop"` garantem hibernação quando ocioso e wake-up automático via HTTP/WS.
+
+### Opção C — Oracle Cloud Always Free (24/7 sem hibernação + `coturn` opcional)
+- Crie uma VM **Ubuntu ARM64/AMD Always Free** (`R$ 0` permanentes).
+- Compile/execute `kairos-signal` via `systemd` na porta `3536`/`8787` atrás de **Caddy** (TLS `wss://` automático).
+- Se precisar de **TURN relay** para jogadores atrás de NAT simétrico estrito, utilize [deploy/coturn.conf.example](../deploy/coturn.conf.example) na mesma VM e defina `KAIROS_TURN_URLS`, `KAIROS_TURN_USER`, `KAIROS_TURN_PASS` nos clientes.
+- Caso contrário, mantenha o padrão STUN público (`stun:stun.l.google.com:19302` / `stun.cloudflare.com:3478`) já embutido para custo zero.
+
+---
+
+## 4. Releases Portáteis & Auto-Updater (`GitHub Releases` via Tag `v*`)
+
+O workflow [.github/workflows/release.yml](../.github/workflows/release.yml) gera os pacotes portáteis de **Windows** (`.zip`), **Linux** (`.tar.gz`), checksums `SHA256SUMS.txt` e o manifesto `latest.json` lido pelo Launcher Tauri.
+
+1. Garanta que tudo está testado e commitado na branch `main`.
+2. Crie e envie a tag de lançamento:
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+3. Em poucos minutos, o GitHub Actions publicará os artefatos oficiais na aba **Releases** sem custo algum.
+4. No Launcher (`launcher/`), configure o endpoint de atualização apontando para `https://github.com/<usuario>/<repo>/releases/latest/download/latest.json`.

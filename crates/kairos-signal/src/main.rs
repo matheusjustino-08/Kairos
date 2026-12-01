@@ -8,6 +8,12 @@ async fn main() {
     let bind_addr: SocketAddr = std::env::var("KAIROS_SIGNAL_ADDR")
         .ok()
         .and_then(|s| s.parse().ok())
+        .or_else(|| {
+            std::env::var("PORT")
+                .ok()
+                .and_then(|p| p.parse::<u16>().ok())
+                .map(|port| SocketAddr::from(([0, 0, 0, 0], port)))
+        })
         .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 3536)));
 
     let listener = TcpListener::bind(bind_addr)
