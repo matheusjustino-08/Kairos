@@ -402,7 +402,9 @@ impl KairosApp {
     }
     #[inline]
     fn is_in_active_combat(&self) -> bool {
-        !self.session.ui_flow.is_menu_or_paused() && !self.session.technical_overlay_open()
+        !self.session.ui_flow.is_menu_or_paused()
+            && !self.session.technical_overlay_open()
+            && self.session.active_mode() != SessionMode::Spectating
     }
 
     #[inline]
@@ -658,7 +660,7 @@ impl KairosApp {
                     self.fps_ema,
                 );
 
-                session.net_ui.ui(ctx, locale, i18n, &mut session.online);
+                session.net_ui.ui(ctx, locale, i18n, &mut session.online, &self.settings.network);
                 if !online_locked {
                     let ed_out = session.editor.ui(
                         ctx,
@@ -1018,8 +1020,34 @@ impl ApplicationHandler for KairosApp {
                     self.egui.wants_keyboard_input()
                 };
                 self.input.set_awaiting_capture(self.session.ui_flow.is_awaiting_rebind());
-                if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(shortcut) = self.input.handle_key_with_mode(
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if self.session.active_mode() == SessionMode::Spectating
+                        && event.state == winit::event::ElementState::Pressed
+                        && !egui_wants_kb
+                    {
+                        match code {
+                            winit::keyboard::KeyCode::Digit1 => {
+                                self.session.spectator_camera =
+                                    CameraMode::BehindShoulder { player_index: 0 };
+                                return;
+                            }
+                            winit::keyboard::KeyCode::Digit2 => {
+                                self.session.spectator_camera =
+                                    CameraMode::BehindShoulder { player_index: 1 };
+                                return;
+                            }
+                            winit::keyboard::KeyCode::Digit3 => {
+                                self.session.spectator_camera = CameraMode::Broadcast;
+                                return;
+                            }
+                            winit::keyboard::KeyCode::Escape => {
+                                self.session.leave_spectator_mode();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(shortcut) = self.input.handle_key_with_mode(
                         code,
                         event.state,
                         egui_wants_kb,
@@ -1036,6 +1064,7 @@ impl ApplicationHandler for KairosApp {
                         }
                         ShortcutOutcome::None => {}
                     }
+                }
                 }
                 if let Some(binding) = self.input.take_captured_binding() {
                     self.session
@@ -1172,7 +1201,10 @@ impl ApplicationHandler for KairosApp {
             .should_step_simulation(self.session.active_mode())
         {
             self.accumulator = Duration::ZERO;
-        } else if self.session.active_mode() == SessionMode::Online {
+        } else if matches!(
+            self.session.active_mode(),
+            SessionMode::Online | SessionMode::Spectating
+        ) {
             self.accumulator += dt.min(MAX_FRAME_DT);
             let mut steps = 0;
             while self.accumulator >= FIXED_DT && steps < MAX_SIM_STEPS_PER_FRAME {

@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kairos_net::{NetError, OnlinePhase, OnlineSessionManager, hash_hex};
+use kairos_net::{NetError, NetworkIceConfig, OnlinePhase, OnlineSessionManager, hash_hex};
 
 use crate::i18n::{I18n, Locale};
 
@@ -34,6 +34,7 @@ impl OnlineUiState {
         locale: Locale,
         i18n: &I18n,
         online: &mut OnlineSessionManager,
+        network: &NetworkIceConfig,
     ) {
         let ping_str = online.metrics.ping_ms.to_string();
         let jitter_str = format!("{:.1}", online.metrics.jitter_ms);
@@ -81,13 +82,17 @@ impl OnlineUiState {
                         let code = generate_local_room_code();
                         self.room_code = code.clone();
                         let seed = seed_from_clock();
-                        online.connect(&self.signaling_url, &code, seed);
+                        let mut net_cfg = network.clone();
+                        net_cfg.signaling_url = self.signaling_url.trim().to_owned();
+                        online.connect_with_network_config(&code, seed, &net_cfg);
                     }
                     if ui.button(i18n.get(locale, "net.join_room")).clicked() {
                         let code = self.room_code.trim().to_ascii_uppercase();
                         self.room_code = code.clone();
                         let seed = seed_from_clock();
-                        online.connect(&self.signaling_url, &code, seed);
+                        let mut net_cfg = network.clone();
+                        net_cfg.signaling_url = self.signaling_url.trim().to_owned();
+                        online.connect_with_network_config(&code, seed, &net_cfg);
                     }
                     if online.is_active() && ui.button(i18n.get(locale, "net.leave_room")).clicked() {
                         online.disconnect();

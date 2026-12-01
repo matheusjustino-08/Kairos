@@ -131,7 +131,28 @@ impl OnlineSessionManager {
     }
 
     pub fn connect(&mut self, ws_base_url: &str, room_code: &str, seed: u64) {
-        self.connect_with_ice_servers(ws_base_url, room_code, seed, None);
+        let resolved = crate::ice::NetworkIceConfig::default().with_env_overrides();
+        self.connect_with_ice_servers(
+            ws_base_url,
+            room_code,
+            seed,
+            Some(resolved.to_rtc_ice_config()),
+        );
+    }
+
+    pub fn connect_with_network_config(
+        &mut self,
+        room_code: &str,
+        seed: u64,
+        net_cfg: &crate::ice::NetworkIceConfig,
+    ) {
+        let resolved = net_cfg.with_env_overrides();
+        self.connect_with_ice_servers(
+            &resolved.signaling_url,
+            room_code,
+            seed,
+            Some(resolved.to_rtc_ice_config()),
+        );
     }
 
     pub fn connect_with_ice_servers(

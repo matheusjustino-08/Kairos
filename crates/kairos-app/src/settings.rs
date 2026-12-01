@@ -262,6 +262,8 @@ pub struct AppSettings {
     pub audio: AudioSettings,
     #[serde(default)]
     pub hud: HudSettings,
+    #[serde(default)]
+    pub network: kairos_net::NetworkIceConfig,
 }
 
 impl AppSettings {

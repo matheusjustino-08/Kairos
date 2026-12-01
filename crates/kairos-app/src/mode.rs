@@ -4,8 +4,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use kairos_math::Capsule3D;
 use kairos_mod::{BaseModPack, BudgetConfig, ModWatcher};
 use kairos_net::{
-    DesyncReportInput, ENGINE_PROTOCOL_VERSION, OnlineSessionManager, compute_logic_mods_hash,
-    export_desync_report, is_online_anticheat_locked,
+    DesyncReportInput, ENGINE_PROTOCOL_VERSION, OnlineSessionManager, SpectatorSession,
+    SpectatorSyncStatus, compute_logic_mods_hash, export_desync_report, is_online_anticheat_locked,
 };
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
@@ -19,7 +19,9 @@ use crate::net_ui::OnlineUiState;
 use crate::replay_ui::{ReplayUiState, auto_save_replay_file};
 use crate::session::SyncTestRunner;
 use crate::training::{TrainingState, TrainingUiAction};
-use crate::ui_screens::{AppScreen, PendingLaunchMode, UiFlowState, UiScreenAction};
+use crate::ui_screens::{
+    AppScreen, PendingLaunchMode, SpectatorHudInfo, UiFlowState, UiScreenAction,
+};
 
 const ROLLBACK_CHECK_DISTANCE: usize = 4;
 
@@ -28,15 +30,18 @@ const ROLLBACK_CHECK_DISTANCE: usize = 4;
 pub enum SessionMode {
     Local,
     Online,
+    Spectating,
     Replay,
     ReplayTakeover,
 }
 
-/// Coordinates simulation modes (`Local`, `Online`, `Replay`, `ReplayTakeover`),
+/// Coordinates simulation modes (`Local`, `Online`, `Spectating`, `Replay`, `ReplayTakeover`),
 /// in-game tools, mod hot-reload, and replay/desync persistence.
 pub struct SessionCoordinator {
     pub runner: SyncTestRunner,
     pub online: OnlineSessionManager,
+    pub spectator: Option<SpectatorSession>,
+    pub spectator_camera: CameraMode,
     pub net_ui: OnlineUiState,
     pub replay_ui: ReplayUiState,
     pub editor: EditorState,
@@ -66,6 +71,8 @@ impl SessionCoordinator {
         Ok(Self {
             runner,
             online,
+            spectator: None,
+            spectator_camera: CameraMode::Broadcast,
             net_ui: OnlineUiState::new(),
             replay_ui: ReplayUiState::new(replays_dir, reports_dir),
             editor: EditorState::new(),
@@ -84,7 +91,9 @@ impl SessionCoordinator {
     }
 
     pub fn active_mode(&self) -> SessionMode {
-        if self.online.is_active() {
+        if self.spectator.is_some() {
+            SessionMode::Spectating
+        } else if self.online.is_active() {
             SessionMode::Online
         } else if let Some(ref p) = self.replay_ui.player {
             if p.takeover.is_some() {
@@ -99,7 +108,28 @@ impl SessionCoordinator {
 
     #[inline]
     pub fn is_online_locked(&self) -> bool {
-        is_online_anticheat_locked(self.online.is_active())
+        is_online_anticheat_locked(self.online.is_active() || self.spectator.is_some())
+    }
+
+    pub fn enter_spectator_mode(&mut self, session: SpectatorSession) {
+        self.spectator = Some(session);
+        self.spectator_camera = CameraMode::Broadcast;
+        self.net_ui.open = false;
+        self.editor.open = false;
+        self.training.open = false;
+        self.ui_flow.reset_match_hud();
+        self.ui_flow.enter_screen(AppScreen::InMatch {
+            paused: false,
+            show_move_list: false,
+            move_list_player: 0,
+            pause_cursor: 0,
+        });
+    }
+
+    pub fn leave_spectator_mode(&mut self) {
+        self.spectator = None;
+        self.ui_flow.spectator_hud = None;
+        self.ui_flow.enter_screen(AppScreen::MainMenu);
     }
 
     pub fn start_watcher(&mut self) {
@@ -125,7 +155,9 @@ impl SessionCoordinator {
     }
 
     pub fn render_state(&self) -> &GameState {
-        if self.online.is_active() {
+        if let Some(ref spec) = self.spectator {
+            &spec.state
+        } else if self.online.is_active() {
             &self.online.state
         } else if let Some(ref p) = self.replay_ui.player {
             &p.current_state
@@ -135,7 +167,32 @@ impl SessionCoordinator {
     }
 
     pub fn update_ui_visuals(&mut self, dt_secs: f32, p1_max_hp: f32, p2_max_hp: f32) {
-        let state = if self.online.is_active() {
+        self.ui_flow.spectator_hud = self.spectator.as_ref().map(|spec| {
+            let (sync_key, sync_frame) = match spec.status {
+                SpectatorSyncStatus::Buffering { .. } => ("hud.spectator_buffering", 0),
+                SpectatorSyncStatus::Synced { last_verified_frame } => {
+                    ("hud.spectator_sync_ok", last_verified_frame)
+                }
+                SpectatorSyncStatus::Desynced { frame, .. } => ("hud.spectator_desync", frame),
+            };
+            let cam_key = match self.spectator_camera {
+                CameraMode::BehindShoulder { player_index: 0 } => "hud.cam_p1",
+                CameraMode::BehindShoulder { .. } => "hud.cam_p2",
+                CameraMode::Broadcast | CameraMode::FreeOrbit { .. } => "hud.cam_broadcast",
+            };
+            SpectatorHudInfo {
+                room_code: spec.room_code.clone(),
+                win_streak: spec.win_streak,
+                spectator_count: spec.spectator_count,
+                queue_len: spec.queue_len,
+                cam_key,
+                sync_key,
+                sync_frame,
+            }
+        });
+        let state = if let Some(ref spec) = self.spectator {
+            &spec.state
+        } else if self.online.is_active() {
             &self.online.state
         } else if let Some(ref p) = self.replay_ui.player {
             &p.current_state
@@ -156,6 +213,9 @@ impl SessionCoordinator {
     pub fn camera_mode(&self) -> CameraMode {
         if let Some(cam) = self.ui_flow.override_camera_mode() {
             return cam;
+        }
+        if self.spectator.is_some() {
+            return self.spectator_camera;
         }
         if self.online.is_active() {
             CameraMode::BehindShoulder {
@@ -293,6 +353,13 @@ impl SessionCoordinator {
                     );
                 }
                 events
+            }
+            SessionMode::Spectating => {
+                if let Some(spec) = &mut self.spectator {
+                    spec.step_one_frame().unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
             }
             SessionMode::Replay => {
                 if let Some(player) = &mut self.replay_ui.player {

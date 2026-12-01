@@ -169,6 +169,17 @@ impl DiagnosticsOverlayData<'_> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpectatorHudInfo {
+    pub room_code: String,
+    pub win_streak: u32,
+    pub spectator_count: usize,
+    pub queue_len: usize,
+    pub cam_key: &'static str,
+    pub sync_key: &'static str,
+    pub sync_frame: u32,
+}
+
 pub struct UiFlowState {
     pub screen: AppScreen,
     pub main_cursor: usize,
@@ -192,6 +203,7 @@ pub struct UiFlowState {
     pub hud_callout_player: usize,
     pub hud_callout_timer: f32,
     pub cam_soft_lock: bool,
+    pub spectator_hud: Option<SpectatorHudInfo>,
     pub pending_actions: Vec<UiScreenAction>,
 }
 
@@ -220,6 +232,7 @@ impl Default for UiFlowState {
             hud_callout_player: 0,
             hud_callout_timer: 0.0,
             cam_soft_lock: true,
+            spectator_hud: None,
             pending_actions: Vec::new(),
         }
     }
@@ -281,7 +294,7 @@ impl UiFlowState {
     }
 
     pub fn should_step_simulation(&self, active_mode: SessionMode) -> bool {
-        if active_mode == SessionMode::Online {
+        if matches!(active_mode, SessionMode::Online | SessionMode::Spectating) {
             return true;
         }
         matches!(self.screen, AppScreen::InMatch { paused: false, .. })
@@ -1589,6 +1602,7 @@ impl UiFlowState {
                 );
                 let mode_tag = match active_mode {
                     SessionMode::Online => i18n.get(locale, "hud.online_tag").to_owned(),
+                    SessionMode::Spectating => i18n.get(locale, "hud.spectator_tag").to_owned(),
                     SessionMode::Replay | SessionMode::ReplayTakeover => {
                         i18n.get(locale, "hud.replay_tag").to_owned()
                     }
@@ -1863,8 +1877,60 @@ impl UiFlowState {
                     );
                 }
 
-                // Subtle bottom pause & camera-mode hints
-                if settings.hud.show_footer_hints {
+                // Non-interactive Swiss-Brutalist Spectator bar OR pause/camera hints
+                if active_mode == SessionMode::Spectating
+                    && let Some(ref spec) = self.spectator_hud
+                {
+                    let strip_w = (screen.width() - 48.0).clamp(360.0, 860.0);
+                    let strip = Rect::from_center_size(
+                        Pos2::new(center_x, screen.max.y - 34.0),
+                        Vec2::new(strip_w, 42.0),
+                    );
+                    draw_chamfered_rect(
+                        painter,
+                        strip,
+                        6.0,
+                        Color32::from_rgba_unmultiplied(11, 14, 20, 224),
+                        Stroke::new(1.5, STAMINA_CYAN),
+                    );
+                    let sync_text = i18n.format(
+                        locale,
+                        spec.sync_key,
+                        &[("frame", &spec.sync_frame.to_string())],
+                    );
+                    let stats_line = i18n.format(
+                        locale,
+                        "hud.spectator_stats",
+                        &[
+                            ("room", &spec.room_code),
+                            ("p1_rounds", &state.p1_rounds.to_string()),
+                            ("p2_rounds", &state.p2_rounds.to_string()),
+                            ("streak", &spec.win_streak.to_string()),
+                            ("specs", &spec.spectator_count.to_string()),
+                            ("queue", &spec.queue_len.to_string()),
+                            ("sync", &sync_text),
+                        ],
+                    );
+                    painter.text(
+                        Pos2::new(strip.min.x + 14.0, strip.center().y - 7.0),
+                        Align2::LEFT_CENTER,
+                        stats_line,
+                        font_mono(11.0),
+                        TEXT_PRIMARY,
+                    );
+                    let cam_line = i18n.format(
+                        locale,
+                        "hud.spectator_controls",
+                        &[("cam", i18n.get(locale, spec.cam_key))],
+                    );
+                    painter.text(
+                        Pos2::new(strip.min.x + 14.0, strip.center().y + 9.0),
+                        Align2::LEFT_CENTER,
+                        cam_line,
+                        font_mono(10.0),
+                        STAMINA_CYAN,
+                    );
+                } else if settings.hud.show_footer_hints {
                     let cam_key = if self.cam_soft_lock {
                         "hud.cam_soft_lock"
                     } else {

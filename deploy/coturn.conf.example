@@ -1,0 +1,35 @@
+# KAIROS — Production coturn (STUN/TURN) Configuration Example
+# Deploy behind UDP/TCP 3478 and TLS 5349 alongside kairos-signal for NAT-traversal fallback.
+
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+lt-cred-mech
+
+# Option A: Static credentials matching KAIROS_TURN_USER / KAIROS_TURN_PASS or settings.toml [network]
+user=kairos_relay:CHANGE_ME_STRONG_SECRET
+realm=turn.kairos.example
+
+# Option B (recommended in automated deployments): Time-limited REST secret
+# use-auth-secret
+# static-auth-secret=CHANGE_ME_HEX_SECRET
+
+# Relay port range (open UDP 49152-65535 on host firewall)
+min-port=49152
+max-port=65535
+total-quota=200
+bps-capacity=0
+
+# TLS certificates (uncomment for turns:// on port 5349)
+# cert=/etc/letsencrypt/live/turn.kairos.example/fullchain.pem
+# pkey=/etc/letsencrypt/live/turn.kairos.example/privkey.pem
+
+# Security hardening: block peer SSRF to loopback and RFC1918 subnets
+no-loopback-peers
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+stale-nonce=600
+simple-log

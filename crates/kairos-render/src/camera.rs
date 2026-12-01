@@ -55,6 +55,8 @@ pub enum CameraMode {
         pitch_rad: f32,
         distance: f32,
     },
+    /// Broadcast side-angle camera dynamically framing both fighters for Spectator mode.
+    Broadcast,
 }
 
 impl Default for CameraMode {
@@ -252,6 +254,18 @@ impl ArenaCamera {
                     );
                 (Vec3::new(eye.x, eye.y.max(0.60), eye.z), mid)
             }
+            CameraMode::Broadcast => {
+                let p1 = interp.fighter_pos[0];
+                let p2 = interp.fighter_pos[1];
+                let mid = (p1 + p2) * 0.5 + Vec3::Y * 1.15;
+                let span = (p2 - p1) * Vec3::new(1.0, 0.0, 1.0);
+                let duel_dist = span.length().max(0.5);
+                let axis = (span / duel_dist).normalize_or(Vec3::X);
+                let side = Vec3::new(-axis.z, 0.0, axis.x);
+                let cam_dist = (duel_dist * 0.95 + 4.4).clamp(5.2, 10.5);
+                let eye = mid + side * cam_dist + Vec3::Y * (1.85 + duel_dist * 0.14);
+                (Vec3::new(eye.x, eye.y.max(1.6), eye.z), mid)
+            }
         };
 
         let alpha_eye = (1.0 - (-14.0 * dt).exp()).clamp(0.0, 1.0);
@@ -274,7 +288,7 @@ impl ArenaCamera {
                     kairos_sim::FighterState::Dash { .. }
                 )
             }
-            CameraMode::FreeOrbit { .. } => false,
+            CameraMode::FreeOrbit { .. } | CameraMode::Broadcast => false,
         };
         if self.dramatic_zoom_timer > 0.0 {
             self.dramatic_zoom_timer = (self.dramatic_zoom_timer - dt).max(0.0);

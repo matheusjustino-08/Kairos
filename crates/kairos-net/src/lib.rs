@@ -1,7 +1,10 @@
 pub mod desync;
 pub mod handshake;
+pub mod ice;
+pub mod lobby;
 pub mod p2p;
 pub mod replay;
+pub mod spectator;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -11,11 +14,17 @@ pub use handshake::{
     ENGINE_PROTOCOL_VERSION, HandshakePacket, LogicModEntry, compute_logic_mods_hash,
     decode_handshake_packet, encode_handshake_packet, hash_hex, verify_handshake,
 };
+pub use ice::{DEFAULT_SIGNALING_URL, DEFAULT_STUN_URLS, NetworkIceConfig};
+pub use lobby::{
+    ArcadeLobbySnapshot, LobbyClientMsg, LobbyMemberInfo, LobbyServerMsg, RequiredModDescriptor,
+    SpectatorFrameBatch, find_missing_required_mods,
+};
 pub use p2p::{
     DesyncNotice, KairosOnlineGgrsConfig, NetMetrics, OnlinePhase, OnlineSessionManager,
     is_online_anticheat_locked,
 };
 pub use replay::{ReplayFile, ReplayPlayer, TakeoverSession};
+pub use spectator::{SpectatorSession, SpectatorSyncStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetError {
