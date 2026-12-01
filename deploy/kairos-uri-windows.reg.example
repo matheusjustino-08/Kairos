@@ -1,0 +1,12 @@
+Windows Registry Editor Version 5.00
+
+; Replace C:\\Program Files\\KAIROS\\kairos-launcher.exe (or kairos-app.exe) with your install path
+[HKEY_CURRENT_USER\Software\Classes\kairos]
+@="URL:KAIROS Protocol"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\kairos\DefaultIcon]
+@="C:\\Program Files\\KAIROS\\kairos-app.exe,0"
+
+[HKEY_CURRENT_USER\Software\Classes\kairos\shell\open\command]
+@="\"C:\\Program Files\\KAIROS\\kairos-app.exe\" --uri \"%1\""

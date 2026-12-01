@@ -9,6 +9,7 @@ members = [
     "crates/kairos-signal",
     "crates/kairos-app",
 ]
+exclude = ["launcher/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

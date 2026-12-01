@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0",
+  "notes": "KAIROS v1.0 — Deterministic 60Hz 3D Arena Fighter, Arcade Lobbies, Deterministic Spectator, Mod Hub & Launcher.",
+  "pub_date": "2026-12-01T00:00:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "REPLACE_WITH_MINISIGN_OR_TAURI_UPDATER_SIGNATURE",
+      "url": "https://github.com/Matheus-test/Kairos/releases/download/v1.0.0/kairos-v1.0-windows.zip",
+      "sha256": "REPLACE_WITH_SHA256"
+    },
+    "linux-x86_64": {
+      "signature": "REPLACE_WITH_MINISIGN_OR_TAURI_UPDATER_SIGNATURE",
+      "url": "https://github.com/Matheus-test/Kairos/releases/download/v1.0.0/kairos-v1.0-linux.tar.gz",
+      "sha256": "REPLACE_WITH_SHA256"
+    }
+  }
+}

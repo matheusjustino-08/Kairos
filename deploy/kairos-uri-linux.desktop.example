@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=KAIROS
+Comment=Deterministic 3D Arena Fighter & Mod Hub Protocol Handler
+Exec=/usr/local/bin/kairos-app --uri %u
+Type=Application
+Terminal=false
+Categories=Game;
+MimeType=x-scheme-handler/kairos;
+NoDisplay=true

@@ -12,3 +12,8 @@
 /controls.toml
 **/*.rs.bk
 .DS_Store
+/launcher/node_modules/
+/launcher/dist/
+/launcher/src-tauri/target/
+/mods/downloaded/
+/mods/profiles/
