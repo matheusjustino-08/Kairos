@@ -569,11 +569,20 @@ impl GameState {
                 FighterState::Attack {
                     move_id, elapsed, ..
                 } => {
-                    if let Some(mv) = cfg.fighter_move(p, move_id)
-                        && elapsed < mv.tracking_frames
-                    {
-                        f.tracking_locked = false;
-                        f.facing = dirs[p];
+                    if let Some(mv) = cfg.fighter_move(p, move_id) {
+                        let track_limit = mv.tracking_frames.min(mv.startup_frames);
+                        if elapsed < track_limit {
+                            f.tracking_locked = false;
+                            // Track smoothly within a 60° cone during startup frames; lock before active hitbox frames.
+                            f.facing = steer_xz_towards_clamped(
+                                f.facing,
+                                dirs[p],
+                                Fix::lit("7.0"),
+                                Fix::lit("0.50"),
+                            );
+                        } else {
+                            f.tracking_locked = true;
+                        }
                     } else {
                         f.tracking_locked = true;
                     }
@@ -616,6 +625,9 @@ impl GameState {
 
             if !matches!(f.state, FighterState::Dash { .. }) {
                 f.dash_cooldown_frames = f.dash_cooldown_frames.saturating_sub(1);
+            }
+            if f.grounded {
+                f.landing_frames = f.landing_frames.saturating_sub(1);
             }
             if !matches!(f.state, FighterState::Knockdown { .. }) {
                 f.wakeup_invuln_frames = f.wakeup_invuln_frames.saturating_sub(1);
@@ -994,6 +1006,17 @@ impl GameState {
             let inp = f.input_buffer.latest();
             let wish = wish_direction(inp, lock_dir, lock_right);
 
+            // Brief 3f landing recovery: blocking is allowed immediately, inputs stay buffered.
+            if grounded && f.landing_frames > 0 {
+                if inp.guard() {
+                    f.landing_frames = 0;
+                } else {
+                    f.state = FighterState::Idle;
+                    decay_ground_slide(f, stats.run_speed * Fix::lit("0.60"));
+                    return;
+                }
+            }
+
             // Guard (grounded 360° block; first 5 frames grant Perfect Parry timing)
             if grounded && inp.guard() {
                 if !matches!(f.state, FighterState::Guard) {
@@ -1120,6 +1143,7 @@ impl GameState {
         in_hitstop: bool,
     ) -> bool {
         let stats = cfg.fighters[p];
+        let mut chain_dash: Option<Vec3Fix> = None;
         let cancelled = match self.fighters[p].state {
             FighterState::Attack {
                 has_connected: true,
@@ -1128,18 +1152,28 @@ impl GameState {
                 && self.fighters[p].input_buffer.has_buffered_kairos_cancel(active_tick) =>
             {
                 let f = &mut self.fighters[p];
+                let wish = wish_direction(f.input_buffer.latest(), lock_dir, lock_dir.perp_right_xz());
                 f.input_buffer.consume_buffered_kairos_cancel(active_tick);
                 f.kairos_meter -= KAIROS_CANCEL_COST_MAIN;
                 f.tracking_locked = false;
-                let carry = stats.run_speed * Fix::lit("0.65");
-                f.vel.x = lock_dir.x * carry;
-                f.vel.z = lock_dir.z * carry;
-                f.facing = lock_dir;
-                f.state = if f.grounded {
-                    FighterState::Idle
+                f.dash_cooldown_frames = 0;
+                f.landing_frames = 0;
+                if f.stamina >= stats.dash_stamina_cost
+                    && (f.grounded || f.air_dashes_used == 0)
+                    && f.input_buffer.consume_buffered_dash(active_tick)
+                {
+                    chain_dash = Some(wish);
                 } else {
-                    FighterState::Jump
-                };
+                    let carry = stats.run_speed * Fix::lit("0.65");
+                    f.vel.x = lock_dir.x * carry;
+                    f.vel.z = lock_dir.z * carry;
+                    f.facing = lock_dir;
+                    f.state = if f.grounded {
+                        FighterState::Idle
+                    } else {
+                        FighterState::Jump
+                    };
+                }
                 self.hitstop_remaining = self.hitstop_remaining.max(3);
                 self.events.push(
                     frame,
@@ -1228,6 +1262,9 @@ impl GameState {
         if cancelled {
             self.match_stats[p].kairos_cancels =
                 self.match_stats[p].kairos_cancels.saturating_add(1);
+            if let Some(wish) = chain_dash {
+                self.start_dash_on_fighter(p, &stats, lock_dir, wish, frame);
+            }
         }
         cancelled
     }
@@ -1290,23 +1327,37 @@ impl GameState {
         let f = &mut self.fighters[p];
         f.stamina = (f.stamina - mv.stamina_cost).max(0);
         let dist = (opp_pos.xz() - f.pos.xz()).length();
-        let in_engage = dist <= ENGAGEMENT_RADIUS;
-        if mv.kind == MoveKind::Melee && in_engage {
+        let rush_special =
+            mv.kind == MoveKind::Melee && mv.stamina_cost >= 60 && mv.startup_frames <= 8;
+        let engage_limit = if rush_special {
+            Fix::lit("3.80")
+        } else {
+            ENGAGEMENT_RADIUS
+        };
+        let in_engage = dist <= engage_limit;
+        if matches!(f.state, FighterState::Attack { has_connected: true, .. }) {
+            // Preserve seamless facing onto target across connected combo routes.
             f.facing = lock_dir;
         } else {
-            f.facing = lock_dir;
+            // Align initial facing toward target within a 75° cone to prevent 180° cross-up snaps.
+            f.facing = steer_xz_towards_clamped(f.facing, lock_dir, Fix::lit("75.0"), Fix::lit("0.2588"));
         }
 
         let eff_reach = mv.hitbox_a.x.max(mv.hitbox_b.x)
             + mv.hitbox_radius
             + opp_stats.hurtbox_radius
             - Fix::lit("0.18");
+        let max_lunge = if rush_special {
+            Fix::lit("1.55")
+        } else {
+            MAX_LUNGE_GAP
+        };
         let lunge_speed = if mv.kind == MoveKind::Melee
             && f.grounded
             && dist > eff_reach
             && in_engage
         {
-            let gap = (dist - eff_reach).min(MAX_LUNGE_GAP);
+            let gap = (dist - eff_reach).min(max_lunge);
             let divisor = Fix::from_num(mv.startup_frames.max(2) as i32);
             gap / divisor
         } else {
@@ -1603,6 +1654,15 @@ impl GameState {
             }
             if let Some(collision) = cap.collide(&hurtboxes[def_idx]) {
                 self.projectiles[i].active = false;
+                if let FighterState::Attack {
+                    move_id,
+                    ref mut has_connected,
+                    ..
+                } = self.fighters[atk_idx].state
+                    && move_id == pr.move_id
+                {
+                    *has_connected = true;
+                }
                 self.apply_strike_to_defender(
                     cfg,
                     StrikePayload {
@@ -1649,8 +1709,8 @@ impl GameState {
                 } = self.fighters[atk_idx].state
                 && move_id == strike.move_id
             {
-                // Parried attack loses active/cancel rights and faces full recovery window.
-                *elapsed = (*elapsed).max(mv.startup_frames + mv.active_frames);
+                // Parried attack loses cancel rights and locks attacker into 8f parry recovery (+7f advantage to defender).
+                *elapsed = mv.total_frames().saturating_sub(8);
                 *has_connected = false;
             }
             self.hitstop_remaining = self.hitstop_remaining.max(10);
@@ -1850,6 +1910,13 @@ impl GameState {
             self.fighters[atk_idx].pos.x = atk_contact.constrained_pos.x;
             self.fighters[atk_idx].pos.z = atk_contact.constrained_pos.z;
         }
+        self.separate_pushboxes(cfg);
+        for idx in [def_idx, atk_idx] {
+            let r = cfg.fighters[idx].pushbox_radius;
+            let c = cfg.arena.constrain_circle(self.fighters[idx].pos.xz(), r);
+            self.fighters[idx].pos.x = c.constrained_pos.x;
+            self.fighters[idx].pos.z = c.constrained_pos.z;
+        }
     }
 }
 
@@ -2024,6 +2091,7 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
     if f.grounded && f.vel.y <= Fix::ZERO {
         return;
     }
+    let was_grounded = f.grounded;
     let grav_scale = if f.combo_hits_taken >= 2 {
         Fix::ONE + Fix::lit("0.15") * Fix::from_num((f.combo_hits_taken - 1).min(10) as i32)
     } else {
@@ -2036,10 +2104,43 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
         f.vel = Vec3Fix::ZERO;
         f.grounded = true;
         f.air_dashes_used = 0;
-        if matches!(f.state, FighterState::Jump) {
+        if !was_grounded && matches!(f.state, FighterState::Jump | FighterState::Attack { .. }) {
             f.state = FighterState::Idle;
+            f.tracking_locked = false;
+            f.landing_frames = 3;
         }
     }
+}
+
+/// Deterministically rotates unit XZ vector `current` toward `target` by up to `max_step_deg`
+/// whenever `dot(current, target) >= min_cone_cos`. Zero floating point math.
+#[inline]
+fn steer_xz_towards_clamped(
+    current: Vec3Fix,
+    target: Vec3Fix,
+    max_step_deg: Fix,
+    min_cone_cos: Fix,
+) -> Vec3Fix {
+    let cur_xz = Vec3Fix::new(current.x, Fix::ZERO, current.z).normalize_or(Vec3Fix::RIGHT_X);
+    let tgt_xz = Vec3Fix::new(target.x, Fix::ZERO, target.z).normalize_or(cur_xz);
+    let cos_a = cur_xz.x * tgt_xz.x + cur_xz.z * tgt_xz.z;
+    if cos_a < min_cone_cos {
+        return cur_xz;
+    }
+    let cos_step = cos_deg(max_step_deg);
+    if cos_a >= cos_step {
+        return tgt_xz;
+    }
+    let sin_step = sin_deg(max_step_deg);
+    let cross_y = cur_xz.x * tgt_xz.z - cur_xz.z * tgt_xz.x;
+    let signed_sin = if cross_y >= Fix::ZERO {
+        sin_step
+    } else {
+        -sin_step
+    };
+    let rx = cur_xz.x * cos_step - cur_xz.z * signed_sin;
+    let rz = cur_xz.x * signed_sin + cur_xz.z * cos_step;
+    Vec3Fix::new(rx, Fix::ZERO, rz).normalize_or(cur_xz)
 }
 
 #[inline]

@@ -1,17 +1,17 @@
 id = "cross_slash"
 kind = "Melee"
 air_ok = false
-tracking_frames = 3
+tracking_frames = 9
 cancel_into_dash_on_hit = true
 startup_frames = 9
 active_frames = 4
 recovery_frames = 13
-damage = 95
+damage = 98
 chip_damage = 14
 guard_damage = 200
 stamina_cost = 40
 hitstop_frames = 5
-hitstun_frames = 24
+hitstun_frames = 20
 blockstun_frames = 12
 pushback_on_hit = "0.48"
 pushback_on_block = "0.38"
@@ -27,7 +27,7 @@ y = "1.20"
 z = "-0.12"
 
 [hitbox_b]
-x = "1.32"
+x = "1.38"
 y = "1.48"
 z = "0.12"
 

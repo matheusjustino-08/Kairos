@@ -112,7 +112,7 @@ impl TrainingState {
             FighterState::Hitstun { remaining }
             | FighterState::Blockstun { remaining }
             | FighterState::GuardBreak { remaining }
-            | FighterState::Knockdown { remaining } => remaining as i32,
+            | FighterState::Knockdown { remaining } => (remaining as i32) + 1,
             _ => 0,
         }
     }

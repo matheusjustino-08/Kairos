@@ -1,17 +1,17 @@
 id = "jab"
 kind = "Melee"
 air_ok = true
-tracking_frames = 2
+tracking_frames = 6
 cancel_into_dash_on_hit = true
 startup_frames = 6
-active_frames = 4
+active_frames = 3
 recovery_frames = 9
-damage = 75
+damage = 78
 chip_damage = 10
 guard_damage = 160
 stamina_cost = 0
 hitstop_frames = 3
-hitstun_frames = 19
+hitstun_frames = 15
 blockstun_frames = 10
 pushback_on_hit = "0.40"
 pushback_on_block = "0.32"
@@ -27,7 +27,7 @@ y = "1.35"
 z = "0.08"
 
 [hitbox_b]
-x = "1.20"
+x = "1.26"
 y = "1.40"
 z = "0.00"
 

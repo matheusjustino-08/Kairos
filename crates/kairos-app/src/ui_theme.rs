@@ -233,7 +233,7 @@ mod tests {
                 ui.painter().text(
                     egui::pos2(0.0, 80.0),
                     egui::Align2::LEFT_TOP,
-                    "BLAKE3: 5d04c4d6",
+                    "BLAKE3: 5b72079c",
                     font_mono(12.0),
                     SIGNAL_ACCENT,
                 );

@@ -15,7 +15,7 @@ pub const MAX_PROJECTILES: usize = 8;
 /// Maximum moves registered per fighter in [`FighterMoveSet`].
 pub const MAX_SIM_MOVES: usize = 12;
 /// Maximum declarative move trigger entries per fighter in [`FighterMoveSet`].
-pub const MAX_MOVE_TRIGGERS: usize = 16;
+pub const MAX_MOVE_TRIGGERS: usize = 24;
 /// Fixed-length ASCII buffer storing the animation clip name for each move.
 pub const MOVE_TAG_LEN: usize = 24;
 /// Maximum universal Kairós meter capacity.
@@ -381,6 +381,7 @@ pub struct Fighter {
     pub kairos_meter: i32,
     pub grounded: bool,
     pub air_dashes_used: u8,
+    pub landing_frames: u8,
     pub dash_cooldown_frames: u16,
     pub combo_hits_taken: u16,
     pub combo_decay_accum: Fix,
@@ -406,6 +407,7 @@ impl Fighter {
             kairos_meter: 0,
             grounded: true,
             air_dashes_used: 0,
+            landing_frames: 0,
             dash_cooldown_frames: 0,
             combo_hits_taken: 0,
             combo_decay_accum: Fix::ZERO,
@@ -491,7 +493,7 @@ impl Fighter {
         hasher.update(&self.posture.to_le_bytes());
         hasher.update(&self.guard_frames.to_le_bytes());
         hasher.update(&self.kairos_meter.to_le_bytes());
-        hasher.update(&[self.grounded as u8, self.air_dashes_used]);
+        hasher.update(&[self.grounded as u8, self.air_dashes_used, self.landing_frames]);
         hasher.update(&self.dash_cooldown_frames.to_le_bytes());
         hasher.update(&self.combo_hits_taken.to_le_bytes());
         hasher.update(&self.combo_decay_accum.to_bits().to_le_bytes());

@@ -1085,4 +1085,109 @@ pub(crate) mod tests {
         }
         assert_eq!(live.blake3_hash(), resim.blake3_hash(), "zero desyncs after rollback");
     }
+
+    #[test]
+    fn cancel_routes_3d_tracking_cone_landing_recovery_and_parry_advantage() {
+        let mut cfg = fixture_config();
+        let jab = cfg.movesets[0].moves[0];
+        let proj = cfg.movesets[0].moves[1];
+        let mut heavy = jab;
+        heavy.startup_frames = 12;
+        heavy.active_frames = 4;
+        heavy.recovery_frames = 18;
+        heavy.damage = 130;
+        heavy.guard_damage = 320;
+        heavy.hitstun_frames = 26;
+        heavy.blockstun_frames = 13;
+
+        let triggers = vec![
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Combo,
+                move_id: 2,
+                from_move_id: Some(0),
+                priority: 29,
+            },
+            MoveTrigger {
+                button: TriggerButton::Projectile,
+                context: TriggerContext::Combo,
+                move_id: 1,
+                from_move_id: Some(0),
+                priority: 27,
+            },
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Ground,
+                move_id: 0,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Ground,
+                move_id: 2,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Projectile,
+                context: TriggerContext::Any,
+                move_id: 1,
+                from_move_id: None,
+                priority: 10,
+            },
+        ];
+        let ms = FighterMoveSet::new(vec![jab, proj, heavy], triggers);
+        cfg.movesets = [ms.clone(), ms];
+
+        // 1. Cancel Hit 1 -> Special (E) on block works cleanly
+        let mut block_cancel = GameState::new(&cfg);
+        block_cancel.fighters[0].pos.x = Fix::lit("-0.35");
+        block_cancel.fighters[1].pos.x = Fix::lit("0.55");
+        for _ in 0..7 {
+            block_cancel.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        block_cancel.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::GUARD)]);
+        for _ in 0..8 {
+            block_cancel.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        block_cancel.advance_frame(&cfg, [RawInput(RawInput::ATTACK_PROJECTILE), RawInput(RawInput::GUARD)]);
+        for _ in 0..4 {
+            block_cancel.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+        }
+        assert!(
+            matches!(block_cancel.fighters[0].state, FighterState::Attack { move_id: 1, .. }),
+            "Hit 1 must cancel into Special even on block: {:?}",
+            block_cancel.fighters[0].state
+        );
+
+        // 2. Kairós Cancel out of connected attack can chain straight into Dash or Hit 1
+        let mut kc = GameState::new(&cfg);
+        kc.fighters[0].pos.x = Fix::lit("-0.35");
+        kc.fighters[1].pos.x = Fix::lit("0.55");
+        kc.fighters[0].kairos_meter = 60;
+        kc.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        while kc.hitstop_remaining == 0 {
+            kc.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        kc.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL | RawInput::DASH), RawInput::NONE]);
+        assert!(matches!(kc.fighters[0].state, FighterState::Dash { .. }));
+
+        // 3. 3f landing recovery absorbs jump landing while keeping Guard & buffered inputs alive
+        let mut land = GameState::new(&cfg);
+        land.advance_frame(&cfg, [RawInput(RawInput::JUMP), RawInput::NONE]);
+        for _ in 0..40 {
+            land.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if land.fighters[0].grounded {
+                break;
+            }
+        }
+        assert_eq!(land.fighters[0].landing_frames, 3);
+        // Pressing attack on landing recovery frame 1 buffers and executes cleanly once 3f recovery completes
+        land.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..4 {
+            land.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(matches!(land.fighters[0].state, FighterState::Attack { .. }));
+    }
 }

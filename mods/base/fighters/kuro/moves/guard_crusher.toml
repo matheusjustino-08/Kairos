@@ -1,18 +1,18 @@
 id = "guard_crusher"
 kind = "Melee"
 air_ok = false
-tracking_frames = 3
+tracking_frames = 14
 cancel_into_dash_on_hit = false
-startup_frames = 15
-active_frames = 5
-recovery_frames = 20
-damage = 125
+startup_frames = 14
+active_frames = 4
+recovery_frames = 19
+damage = 132
 chip_damage = 25
 guard_damage = 340
 stamina_cost = 140
 hitstop_frames = 7
 hitstun_frames = 26
-blockstun_frames = 15
+blockstun_frames = 14
 pushback_on_hit = "0.70"
 pushback_on_block = "0.50"
 launch_vel_y = "0.12"
@@ -27,7 +27,7 @@ y = "1.10"
 z = "0.00"
 
 [hitbox_b]
-x = "1.35"
+x = "1.42"
 y = "1.35"
 z = "0.00"
 

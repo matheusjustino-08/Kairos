@@ -316,3 +316,111 @@ fn gate_6_cpu_controller_honors_intent_commitment_and_determinism() {
     let h2 = run();
     assert_eq!(h1, h2, "CpuController vs CpuController must be 100% deterministic");
 }
+
+#[test]
+fn gate_7_cancel_tree_frame_advantage_and_kuro_kaze_identity() {
+    use kairos_app::training::TrainingState;
+
+    let pack = BaseModPack::load_default().expect("mods/base");
+    let cfg = pack.to_sim_config_for("kuro", "kaze").expect("cfg");
+
+    // 1. Practical identity separation between Kuro (heavier zoner/reach) and Kaze (faster rushdown)
+    assert!(
+        cfg.movesets[1].moves[0].startup_frames < cfg.movesets[0].moves[0].startup_frames,
+        "Kaze light must start up faster than Kuro"
+    );
+    assert!(cfg.fighters[1].dash_duration_frames < cfg.fighters[0].dash_duration_frames);
+    assert!(cfg.fighters[0].max_hp > cfg.fighters[1].max_hp);
+    assert!(cfg.movesets[0].moves[0].damage > cfg.movesets[1].moves[0].damage);
+
+    // 2. Kuro Hit 1 is positive on hit (+4) and strictly safe on block (-1)
+    let measure_adv = |p1: &str, p2: &str, guard_after_preblock: bool| -> i32 {
+        let mcfg = pack.to_sim_config_for(p1, p2).expect("cfg");
+        let mut st = GameState::new(&mcfg);
+        st.fighters[0].pos.x = Fix::lit("-0.42");
+        st.fighters[1].pos.x = Fix::lit("0.42");
+        let mut tr = TrainingState::new();
+        if guard_after_preblock {
+            for _ in 0..7 {
+                st.advance_frame(&mcfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+            }
+        }
+        let p2_in = if guard_after_preblock {
+            RawInput(RawInput::GUARD)
+        } else {
+            RawInput::NONE
+        };
+        st.advance_frame(&mcfg, [RawInput(RawInput::ATTACK_LIGHT), p2_in]);
+        for _ in 0..30 {
+            st.advance_frame(&mcfg, [RawInput::NONE, p2_in]);
+            tr.observe_frame(&st, &mcfg);
+        }
+        tr.last_frame_advantage_p1
+    };
+
+    let kuro_hit = measure_adv("kuro", "kaze", false);
+    let kuro_blk = measure_adv("kuro", "kaze", true);
+    let kaze_hit = measure_adv("kaze", "kuro", false);
+    let kaze_blk = measure_adv("kaze", "kuro", true);
+    assert!(kuro_hit >= 3 && kuro_hit <= 5, "Kuro Hit 1 on hit expected +3..+5, got {kuro_hit}");
+    assert!((-2..=-1).contains(&kuro_blk), "Kuro Hit 1 on block expected -1..-2, got {kuro_blk}");
+    assert!(kaze_hit >= 3 && kaze_hit <= 5, "Kaze Hit 1 on hit expected +3..+5, got {kaze_hit}");
+    assert!((-2..=-1).contains(&kaze_blk), "Kaze Hit 1 on block expected -1..-2, got {kaze_blk}");
+
+    // 3. Perfect Parry grants >= +6/+7 frames immediate advantage to the defender
+    let mut parry_st = GameState::new(&cfg);
+    parry_st.fighters[0].pos.x = Fix::lit("-0.42");
+    parry_st.fighters[1].pos.x = Fix::lit("0.42");
+    // Kuro jab startup is 6f; Kaze raises Guard on frame 4 (2f before impact -> guard_frames = 3 <= 5)
+    parry_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+    for _ in 0..3 {
+        parry_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+    }
+    for _ in 0..5 {
+        parry_st.advance_frame(&cfg, [RawInput::NONE, RawInput(RawInput::GUARD)]);
+    }
+    while parry_st.hitstop_remaining > 0 {
+        parry_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+    }
+    let rem_atk = TrainingState::remaining_action_frames(&parry_st.fighters[0], &cfg, 0);
+    assert!(
+        rem_atk >= 6,
+        "Perfect Parry must lock parried attacker in >=6 recovery frames (rem={rem_atk})"
+    );
+    // Kaze punishes cleanly with 4f jab before Kuro recovers
+    parry_st.advance_frame(&cfg, [RawInput(RawInput::GUARD), RawInput(RawInput::ATTACK_LIGHT)]);
+    for _ in 0..6 {
+        parry_st.advance_frame(&cfg, [RawInput(RawInput::GUARD), RawInput::NONE]);
+    }
+    assert!(
+        parry_st.fighters[0].hp < cfg.fighters[0].max_hp,
+        "Perfect Parry punish must hit before attacker can guard"
+    );
+
+    // 4. Cancel route Hit 1 -> Hit 2 -> Special (E) connects on Kuro
+    let mut cancel_st = GameState::new(&cfg);
+    cancel_st.fighters[0].pos.x = Fix::lit("-0.42");
+    cancel_st.fighters[1].pos.x = Fix::lit("0.42");
+    cancel_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+    for _ in 0..8 {
+        cancel_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+    }
+    cancel_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+    for _ in 0..14 {
+        cancel_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+    }
+    cancel_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_PROJECTILE), RawInput::NONE]);
+    let mut saw_special = false;
+    for _ in 0..20 {
+        cancel_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        if cancel_st
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::ProjectileSpawned { owner: 0, .. }))
+        {
+            saw_special = true;
+            break;
+        }
+    }
+    assert!(saw_special, "Hit 1 -> Hit 2 -> Special (E) must fire cleanly on Kuro");
+}
