@@ -5,11 +5,18 @@ $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $Root
 try {
-    Write-Host "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod)..."
+    Write-Host "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
     cargo build -j 2 --release -p kairos-app -p kairos-signal
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     cargo build -j 2 --release -p kairos-mod --bin import-fighter --bin validate-mod
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if (-not (Test-Path (Join-Path $Root "launcher\dist"))) {
+        npm --prefix launcher run build
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    cargo build -j 2 --release --manifest-path launcher\src-tauri\Cargo.toml
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $DistRoot = Join-Path $Root "dist"
@@ -24,6 +31,7 @@ try {
     foreach ($bin in @("kairos-app.exe", "kairos-signal.exe", "import-fighter.exe", "validate-mod.exe")) {
         Copy-Item (Join-Path $Root "target\release\$bin") (Join-Path $BundleDir $bin)
     }
+    Copy-Item (Join-Path $Root "launcher\src-tauri\target\release\kairos-launcher.exe") (Join-Path $BundleDir "kairos-launcher.exe")
 
     New-Item -ItemType Directory -Force -Path (Join-Path $BundleDir "mods") | Out-Null
     Copy-Item -Recurse -Force (Join-Path $Root "mods\base") (Join-Path $BundleDir "mods\base")

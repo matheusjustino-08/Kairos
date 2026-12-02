@@ -1,0 +1,12 @@
+# Render Blueprint — Free Tier Docker Web Service for kairos-signal
+services:
+  - type: web
+    name: kairos-signal
+    runtime: docker
+    dockerfilePath: ./deploy/signal/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: 8787

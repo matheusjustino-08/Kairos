@@ -511,3 +511,30 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 4. Opinião técnica honesta
 
 - A separação prática entre Kuro (`6f` jab, `1000 HP`, mais dano/alcance + projétil `energy_blast` por `150` stamina) e Kaze (`4f` jab, `12f` *Snap-Step*, `920 HP`, `flash_dash_strike` veloz que fecha distância por `90` stamina), somada ao `+7f` real do *Perfect Parry* e aos `-1f` seguros no `Hit 1`, cria um ciclo leitura/punição imediatamente recompensador. O único ponto aberto para futuros patches é que `cross_slash` / `cyclone_combo` ainda compartilham o botão `LMB` como cadeia de `Hit 1`, e pacotes `.kpack` antigos gerados antes do Prompt 16 (`mods-index.json`) precisam ter `dist/` reempacotado caso se deseje atualizar binários portáteis antigos.
+
+---
+
+## [2026-12-02] — Infraestrutura R$ 0 (Etapa 1): Blueprint Render na Raiz, Toolchain Docker, URLs do Hub & Empacotamento do Launcher
+
+### 1. O que foi feito
+
+1. **Blueprint Render na raiz + Dockerfile & `.dockerignore` enxuto (`render.yaml`, `deploy/signal/Dockerfile`, `.dockerignore`):**
+   - Criado `render.yaml` na raiz do repositório espelhando `deploy/signal/render.yaml` para detecção automática no fluxo *1-click Blueprint* do Render (`free` tier, Docker, porta `8787`, `/healthz`).
+   - Atualizado `deploy/signal/Dockerfile` de `rust:1.86-bookworm` para `rust:bookworm` com `rustup toolchain install stable --profile minimal && rustup default stable` e compilação travada via `cargo build --release --locked -j 2 -p kairos-signal` (compatível com `edition = "2024"` e `Cargo.lock`).
+   - Criado `.dockerignore` excluindo `target/`, `node_modules/`, `.git/`, `dist/`, `mods/`, `site/`, `launcher/`, `assets/`, `locales/` e `docs/` para acelerar o upload/build no Render.
+2. **Resolução de URLs relativas no Hub do Launcher (`launcher/src/main.ts`):**
+   - Adicionado `resolveHubDownloadUrl(rawUrl, indexUrl)` para resolver caminhos relativos como `/downloads/examples/*.kpack` contra `state.hubIndexUrl` preservando o `basePath` `/Kairos/` no GitHub Pages quando baixado pelo cliente `ureq` do Tauri.
+   - Botões de mods já instalados ou em progresso no Hub agora ficam desabilitados (`isBusy || isInstalled`).
+3. **Empacotamento v1.0 & Documentação (`tools/package_release.ps1`, `tools/package_release.sh`, `docs/DEPLOY_FREE_GUIDE.md`):**
+   - Scripts de empacotamento portáteis Windows e Linux agora compilam e copiam `kairos-launcher(.exe)` junto aos binários da engine e CLI (`kairos-app`, `kairos-signal`, `import-fighter`, `validate-mod`).
+   - Atualizado `docs/DEPLOY_FREE_GUIDE.md` com o link direto de *Blueprint* do Render.
+
+### 2. Resultados medidos
+
+- **Testes Rust (`cargo test -j 2 --locked -p kairos-signal -p kairos-net`):** `kairos-net` (`9/9` unit + `1/1` `spectator_loopback` + `2/2` `webrtc_loopback`) e `kairos-signal` (`3/3`) passaram com código `0` e zero warnings.
+- **Launcher Frontend & Tauri Backend:** `npm --prefix launcher run build` (`tsc --noEmit && vite build`) concluído em `673ms` com código `0`; `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml` (`2/2`) passou com código `0`.
+
+### 3. Opinião técnica honesta
+
+- A separação entre Etapa 1 (preparar `render.yaml`, `Dockerfile`, `.dockerignore` e empacotador com launcher antes da tag `v1.0.0`) e Etapa 2 (gravar a URL `wss://...onrender.com` real em `crates/kairos-net/src/ice.rs` + publicar tag `v1.0.0`) evita que os binários portáteis da primeira Release pública saiam apontando para `ws://127.0.0.1:3536`.
+- Como `render.yaml` na raiz usa `plan: free`, o serviço `kairos-signal` hibernará após ~15 min sem tráfego; caso a comunidade cresça e o cold start de 20–40s incomode, basta migrar para uma VM *Always Free* com o mesmo binário e `deploy/coturn.conf.example`.

@@ -58,7 +58,7 @@ O binário `kairos-signal` coordena matchcodes WebRTC P2P (`ws://<host>/ws/<SALA
 
 ### Opção A — Render.com (Free Web Service via Blueprint)
 1. Crie uma conta gratuita em `render.com`.
-2. Clique em **New -> Blueprint** e conecte este repositório; o Render lerá automaticamente [deploy/signal/render.yaml](../deploy/signal/render.yaml) + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
+2. Abra o link direto de 1 clique [`https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos`](https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos) (ou clique em **New -> Blueprint** e conecte este repositório); o Render lerá automaticamente [render.yaml](../render.yaml) na raiz + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
 3. Use a URL `wss://<seu-servico>.onrender.com` no menu Online (F4) e no `KairosClient`.
 > Nota: O plano gratuito do Render hiberna após ~15 min sem tráfego e leva ~20–40s para acordar na primeira conexão (`/healthz`).
 

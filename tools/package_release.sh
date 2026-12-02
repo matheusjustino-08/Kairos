@@ -4,9 +4,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod)..."
+echo "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
 cargo build -j 2 --release -p kairos-app -p kairos-signal
 cargo build -j 2 --release -p kairos-mod --bin import-fighter --bin validate-mod
+
+if [ ! -d "$ROOT/launcher/dist" ]; then
+  npm --prefix "$ROOT/launcher" run build
+fi
+cargo build -j 2 --release --manifest-path "$ROOT/launcher/src-tauri/Cargo.toml"
 
 DIST_ROOT="$ROOT/dist"
 BUNDLE_DIR="$DIST_ROOT/kairos-v1.0-linux"
@@ -19,6 +24,8 @@ for bin in kairos-app kairos-signal import-fighter validate-mod; do
   cp "$ROOT/target/release/$bin" "$BUNDLE_DIR/$bin"
   chmod +x "$BUNDLE_DIR/$bin"
 done
+cp "$ROOT/launcher/src-tauri/target/release/kairos-launcher" "$BUNDLE_DIR/kairos-launcher"
+chmod +x "$BUNDLE_DIR/kairos-launcher"
 
 cp -r "$ROOT/mods/base" "$BUNDLE_DIR/mods/base"
 cp -r "$ROOT/mods/template" "$BUNDLE_DIR/mods/template"

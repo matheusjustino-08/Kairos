@@ -76,6 +76,19 @@ function esc(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
+function resolveHubDownloadUrl(rawUrl: string, indexUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const cleaned = trimmed.replace(/^\/+/, "");
+  try {
+    return new URL(cleaned, indexUrl.trim()).toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 function activeProfile(): ModProfile {
   return (
     state.profiles.find((p) => p.name === state.selectedProfileName) ??
@@ -415,9 +428,9 @@ function renderModHubTab(): string {
                 <button
                   class="btn ${isInstalled ? "" : "btn-primary"}"
                   data-install-mod="${esc(m.id)}"
-                  data-install-url="${esc(m.downloadUrl)}"
+                  data-install-url="${esc(resolveHubDownloadUrl(m.downloadUrl, state.hubIndexUrl))}"
                   data-install-hash="${esc(m.blake3LogicHash)}"
-                  ${isBusy ? "disabled" : ""}
+                  ${isBusy || isInstalled ? "disabled" : ""}
                 >
                   ${isBusy ? esc(d.actions.installing) : isInstalled ? esc(d.actions.installed) : esc(d.actions.install)}
                 </button>
