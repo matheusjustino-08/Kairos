@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import type { ModCatalogEntry } from "@/lib/modsCatalog";
-import { siteConfig } from "@/lib/siteConfig";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
 import { SUPPORTED_LOCALES } from "@/locales/types";
+import { ScrambleButton } from "./ScrambleButton";
 
 interface ModDetailClientProps {
   initialLocale: SiteLocale;
@@ -27,164 +27,180 @@ export function ModDetailClient({
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const dict = useMemo(() => getDictionary(locale), [locale]);
-  const activeLocaleIndex = Math.max(0, SUPPORTED_LOCALES.indexOf(locale));
+  const hub = dict.modHub;
 
-  const copyVal = async (field: string, val: string) => {
+  const hubHref =
+    localizedRoutePrefix || locale !== "en" ? `/${locale}/mods/` : "/mods/";
+  const homeHref = locale === "en" ? "/" : `/${locale}/`;
+  const isLogic = mod.modType === "logic";
+
+  const copyValue = async (field: string, value: string) => {
     try {
-      await navigator.clipboard.writeText(val);
+      await navigator.clipboard.writeText(value);
       setCopiedField(field);
-      window.setTimeout(() => setCopiedField(null), 2000);
+      window.setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 1600);
     } catch {
       setCopiedField(null);
     }
   };
 
-  const hubHref = localizedRoutePrefix ? `/${locale}/mods/` : "/mods/";
-  const homeHref = `/${locale}/`;
-
   return (
-    <div className="min-h-screen bg-[#0B0C0E] text-[#F4F5F6]">
-      <header className="sticky top-0 z-50 border-b border-[#252932] bg-[#0B0C0E]/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6 py-3">
+    <div className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
+      <header className="sticky top-0 z-40 border-b border-[#242832] bg-[#090A0C]/92 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-5 sm:px-8 py-3">
           <div className="flex items-center gap-4">
-            <a
-              href={homeHref}
-              className="border border-[#FF4F17] bg-[#FF4F17]/10 px-2.5 py-1 font-mono text-xs font-bold tracking-[0.22em] text-[#F4F5F6]"
-            >
-              {siteConfig.project}
+            <a href={homeHref} className="flex items-center gap-2.5">
+              <span className="inline-block h-6 w-1.5 bg-[#FF4F17]" />
+              <span className="font-display text-3xl leading-none tracking-[0.04em] text-[#F4F3EF]">
+                KAIROS
+              </span>
             </a>
             <a
               href={hubHref}
-              className="font-mono text-xs uppercase tracking-[0.14em] text-[#FF4F17] hover:underline"
+              className="border-l border-[#242832] pl-4 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E] hover:text-[#FF4F17]"
             >
-              {dict.modHub.backToHub}
+              ← {hub.backToHub}
             </a>
           </div>
 
-          <div className="relative grid grid-cols-3 border border-[#2A303C] bg-[#0D1016] p-0.5 font-mono text-[11px]">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] bg-[#F3F1EC] transition-transform duration-200 ease-out"
-              style={{ transform: `translateX(${activeLocaleIndex * 100}%)` }}
-            />
-            {SUPPORTED_LOCALES.map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                onClick={() => setLocale(loc)}
-                className={`relative z-10 px-2.5 py-1 uppercase tracking-[0.12em] ${
-                  locale === loc ? "text-[#090A0D] font-bold" : "text-[#9AA3B2]"
-                }`}
-              >
-                {LOCALE_LABELS[loc]}
-              </button>
-            ))}
+          <div className="inline-flex border border-[#242832] bg-[#111318] p-0.5 font-mono text-[10px]">
+            {SUPPORTED_LOCALES.map((loc) => {
+              const active = loc === locale;
+              return (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocale(loc)}
+                  className={`px-2.5 py-1 uppercase tracking-[0.12em] cursor-pointer transition-colors ${
+                    active
+                      ? "bg-[#FF4F17] font-bold text-[#090A0C]"
+                      : "text-[#8A919E] hover:text-[#F4F3EF]"
+                  }`}
+                >
+                  {LOCALE_LABELS[loc]}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 sm:px-6 py-12 space-y-6">
-        <div className="border border-[#22262E] bg-[#0D1016] p-6 sm:p-8 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs uppercase tracking-[0.14em]">
+      <main className="mx-auto max-w-[1280px] border-x border-[#242832]">
+        <section className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-12">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.16em]">
+            <span className="text-[#8A919E]">
+              {mod.id} // V{mod.version} // {mod.category}
+            </span>
             <span
-              className={`border px-2.5 py-1 ${
-                mod.modType === "logic"
-                  ? "border-[#FF3B1D] text-[#FF3B1D]"
-                  : "border-[#00E5B3] text-[#00E5B3]"
+              className={`border px-2.5 py-0.5 ${
+                isLogic
+                  ? "border-[#FF4F17] bg-[#FF4F17]/12 text-[#FF4F17]"
+                  : "border-[#18D26E] bg-[#18D26E]/10 text-[#18D26E]"
               }`}
             >
-              {mod.modType === "logic" ? dict.modHub.logicTag : dict.modHub.cosmeticTag}
-            </span>
-            <span className="text-[#9AA3B2]">
-              {mod.id} // v{mod.version}
+              {isLogic ? hub.logicTag : hub.cosmeticTag}
             </span>
           </div>
 
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight uppercase">{mod.name}</h1>
-          <p className="text-sm sm:text-base leading-relaxed text-[#B4BCCB]">
+          <h1 className="mt-4 font-display text-[clamp(3.2rem,6vw,5.4rem)] uppercase leading-[0.88] text-[#F4F3EF]">
+            {mod.name}
+          </h1>
+
+          <p className="mt-4 max-w-3xl text-base leading-relaxed text-[#A8AFBC]">
             {mod.summary[locale] ?? mod.summary.en}
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 font-mono text-xs">
-            <div className="border border-[#1E2430] bg-[#090A0D] p-3">
-              <div className="text-[10px] text-[#788296] uppercase">{dict.modHub.authorLabel}</div>
-              <div className="mt-1 font-bold text-[#F3F1EC]">{mod.author}</div>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <ScrambleButton label={hub.downloadKpack} href={mod.downloadUrl} variant="primary" />
+            <ScrambleButton label={hub.openInLauncher} href={mod.launcherUri} />
+            <ScrambleButton label={hub.backToHub} href={hubHref} />
+          </div>
+        </section>
+
+        <section className="grid sm:grid-cols-2 lg:grid-cols-4 border-b border-[#242832] bg-[#090A0C] font-mono text-xs">
+          <div className="border-r border-b lg:border-b-0 border-[#242832] p-5">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
+              {hub.authorLabel}
             </div>
-            <div className="border border-[#1E2430] bg-[#090A0D] p-3">
-              <div className="text-[10px] text-[#788296] uppercase">{dict.modHub.apiLabel}</div>
-              <div className="mt-1 font-bold text-[#F3F1EC]">v{mod.modApi}</div>
+            <div className="mt-1.5 text-[#F4F3EF] font-bold">{mod.author}</div>
+          </div>
+          <div className="border-r border-b lg:border-b-0 border-[#242832] p-5">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
+              {hub.apiLabel}
             </div>
-            <div className="border border-[#1E2430] bg-[#090A0D] p-3">
-              <div className="text-[10px] text-[#788296] uppercase">{dict.modHub.trisLabel}</div>
-              <div className="mt-1 font-bold text-[#F3F1EC]">
-                {mod.maxGlbTriangles.toLocaleString()}
-              </div>
+            <div className="mt-1.5 text-[#F4F3EF] font-bold">v{mod.modApi}</div>
+          </div>
+          <div className="border-r border-b sm:border-b-0 border-[#242832] p-5">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
+              {hub.trisLabel}
             </div>
-            <div className="border border-[#1E2430] bg-[#090A0D] p-3">
-              <div className="text-[10px] text-[#788296] uppercase">{dict.modHub.sizeLabel}</div>
-              <div className="mt-1 font-bold text-[#F3F1EC]">{mod.sizeLabel}</div>
+            <div className="mt-1.5 text-[#F4F3EF] font-bold tabular-nums">
+              {mod.maxGlbTriangles}
             </div>
           </div>
+          <div className="p-5">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
+              {hub.sizeLabel}
+            </div>
+            <div className="mt-1.5 text-[#F4F3EF] font-bold tabular-nums">{mod.sizeLabel}</div>
+          </div>
+        </section>
 
-          <div className="space-y-3 pt-2">
-            <div>
-              <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#788296]">
-                {dict.modHub.logicHashLabel}
-              </div>
-              <div className="flex items-center justify-between gap-2 border border-[#1E2430] bg-[#090A0D] px-3 py-2 font-mono text-xs text-[#00E5B3]">
-                <span className="break-all">{mod.blake3LogicHash}</span>
+        <section className="grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#242832]">
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#FF4F17]">
+              BLAKE3 VERIFICATION
+            </div>
+
+            <div className="border border-[#242832] bg-[#111318] p-4 space-y-2 font-mono text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#8A919E]">{hub.logicHashLabel}</span>
                 <button
                   type="button"
-                  onClick={() => copyVal("logic", mod.blake3LogicHash)}
-                  className="shrink-0 border border-[#2A303C] px-2.5 py-1 text-[10px] uppercase text-[#F3F1EC] hover:border-[#00E5B3]"
+                  onClick={() => copyValue("logic", mod.blake3LogicHash)}
+                  className="border border-[#242832] px-2 py-0.5 text-[10px] text-[#F4F3EF] hover:border-[#FF4F17] cursor-pointer"
                 >
-                  {copiedField === "logic" ? dict.modHub.copiedHash : dict.modHub.copyHash}
+                  {copiedField === "logic" ? hub.copiedHash : hub.copyHash}
                 </button>
               </div>
+              <div className="text-[#F4F3EF] break-all">{mod.blake3LogicHash}</div>
             </div>
 
-            <div>
-              <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#788296]">
-                {dict.modHub.packageHashLabel}
-              </div>
-              <div className="flex items-center justify-between gap-2 border border-[#1E2430] bg-[#090A0D] px-3 py-2 font-mono text-xs text-[#9AA3B2]">
-                <span className="break-all">{mod.packageBlake3Hash}</span>
+            <div className="border border-[#242832] bg-[#111318] p-4 space-y-2 font-mono text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#8A919E]">{hub.packageHashLabel}</span>
                 <button
                   type="button"
-                  onClick={() => copyVal("pkg", mod.packageBlake3Hash)}
-                  className="shrink-0 border border-[#2A303C] px-2.5 py-1 text-[10px] uppercase text-[#F3F1EC] hover:border-[#00E5B3]"
+                  onClick={() => copyValue("pkg", mod.packageBlake3Hash)}
+                  className="border border-[#242832] px-2 py-0.5 text-[10px] text-[#F4F3EF] hover:border-[#FF4F17] cursor-pointer"
                 >
-                  {copiedField === "pkg" ? dict.modHub.copiedHash : dict.modHub.copyHash}
+                  {copiedField === "pkg" ? hub.copiedHash : hub.copyHash}
                 </button>
               </div>
-            </div>
-
-            <div className="border border-[#1E2430] bg-[#090A0D] p-3 font-mono text-xs">
-              <div className="mb-1 text-[10px] uppercase text-[#788296]">
-                {dict.modHub.cliTitle}
-              </div>
-              <code className="text-[#F3F1EC]">
-                validate-mod mods/{mod.id}.kpack --json
-              </code>
+              <div className="text-[#F4F3EF] break-all">{mod.packageBlake3Hash}</div>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-3 pt-2">
-            <a
-              href={mod.launcherUri}
-              className="border border-[#FF4F17] bg-[#FF4F17] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#0B0C0E] hover:bg-[#FF6938] transition-colors"
-            >
-              {dict.modHub.openInLauncher} ({mod.launcherUri})
-            </a>
-            <a
-              href={mod.downloadUrl}
-              download
-              className="border border-[#252932] bg-[#121418] px-5 py-2.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F5F6] hover:border-[#FF4F17] transition-colors"
-            >
-              {dict.modHub.downloadKpack}
-            </a>
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#FF4F17]">
+              {hub.cliTitle}
+            </div>
+            <pre className="border border-[#242832] bg-[#111318] p-4 font-mono text-xs text-[#F4F3EF] overflow-x-auto">
+{`kairos-app --mod-pack ${mod.id}.kpack
+${mod.launcherUri}`}
+            </pre>
+            <div className="flex flex-wrap gap-1.5">
+              {mod.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="border border-[#242832] bg-[#111318] px-2.5 py-1 font-mono text-[10px] uppercase text-[#8A919E]"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
           </div>
-        </div>
+        </section>
       </main>
     </div>
   );

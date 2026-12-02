@@ -4,53 +4,80 @@ import { useEffect, useRef, useState } from "react";
 import type { SiteDictionary } from "@/locales/types";
 import { ScrambleButton } from "./ScrambleButton";
 
-type LabAction = "idle" | "melee" | "dash" | "projectile" | "rollback";
+interface ArenaTelemetryHeroProps {
+  labels: SiteDictionary["arenaLab"];
+}
+
+type PhaseKey =
+  | "phaseIdle"
+  | "phaseStartup"
+  | "phaseActive"
+  | "phaseHitstop"
+  | "phaseRecovery"
+  | "phaseDash"
+  | "phaseRollback";
 
 interface SimSnapshot {
   frame: number;
-  phaseKey: keyof Pick<
-    SiteDictionary["arenaLab"],
-    | "phaseIdle"
-    | "phaseStartup"
-    | "phaseActive"
-    | "phaseHitstop"
-    | "phaseRecovery"
-    | "phaseDash"
-    | "phaseRollback"
-  >;
+  phaseKey: PhaseKey;
   stamina: number;
   guardGauge: number;
   lockDeg: number;
   hashHex: string;
+  history: PhaseKey[];
 }
 
-function pseudoBlake3(seed: number, x: number, y: number, guard: number): string {
-  let h = (seed ^ Math.imul(Math.round(x * 65536), 0x9e3779b1) ^ Math.imul(Math.round(y * 65536), 0x85ebca77) ^ guard) >>> 0;
-  let hex = "";
-  for (let i = 0; i < 4; i++) {
-    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
-    h = (h ^ (h >>> 12)) >>> 0;
-    hex += h.toString(16).padStart(8, "0");
+function phaseColor(key: PhaseKey): string {
+  switch (key) {
+    case "phaseStartup":
+      return "#E5A91A";
+    case "phaseActive":
+      return "#FF4F17";
+    case "phaseHitstop":
+      return "#F4F3EF";
+    case "phaseRecovery":
+      return "#5D7A99";
+    case "phaseDash":
+      return "#18D26E";
+    case "phaseRollback":
+      return "#FF2E4D";
+    default:
+      return "#242832";
   }
-  return hex;
 }
 
-export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLab"] }) {
+function pseudoBlake3(frame: number, p1x: number, p1z: number, guard: number): string {
+  let h = (0x811c9dc5 ^ frame) >>> 0;
+  const qx = Math.round(p1x * 65536);
+  const qz = Math.round(p1z * 65536);
+  h = Math.imul(h ^ qx, 0x01000193) >>> 0;
+  h = Math.imul(h ^ qz, 0x01000193) >>> 0;
+  h = Math.imul(h ^ guard, 0x01000193) >>> 0;
+  const hexA = h.toString(16).padStart(8, "0");
+  const hexB = ((h ^ 0x9e3779b9) >>> 0).toString(16).padStart(8, "0");
+  return `${hexA}${hexB}`;
+}
+
+export function ArenaTelemetryHero({ labels }: ArenaTelemetryHeroProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const aimRef = useRef<{ x: number; y: number }>({ x: 0.72, y: 0.42 });
-  const actionRef = useRef<{ kind: LabAction; tick: number }>({ kind: "idle", tick: 0 });
+  const aimRef = useRef({ x: 0.48, y: 0.52 });
+  const actionRef = useRef<{
+    kind: "idle" | "melee" | "dash" | "projectile" | "rollback";
+    tick: number;
+  }>({ kind: "idle", tick: 0 });
   const simRef = useRef({
     frame: 1200,
     p1x: -0.34,
-    p1z: 0.14,
+    p1z: 0.08,
     p2x: 0.34,
-    p2z: -0.14,
+    p2z: -0.06,
     stamina: 1000,
     guard: 500,
     projActive: false,
     projT: 0,
     projStartX: -0.34,
-    projStartZ: 0.14,
+    projStartZ: 0.08,
+    history: Array<PhaseKey>(48).fill("phaseIdle"),
   });
 
   const [telemetry, setTelemetry] = useState<SimSnapshot>({
@@ -58,24 +85,21 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
     phaseKey: "phaseIdle",
     stamina: 1000,
     guardGauge: 500,
-    lockDeg: 24,
-    hashHex: "1e45ccc09fe55de6caf9f60d49895da8",
+    lockDeg: -14,
+    hashHex: "f82ddcb8c6d178b7",
+    history: Array<PhaseKey>(48).fill("phaseIdle"),
   });
 
-  const triggerAction = (kind: LabAction) => {
-    const s = simRef.current;
-    if (kind === "dash") {
-      s.stamina = Math.max(0, s.stamina - 150);
-    } else if (kind === "projectile") {
-      s.stamina = Math.max(0, s.stamina - 200);
-      s.projActive = true;
-      s.projT = 0;
-      s.projStartX = s.p1x;
-      s.projStartZ = s.p1z;
-    } else if (kind === "rollback") {
-      s.frame = Math.max(0, s.frame - 4);
-    }
+  const triggerAction = (kind: "melee" | "dash" | "projectile" | "rollback") => {
     actionRef.current = { kind, tick: 0 };
+    if (kind === "dash") {
+      simRef.current.stamina = Math.max(0, simRef.current.stamina - 220);
+    } else if (kind === "projectile") {
+      simRef.current.projActive = true;
+      simRef.current.projT = 0;
+      simRef.current.projStartX = simRef.current.p1x;
+      simRef.current.projStartZ = simRef.current.p1z;
+    }
   };
 
   useEffect(() => {
@@ -84,20 +108,18 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let rafId = 0;
     let lastTs = performance.now();
     let acc = 0;
     const STEP_MS = 1000 / 60;
 
     const handleResize = () => {
-      const rect = canvas.getBoundingClientRect();
+      const parent = canvas.parentElement;
+      if (!parent) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+      canvas.width = Math.max(320, Math.floor(parent.clientWidth * dpr));
+      canvas.height = Math.max(240, Math.floor(parent.clientHeight * dpr));
     };
     handleResize();
     window.addEventListener("resize", handleResize);
@@ -106,7 +128,6 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
       const s = simRef.current;
       const act = actionRef.current;
 
-      // Cursor steers P1 slightly around octagonal arena when idle
       const aimX = (aimRef.current.x - 0.5) * 0.9;
       const aimZ = (aimRef.current.y - 0.5) * 0.7;
 
@@ -117,7 +138,7 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
         s.guard = Math.min(500, s.guard + 2);
       }
 
-      let phaseKey: SimSnapshot["phaseKey"] = "phaseIdle";
+      let phaseKey: PhaseKey = "phaseIdle";
 
       if (act.kind === "melee") {
         if (act.tick < 7) {
@@ -171,11 +192,12 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
       }
 
       s.frame += 1;
+      s.history = [...s.history.slice(1), phaseKey];
       const dx = s.p2x - s.p1x;
       const dz = s.p2z - s.p1z;
       const lockDeg = Math.round((Math.atan2(dz, dx) * 180) / Math.PI);
 
-      if (s.frame % 3 === 0 || act.kind !== "idle") {
+      if (s.frame % 2 === 0 || act.kind !== "idle") {
         setTelemetry({
           frame: s.frame,
           phaseKey,
@@ -183,6 +205,7 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
           guardGauge: s.guard,
           lockDeg,
           hashHex: pseudoBlake3(s.frame, s.p1x, s.p1z, s.guard),
+          history: s.history,
         });
       }
     };
@@ -192,10 +215,10 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle architectural grid
-      ctx.strokeStyle = "#181C23";
+      // Architectural drafting lines
+      ctx.strokeStyle = "#161920";
       ctx.lineWidth = 1;
-      const gridStep = Math.round(w / 10);
+      const gridStep = Math.max(24, Math.round(w / 12));
       for (let x = 0; x <= w; x += gridStep) {
         ctx.beginPath();
         ctx.moveTo(x + 0.5, 0);
@@ -210,16 +233,16 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
       }
 
       const cx = w * 0.5;
-      const cy = h * 0.56;
-      const rx = w * 0.36;
+      const cy = h * 0.55;
+      const rx = w * 0.37;
       const ry = h * 0.28;
 
       const project = (nx: number, ny: number, nz: number): [number, number] => [
         cx + nx * rx,
-        cy + nz * ry - ny * (h * 0.24),
+        cy + nz * ry - ny * (h * 0.25),
       ];
 
-      // Octagonal Arena Perimeter
+      // Concentric calibrated octagonal rings
       const oct: [number, number][] = [
         [0.95, 0.39],
         [0.39, 0.95],
@@ -230,47 +253,66 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
         [0.39, -0.95],
         [0.95, -0.39],
       ];
-      ctx.beginPath();
-      oct.forEach(([ox, oz], idx) => {
-        const [px, py] = project(ox, 0, oz);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+
+      [1.0, 0.62].forEach((scale, ringIdx) => {
+        ctx.beginPath();
+        oct.forEach(([ox, oz], idx) => {
+          const [px, py] = project(ox * scale, 0, oz * scale);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        if (ringIdx === 0) {
+          ctx.fillStyle = "rgba(17, 19, 24, 0.84)";
+          ctx.fill();
+          ctx.strokeStyle = "#2E3442";
+          ctx.lineWidth = 1.5;
+        } else {
+          ctx.strokeStyle = "#1E222B";
+          ctx.lineWidth = 1;
+        }
+        ctx.stroke();
       });
-      ctx.closePath();
-      ctx.fillStyle = "rgba(18, 22, 30, 0.72)";
-      ctx.fill();
-      ctx.strokeStyle = "#2E3646";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+
+      // Radial compass ticks
+      oct.forEach(([ox, oz]) => {
+        const [x0, y0] = project(ox * 0.62, 0, oz * 0.62);
+        const [x1, y1] = project(ox, 0, oz);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.strokeStyle = "#1E222B";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      });
 
       const s = simRef.current;
       const act = actionRef.current;
       const [p1BaseX, p1BaseY] = project(s.p1x, 0, s.p1z);
-      const [p1TopX, p1TopY] = project(s.p1x, 0.52, s.p1z);
+      const [p1TopX, p1TopY] = project(s.p1x, 0.54, s.p1z);
       const [p2BaseX, p2BaseY] = project(s.p2x, 0, s.p2z);
-      const [p2TopX, p2TopY] = project(s.p2x, 0.52, s.p2z);
+      const [p2TopX, p2TopY] = project(s.p2x, 0.54, s.p2z);
 
-      // Dynamic Lock-On dashed axis
+      // Lock-on reticle vector
       ctx.save();
-      ctx.setLineDash([6, 5]);
-      ctx.strokeStyle = act.kind === "rollback" ? "#FF3B1D" : "#56637A";
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = act.kind === "rollback" ? "#FF4F17" : "#4A5263";
       ctx.beginPath();
       ctx.moveTo(p1BaseX, p1BaseY);
       ctx.lineTo(p2BaseX, p2BaseY);
       ctx.stroke();
       ctx.restore();
 
-      // P1 Shoulder Camera FOV frustum
+      // P1 camera cone
       const ang = Math.atan2(p2BaseY - p1BaseY, p2BaseX - p1BaseX);
       ctx.beginPath();
-      ctx.moveTo(p1BaseX - Math.cos(ang) * 28, p1BaseY - Math.sin(ang) * 28);
-      ctx.lineTo(p1BaseX + Math.cos(ang - 0.32) * 86, p1BaseY + Math.sin(ang - 0.32) * 86);
-      ctx.lineTo(p1BaseX + Math.cos(ang + 0.32) * 86, p1BaseY + Math.sin(ang + 0.32) * 86);
+      ctx.moveTo(p1BaseX - Math.cos(ang) * 20, p1BaseY - Math.sin(ang) * 20);
+      ctx.lineTo(p1BaseX + Math.cos(ang - 0.3) * 96, p1BaseY + Math.sin(ang - 0.3) * 96);
+      ctx.lineTo(p1BaseX + Math.cos(ang + 0.3) * 96, p1BaseY + Math.sin(ang + 0.3) * 96);
       ctx.closePath();
-      ctx.fillStyle = "rgba(24, 210, 110, 0.08)";
+      ctx.fillStyle = "rgba(255, 79, 23, 0.08)";
       ctx.fill();
 
-      // Draw Fighter Capsule Helper
       const drawCapsule = (bx: number, by: number, tx: number, ty: number, stroke: string) => {
         ctx.strokeStyle = stroke;
         ctx.lineWidth = 2;
@@ -288,31 +330,35 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
         ctx.stroke();
       };
 
-      drawCapsule(p1BaseX, p1BaseY, p1TopX, p1TopY, "#18D26E");
-      drawCapsule(p2BaseX, p2BaseY, p2TopX, p2TopY, act.kind === "melee" && act.tick >= 10 && act.tick < 16 ? "#E5A91A" : "#F3F1EC");
+      drawCapsule(p1BaseX, p1BaseY, p1TopX, p1TopY, "#FF4F17");
+      drawCapsule(
+        p2BaseX,
+        p2BaseY,
+        p2TopX,
+        p2TopY,
+        act.kind === "melee" && act.tick >= 10 && act.tick < 16 ? "#E5A91A" : "#F4F3EF"
+      );
 
-      // Active Hitbox Capsule during Active frames
       if (act.kind === "melee" && act.tick >= 7 && act.tick < 16) {
         const hx = s.p1x + (s.p2x - s.p1x) * 0.58;
         const hz = s.p1z + (s.p2z - s.p1z) * 0.58;
         const [hbX, hbY] = project(hx, 0.34, hz);
         ctx.beginPath();
-        ctx.arc(hbX, hbY, 20, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 59, 29, 0.25)";
+        ctx.arc(hbX, hbY, 22, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 79, 23, 0.25)";
         ctx.fill();
-        ctx.strokeStyle = "#FF3B1D";
+        ctx.strokeStyle = "#FF4F17";
         ctx.lineWidth = 2;
         ctx.stroke();
       }
 
-      // 3D Projectile Sphere + Trail
       if (s.projActive) {
         const px = s.projStartX + (s.p2x - s.projStartX) * s.projT;
         const pz = s.projStartZ + (s.p2z - s.projStartZ) * s.projT;
         const [sx, sy] = project(px, 0.32, pz);
         ctx.beginPath();
         ctx.arc(sx, sy, 10, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(24, 210, 110, 0.35)";
+        ctx.fillStyle = "rgba(24, 210, 110, 0.32)";
         ctx.fill();
         ctx.strokeStyle = "#18D26E";
         ctx.lineWidth = 2;
@@ -342,13 +388,16 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
   }, []);
 
   return (
-    <div className="border border-[#22262E] bg-[#0B0D12]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#22262E] px-4 py-2.5 font-mono text-[11px] tracking-[0.14em]">
-        <span className="text-[#F3F1EC]">{labels.title}</span>
-        <span className="text-[#FF3B1D]">{labels.hintCursor}</span>
+    <div className="border border-[#242832] bg-[#0B0C0F]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242832] bg-[#111318] px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.18em]">
+        <div className="flex items-center gap-2.5 text-[#F4F3EF]">
+          <span className="inline-block h-2 w-2 bg-[#FF4F17]" aria-hidden="true" />
+          <span>{labels.title}</span>
+        </div>
+        <span className="text-[#8A919E]">{labels.hintCursor}</span>
       </div>
 
-      <div className="relative h-[300px] sm:h-[340px] w-full bg-[#090A0D]">
+      <div className="relative h-[280px] sm:h-[320px] w-full bg-[#090A0C]">
         <canvas
           ref={canvasRef}
           onMouseMove={(e) => {
@@ -360,41 +409,61 @@ export function ArenaTelemetryHero({ labels }: { labels: SiteDictionary["arenaLa
           }}
           className="h-full w-full block cursor-crosshair"
         />
-        <div className="pointer-events-none absolute top-3 left-3 border border-[#22262E] bg-[#090A0D]/90 px-2.5 py-1 font-mono text-[10px] text-[#9AA3B2]">
+        <div className="pointer-events-none absolute top-3 left-3 border border-[#242832] bg-[#090A0C]/90 px-2.5 py-1 font-mono text-[10px] text-[#8A919E]">
           {labels.subtitle}
+        </div>
+        <div className="pointer-events-none absolute bottom-3 right-3 border border-[#242832] bg-[#090A0C]/90 px-2.5 py-1 font-mono text-[10px] text-[#FF4F17] tabular-nums">
+          I48F16 // {telemetry.frame}F
         </div>
       </div>
 
-      {/* Live Frame Data Telemetry Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-t border-[#22262E] bg-[#0D1016] font-mono text-[11px]">
-        <div className="border-r border-b lg:border-b-0 border-[#22262E] px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricFrame}</div>
-          <div className="text-[#F3F1EC] tabular-nums">{telemetry.frame}f · 60Hz</div>
+      {/* 48-Cell Live Frame State Timeline Strip */}
+      <div className="border-t border-[#242832] bg-[#0D0F14] px-3 py-2">
+        <div
+          className="grid gap-[2px]"
+          style={{ gridTemplateColumns: "repeat(48, minmax(0, 1fr))" }}
+          aria-hidden="true"
+        >
+          {telemetry.history.map((ph, idx) => (
+            <span
+              key={idx}
+              className="h-2.5 block transition-colors duration-75"
+              style={{ backgroundColor: phaseColor(ph) }}
+            />
+          ))}
         </div>
-        <div className="border-r border-b lg:border-b-0 border-[#22262E] px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricPhase}</div>
-          <div className="text-[#18D26E] truncate">{labels[telemetry.phaseKey]}</div>
+      </div>
+
+      {/* Calibrated Telemetry Matrix */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-t border-[#242832] bg-[#111318] font-mono text-[11px]">
+        <div className="border-r border-b lg:border-b-0 border-[#242832] px-3 py-2.5">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricFrame}</div>
+          <div className="text-[#F4F3EF] tabular-nums font-bold">{telemetry.frame}f</div>
         </div>
-        <div className="border-r border-b sm:border-b-0 border-[#22262E] px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricStamina}</div>
-          <div className="text-[#F3F1EC] tabular-nums">{telemetry.stamina} / 1000</div>
+        <div className="border-r border-b lg:border-b-0 border-[#242832] px-3 py-2.5">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricPhase}</div>
+          <div className="text-[#FF4F17] truncate font-bold">{labels[telemetry.phaseKey]}</div>
         </div>
-        <div className="border-r border-b sm:border-b-0 border-[#22262E] px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricGuard}</div>
+        <div className="border-r border-b sm:border-b-0 border-[#242832] px-3 py-2.5">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricStamina}</div>
+          <div className="text-[#F4F3EF] tabular-nums">{telemetry.stamina} / 1000</div>
+        </div>
+        <div className="border-r border-b sm:border-b-0 border-[#242832] px-3 py-2.5">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricGuard}</div>
           <div className="text-[#E5A91A] tabular-nums">{telemetry.guardGauge} / 500</div>
         </div>
-        <div className="border-r border-[#22262E] px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricAngle}</div>
-          <div className="text-[#F3F1EC] tabular-nums">{telemetry.lockDeg}°</div>
+        <div className="border-r border-[#242832] px-3 py-2.5">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricAngle}</div>
+          <div className="text-[#F4F3EF] tabular-nums">{telemetry.lockDeg}°</div>
         </div>
         <div className="px-3 py-2.5">
-          <div className="text-[10px] text-[#7A869A]">{labels.metricHash}</div>
-          <div className="text-[#9AA3B2] truncate">{telemetry.hashHex.slice(0, 14)}…</div>
+          <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricHash}</div>
+          <div className="text-[#8A919E] truncate">{telemetry.hashHex.slice(0, 14)}…</div>
         </div>
       </div>
 
       {/* Mechanical State Trigger Controls */}
-      <div className="flex flex-wrap gap-2 border-t border-[#22262E] bg-[#090A0D] p-3">
+      <div className="flex flex-wrap gap-2 border-t border-[#242832] bg-[#090A0C] p-3">
         <ScrambleButton label={labels.triggerMelee} variant="primary" onClick={() => triggerAction("melee")} />
         <ScrambleButton label={labels.triggerDash} onClick={() => triggerAction("dash")} />
         <ScrambleButton label={labels.triggerProjectile} onClick={() => triggerAction("projectile")} />

@@ -1,36 +1,102 @@
 @import "tailwindcss";
-@import "@fontsource/space-grotesk/400.css";
-@import "@fontsource/space-grotesk/500.css";
-@import "@fontsource/space-grotesk/700.css";
-@import "@fontsource/jetbrains-mono/400.css";
-@import "@fontsource/jetbrains-mono/500.css";
-@import "@fontsource/jetbrains-mono/700.css";
 
 @theme inline {
-  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-display: var(--font-display), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
 }
 
 :root {
   color-scheme: dark;
-  --kairos-bg: #0b0c0e;
-  --kairos-surface: #121418;
-  --kairos-elevated: #181b21;
-  --kairos-hairline: #252932;
-  --kairos-bone: #f4f5f6;
-  --kairos-muted: #8c93a1;
+  --kairos-bg: #090a0c;
+  --kairos-surface: #111318;
+  --kairos-elevated: #171a21;
+  --kairos-hairline: #242832;
+  --kairos-bone: #f4f3ef;
+  --kairos-muted: #8a919e;
   --kairos-accent: #ff4f17;
+  --kairos-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 html,
 body {
-  background-color: #0b0c0e;
-  color: #f4f5f6;
+  background-color: #090a0c;
+  color: #f4f3ef;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
 }
 
 ::selection {
   background-color: #ff4f17;
-  color: #0b0c0e;
+  color: #090a0c;
+}
+
+.kairos-chamfer {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% 100%,
+    10px 100%,
+    0 calc(100% - 10px)
+  );
+}
+
+.kairos-chamfer-lg {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 18px) 0,
+    100% 18px,
+    100% 100%,
+    18px 100%,
+    0 calc(100% - 18px)
+  );
+}
+
+.kairos-wipe-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition: color 240ms var(--kairos-ease), border-color 240ms var(--kairos-ease),
+    transform 180ms var(--kairos-ease);
+}
+
+.kairos-wipe-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--wipe-bg, #ff4f17);
+  transform: translateX(-102%);
+  transition: transform 280ms var(--kairos-ease);
+}
+
+.kairos-wipe-btn:hover::before,
+.kairos-wipe-btn:focus-visible::before {
+  transform: translateX(0);
+}
+
+.kairos-wipe-btn:active {
+  transform: translateY(1px);
+}
+
+.kairos-reveal-section[data-reveal="pending"] {
+  opacity: 0;
+  transform: translateY(20px);
+}
+
+.kairos-reveal-section {
+  transition: opacity 520ms var(--kairos-ease), transform 520ms var(--kairos-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kairos-wipe-btn::before,
+  .kairos-reveal-section {
+    transition: none;
+  }
+  .kairos-reveal-section[data-reveal="pending"] {
+    opacity: 1;
+    transform: none;
+  }
 }

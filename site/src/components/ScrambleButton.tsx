@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-const GLYPHS = "0123456789ABCDEF#@/+";
+const GLYPHS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789/_#";
 
 interface ScrambleButtonProps {
   label: string;
@@ -30,57 +30,54 @@ export function ScrambleButton({
     setDisplay(label);
   }, [label]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearInterval(timerRef.current);
-      }
-    };
-  }, []);
-
-  const triggerScramble = () => {
-    if (
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
+  const stop = () => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
+      timerRef.current = null;
     }
-    let iter = 0;
+  };
+
+  const triggerScramble = () => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    stop();
+    let frame = 0;
+    const targetText = label;
     timerRef.current = window.setInterval(() => {
-      const next = label
+      frame += 1;
+      const revealed = Math.floor(frame / 2);
+      const next = targetText
         .split("")
         .map((ch, idx) => {
           if (ch === " ") return " ";
-          if (idx < iter) return label[idx] ?? ch;
-          return GLYPHS[Math.floor(Math.random() * GLYPHS.length)] ?? ch;
+          if (idx < revealed) return ch;
+          return GLYPHS[(frame * 7 + idx * 13) % GLYPHS.length];
         })
         .join("");
       setDisplay(next);
-      iter += 1.5;
-      if (iter >= label.length + 1) {
-        if (timerRef.current !== null) {
-          window.clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-        setDisplay(label);
+      if (revealed >= targetText.length) {
+        stop();
+        setDisplay(targetText);
       }
     }, 18);
   };
 
-  const baseStyles =
-    "group relative inline-flex items-center justify-center gap-2 rounded-none border px-4 py-2.5 font-mono text-xs uppercase tracking-[0.14em] transition-transform duration-100 active:translate-x-[1px] active:translate-y-[1px] overflow-hidden cursor-pointer select-none";
-  const variantStyles =
+  useEffect(() => stop, []);
+
+  const base =
+    "kairos-wipe-btn kairos-chamfer inline-flex items-center justify-center gap-2 border px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.16em] cursor-pointer select-none";
+
+  const tone =
     variant === "primary"
-      ? "border-[#FF3B1D] bg-[#FF3B1D] text-[#090A0D] font-bold hover:bg-[#F3F1EC] hover:border-[#F3F1EC]"
+      ? "border-[#FF4F17] bg-[#FF4F17] text-[#090A0C] [--wipe-bg:#F4F3EF] hover:border-[#F4F3EF] hover:text-[#090A0C]"
       : variant === "active"
-        ? "border-[#18D26E] bg-[#18D26E]/15 text-[#18D26E]"
-        : "border-[#2D333F] bg-[#0D1015] text-[#F3F1EC] hover:border-[#F3F1EC] hover:bg-[#F3F1EC] hover:text-[#090A0D]";
+        ? "border-[#18D26E] bg-[#18D26E]/12 text-[#18D26E] [--wipe-bg:#18D26E] hover:text-[#090A0C]"
+        : "border-[#2A303D] bg-[#111318] text-[#F4F3EF] [--wipe-bg:#FF4F17] hover:border-[#FF4F17] hover:text-[#090A0C]";
 
   const content = (
-    <span className="relative z-10 whitespace-nowrap">{display}</span>
+    <>
+      <span className="inline-block h-1.5 w-1.5 bg-current opacity-85" aria-hidden="true" />
+      <span>{display}</span>
+    </>
   );
 
   if (href) {
@@ -90,7 +87,8 @@ export function ScrambleButton({
         target={target}
         rel={rel}
         onMouseEnter={triggerScramble}
-        className={`${baseStyles} ${variantStyles} ${className}`}
+        onFocus={triggerScramble}
+        className={`${base} ${tone} ${className}`}
       >
         {content}
       </a>
@@ -102,7 +100,8 @@ export function ScrambleButton({
       type="button"
       onClick={onClick}
       onMouseEnter={triggerScramble}
-      className={`${baseStyles} ${variantStyles} ${className}`}
+      onFocus={triggerScramble}
+      className={`${base} ${tone} ${className}`}
     >
       {content}
     </button>
