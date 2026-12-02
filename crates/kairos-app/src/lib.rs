@@ -9,6 +9,7 @@ pub mod net_ui;
 pub mod replay_ui;
 pub mod session;
 pub mod settings;
+pub mod sfx_synth;
 pub mod tournament;
 pub mod training;
 pub mod ui_screens;

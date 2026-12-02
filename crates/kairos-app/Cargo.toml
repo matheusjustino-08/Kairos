@@ -3,6 +3,7 @@ name = "kairos-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "kairos-app"
 
 [dependencies]
 kairos-math = { path = "../kairos-math" }

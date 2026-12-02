@@ -1404,8 +1404,12 @@ impl ApplicationHandler for KairosApp {
                 self.visual_snapshots
                     .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
-                self.audio
-                    .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
+                self.audio.ingest_sim_events_with_cfg(
+                    &events,
+                    Some(&self.session.runner.cfg),
+                    &self.settings.audio,
+                    self.window_focused,
+                );
                 if let Some(renderer) = &mut self.renderer {
                     renderer.ingest_sim_events(&events);
                 }
@@ -1445,8 +1449,12 @@ impl ApplicationHandler for KairosApp {
                 self.visual_snapshots
                     .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
-                self.audio
-                    .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
+                self.audio.ingest_sim_events_with_cfg(
+                    &events,
+                    Some(&self.session.runner.cfg),
+                    &self.settings.audio,
+                    self.window_focused,
+                );
                 if let Some(renderer) = &mut self.renderer {
                     renderer.ingest_sim_events(&events);
                 }
@@ -1482,8 +1490,12 @@ impl ApplicationHandler for KairosApp {
                         self.ko_slowmo_timer = 0.80;
                     }
                     self.session.ui_flow.ingest_sim_events(&events);
-                    self.audio
-                        .ingest_sim_events(&events, &self.settings.audio, self.window_focused);
+                    self.audio.ingest_sim_events_with_cfg(
+                        &events,
+                        Some(&self.session.runner.cfg),
+                        &self.settings.audio,
+                        self.window_focused,
+                    );
                     if let Some(renderer) = &mut self.renderer {
                         renderer.ingest_sim_events(&events);
                     }

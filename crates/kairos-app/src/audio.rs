@@ -1,25 +1,33 @@
 use std::collections::BTreeMap;
-use std::f32::consts::TAU;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use kairos_mod::{BaseModPack, SfxConfig, SoundtrackConfig};
-use kairos_sim::{SimEvent, SimEventKind};
+use kairos_sim::{SimConfig, SimEvent, SimEventKind};
 use lewton::inside_ogg::OggStreamReader;
 
 use crate::settings::{AudioChannel, AudioSettings};
+use crate::sfx_synth::{
+    SFX_SAMPLE_RATE, TARGET_PEAK_LINEAR, condition_audio_buffer, synth_block, synth_fight_slash,
+    synth_guard_break, synth_hit_heavy, synth_hit_light, synth_hit_medium, synth_kairos_cancel,
+    synth_ko_boom, synth_perfect_parry, synth_round_announce, synth_snap_step, synth_ui_confirm,
+    synth_ui_hover, synth_whoosh_heavy, synth_whoosh_light,
+};
 
-pub const SYNTH_SAMPLE_RATE: u32 = 44_100;
-const MAX_ACTIVE_VOICES: usize = 16;
+pub const SYNTH_SAMPLE_RATE: u32 = SFX_SAMPLE_RATE;
+const MAX_ACTIVE_VOICES: usize = 20;
 const MAX_DECODED_SAMPLES: usize = (SYNTH_SAMPLE_RATE as usize) * 600;
 const BGM_CROSSFADE_SECS: f32 = 0.45;
+const BGM_DUCK_FACTOR: f32 = 0.75;
+const BGM_DUCK_HOLD_SECS: f32 = 0.18;
 
-/// Procedural combat and UI SFX catalog synthesized entirely in memory at startup.
+/// Layered physical/modal combat and UI SFX catalog.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SfxId {
     Whoosh,
+    WhooshHeavy,
     HitLight,
     HitMedium,
     HitHeavy,
@@ -36,8 +44,9 @@ pub enum SfxId {
 }
 
 impl SfxId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Whoosh,
+        Self::WhooshHeavy,
         Self::HitLight,
         Self::HitMedium,
         Self::HitHeavy,
@@ -56,6 +65,7 @@ impl SfxId {
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Whoosh => "sfx_whoosh",
+            Self::WhooshHeavy => "sfx_whoosh_heavy",
             Self::HitLight => "sfx_hit_light",
             Self::HitMedium => "sfx_hit_medium",
             Self::HitHeavy => "sfx_hit_heavy",
@@ -72,58 +82,121 @@ impl SfxId {
         }
     }
 
+    fn config_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::Whoosh => &["whoosh_light", "whoosh", "sfx_whoosh"],
+            Self::WhooshHeavy => &["whoosh_heavy", "sfx_whoosh_heavy"],
+            Self::HitLight => &["hit_light", "sfx_hit_light"],
+            Self::HitMedium => &["hit_medium", "sfx_hit_medium"],
+            Self::HitHeavy => &["hit_heavy", "sfx_hit_heavy"],
+            Self::Block => &["block", "sfx_block"],
+            Self::PerfectParry => &["perfect_parry", "sfx_perfect_parry"],
+            Self::GuardBreak => &["guard_break", "sfx_guard_break"],
+            Self::SnapStep => &["snap_step", "sfx_snap_step"],
+            Self::KairosCancel => &["kairos_cancel", "sfx_kairos_cancel"],
+            Self::RoundAnnounce => &["round_announce", "sfx_round_announce"],
+            Self::FightSlash => &["fight_slash", "sfx_fight_slash"],
+            Self::KoBoom => &["ko_boom", "sfx_ko_boom"],
+            Self::UiHover => &["ui_hover", "sfx_ui_hover"],
+            Self::UiConfirm => &["ui_confirm", "sfx_ui_confirm"],
+        }
+    }
+
     fn bank_index(self) -> usize {
         match self {
             Self::Whoosh => 0,
-            Self::HitLight => 1,
-            Self::HitMedium => 2,
-            Self::HitHeavy => 3,
-            Self::Block => 4,
-            Self::PerfectParry => 5,
-            Self::GuardBreak => 6,
-            Self::SnapStep => 7,
-            Self::KairosCancel => 8,
-            Self::RoundAnnounce => 9,
-            Self::FightSlash => 10,
-            Self::KoBoom => 11,
-            Self::UiHover => 12,
-            Self::UiConfirm => 13,
+            Self::WhooshHeavy => 1,
+            Self::HitLight => 2,
+            Self::HitMedium => 3,
+            Self::HitHeavy => 4,
+            Self::Block => 5,
+            Self::PerfectParry => 6,
+            Self::GuardBreak => 7,
+            Self::SnapStep => 8,
+            Self::KairosCancel => 9,
+            Self::RoundAnnounce => 10,
+            Self::FightSlash => 11,
+            Self::KoBoom => 12,
+            Self::UiHover => 13,
+            Self::UiConfirm => 14,
         }
+    }
+
+    /// Pitch and gain variation half-ranges `(pitch_spread, gain_spread)`.
+    pub const fn dynamic_variation(self) -> (f32, f32) {
+        match self {
+            Self::Whoosh
+            | Self::WhooshHeavy
+            | Self::HitLight
+            | Self::HitMedium
+            | Self::Block
+            | Self::SnapStep => (0.065, 0.06),
+            Self::HitHeavy
+            | Self::PerfectParry
+            | Self::GuardBreak
+            | Self::KairosCancel
+            | Self::RoundAnnounce
+            | Self::FightSlash
+            | Self::KoBoom => (0.03, 0.04),
+            Self::UiHover | Self::UiConfirm => (0.015, 0.02),
+        }
+    }
+
+    pub const fn triggers_bgm_duck(self) -> bool {
+        matches!(
+            self,
+            Self::PerfectParry | Self::GuardBreak | Self::KairosCancel | Self::KoBoom
+        )
     }
 }
 
+#[derive(Clone)]
+struct AudioClip {
+    samples: Arc<[f32]>,
+    sample_rate: u32,
+}
+
 struct SfxBank {
-    buffers: [Arc<[f32]>; 14],
-    gains: [f32; 14],
-    pitches: [f32; 14],
+    clips: [AudioClip; 15],
+    gains: [f32; 15],
+    pitches: [f32; 15],
 }
 
 impl SfxBank {
     fn generate() -> Self {
+        let clip = |buf: Vec<f32>| AudioClip {
+            samples: Arc::from(buf),
+            sample_rate: SYNTH_SAMPLE_RATE,
+        };
         Self {
-            buffers: [
-                Arc::from(synth_whoosh()),
-                Arc::from(synth_hit_light()),
-                Arc::from(synth_hit_medium()),
-                Arc::from(synth_hit_heavy()),
-                Arc::from(synth_block()),
-                Arc::from(synth_perfect_parry()),
-                Arc::from(synth_guard_break()),
-                Arc::from(synth_snap_step()),
-                Arc::from(synth_kairos_cancel()),
-                Arc::from(synth_round_announce()),
-                Arc::from(synth_fight_slash()),
-                Arc::from(synth_ko_boom()),
-                Arc::from(synth_ui_hover()),
-                Arc::from(synth_ui_confirm()),
+            clips: [
+                clip(synth_whoosh_light()),
+                clip(synth_whoosh_heavy()),
+                clip(synth_hit_light()),
+                clip(synth_hit_medium()),
+                clip(synth_hit_heavy()),
+                clip(synth_block()),
+                clip(synth_perfect_parry()),
+                clip(synth_guard_break()),
+                clip(synth_snap_step()),
+                clip(synth_kairos_cancel()),
+                clip(synth_round_announce()),
+                clip(synth_fight_slash()),
+                clip(synth_ko_boom()),
+                clip(synth_ui_hover()),
+                clip(synth_ui_confirm()),
             ],
-            gains: [1.0; 14],
-            pitches: [1.0; 14],
+            gains: [1.0; 15],
+            pitches: [1.0; 15],
         }
     }
 
     pub fn buffer(&self, id: SfxId) -> Arc<[f32]> {
-        Arc::clone(&self.buffers[id.bank_index()])
+        Arc::clone(&self.clips[id.bank_index()].samples)
+    }
+
+    pub fn clip(&self, id: SfxId) -> &AudioClip {
+        &self.clips[id.bank_index()]
     }
 
     pub fn entry_scale(&self, id: SfxId) -> (f32, f32) {
@@ -131,25 +204,33 @@ impl SfxBank {
         (self.gains[idx], self.pitches[idx])
     }
 
-    pub fn with_overrides(&self, pack: &BaseModPack, sfx_cfg: &SfxConfig) -> Self {
+    pub fn with_overrides(
+        &self,
+        pack: &BaseModPack,
+        sfx_cfg: &SfxConfig,
+        target_sample_rate: u32,
+    ) -> Self {
         let mut out = Self {
-            buffers: self.buffers.clone(),
-            gains: [1.0; 14],
-            pitches: [1.0; 14],
+            clips: self.clips.clone(),
+            gains: [1.0; 15],
+            pitches: [1.0; 15],
         };
+        let target_sr = target_sample_rate.max(8_000);
         for id in SfxId::ALL {
-            let full_slug = id.slug();
-            let short_slug = full_slug.strip_prefix("sfx_").unwrap_or(full_slug);
-            let entry = sfx_cfg
-                .entries
-                .get(short_slug)
-                .or_else(|| sfx_cfg.entries.get(full_slug));
+            let entry = id
+                .config_aliases()
+                .iter()
+                .find_map(|key| sfx_cfg.entries.get(*key));
             if let Some(entry) = entry {
                 if !entry.path.is_empty()
                     && let Some((_, bytes)) = pack.resolve_audio_bytes(&entry.path)
-                    && let Some(decoded) = decode_audio_bytes_to_mono_44k(&bytes)
+                    && let Some(decoded) =
+                        decode_audio_bytes_to_mono_resampled(&bytes, target_sr, false)
                 {
-                    out.buffers[id.bank_index()] = Arc::from(decoded);
+                    out.clips[id.bank_index()] = AudioClip {
+                        samples: Arc::from(decoded),
+                        sample_rate: target_sr,
+                    };
                 }
                 out.gains[id.bank_index()] = entry.gain.clamp(0.0, 2.0);
                 out.pitches[id.bank_index()] = entry.pitch.clamp(0.5, 2.0);
@@ -173,6 +254,21 @@ pub enum BgmCue {
     Victory,
 }
 
+/// Fast audio-thread-only SplitMix64 PRNG for non-repetitive SFX jitter.
+struct AudioRng(u64);
+
+impl AudioRng {
+    fn next_signed(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let unit = ((z >> 40) as f32) / 16_777_215.0;
+        unit * 2.0 - 1.0
+    }
+}
+
 struct ActiveVoice {
     samples: Arc<[f32]>,
     cursor: f64,
@@ -182,13 +278,14 @@ struct ActiveVoice {
 
 struct BgmLayer {
     samples: Arc<[f32]>,
+    sample_rate: u32,
     cursor: f64,
     step: f64,
     env: f32,
     fading_out: bool,
 }
 
-/// Lock-guarded polyphonic resampler + looping BGM mixer + soft limiter.
+/// Lock-guarded polyphonic resampler + looping BGM mixer + ducking + soft limiter.
 pub struct VoiceMixer {
     voices: Vec<ActiveVoice>,
     bgm_active: Option<BgmLayer>,
@@ -196,7 +293,10 @@ pub struct VoiceMixer {
     bgm_current_key: Option<String>,
     bgm_target_gain: f32,
     bgm_current_gain: f32,
+    duck_hold_samples: u32,
+    duck_gain: f32,
     out_sample_rate: u32,
+    rng: AudioRng,
 }
 
 impl Default for VoiceMixer {
@@ -208,7 +308,10 @@ impl Default for VoiceMixer {
             bgm_current_key: None,
             bgm_target_gain: 0.56,
             bgm_current_gain: 0.56,
+            duck_hold_samples: 0,
+            duck_gain: 1.0,
             out_sample_rate: SYNTH_SAMPLE_RATE,
+            rng: AudioRng(0xCAFE_4B41_4952_0123),
         }
     }
 }
@@ -216,30 +319,63 @@ impl Default for VoiceMixer {
 impl VoiceMixer {
     pub fn set_out_sample_rate(&mut self, sr: u32) {
         self.out_sample_rate = sr.max(8_000);
-        let step = (SYNTH_SAMPLE_RATE as f64) / (self.out_sample_rate as f64);
         if let Some(layer) = &mut self.bgm_active {
-            layer.step = step;
+            layer.step = (layer.sample_rate.max(8_000) as f64) / (self.out_sample_rate as f64);
         }
         if let Some(layer) = &mut self.bgm_fading {
-            layer.step = step;
+            layer.step = (layer.sample_rate.max(8_000) as f64) / (self.out_sample_rate as f64);
         }
     }
 
+    pub fn trigger_bgm_duck(&mut self) {
+        self.duck_hold_samples =
+            ((self.out_sample_rate as f32) * BGM_DUCK_HOLD_SECS).round().max(1.0) as u32;
+    }
+
+    pub fn bgm_duck_gain(&self) -> f32 {
+        self.duck_gain
+    }
+
     pub fn push_voice(&mut self, samples: Arc<[f32]>, out_sample_rate: u32, pitch: f32, gain: f32) {
+        self.push_voice_with_meta(samples, SYNTH_SAMPLE_RATE, out_sample_rate, pitch, gain, None);
+    }
+
+    fn push_voice_with_meta(
+        &mut self,
+        samples: Arc<[f32]>,
+        buf_sample_rate: u32,
+        out_sample_rate: u32,
+        pitch: f32,
+        gain: f32,
+        id: Option<SfxId>,
+    ) -> (f32, f32) {
         if samples.is_empty() || gain <= 0.0001 {
-            return;
+            return (pitch, gain);
         }
         if self.voices.len() >= MAX_ACTIVE_VOICES {
             self.voices.remove(0);
         }
-        let step = ((SYNTH_SAMPLE_RATE as f64) / (out_sample_rate.max(8_000) as f64))
-            * (pitch.clamp(0.5, 2.0) as f64);
+
+        let (pitch_spread, gain_spread) = id.map(SfxId::dynamic_variation).unwrap_or((0.0, 0.0));
+        let jitter_pitch = 1.0 + self.rng.next_signed() * pitch_spread;
+        let jitter_gain = 1.0 + self.rng.next_signed() * gain_spread;
+
+        if id.is_some_and(SfxId::triggers_bgm_duck) {
+            self.trigger_bgm_duck();
+        }
+
+        let final_pitch = (pitch * jitter_pitch).clamp(0.5, 2.0);
+        let final_gain = (gain * jitter_gain).clamp(0.0, 2.0);
+        let step = ((buf_sample_rate.max(8_000) as f64) / (out_sample_rate.max(8_000) as f64))
+            * (final_pitch as f64);
+
         self.voices.push(ActiveVoice {
             samples,
             cursor: 0.0,
             step,
-            gain: gain.clamp(0.0, 2.0),
+            gain: final_gain,
         });
+        (final_pitch, final_gain)
     }
 
     pub fn set_bgm_gain(&mut self, gain: f32) {
@@ -250,7 +386,7 @@ impl VoiceMixer {
         };
     }
 
-    pub fn switch_bgm(&mut self, key: &str, samples: Option<Arc<[f32]>>) {
+    pub fn switch_bgm(&mut self, key: &str, clip: Option<(Arc<[f32]>, u32)>) {
         if self.bgm_current_key.as_deref() == Some(key) {
             return;
         }
@@ -259,10 +395,12 @@ impl VoiceMixer {
             old.fading_out = true;
             self.bgm_fading = Some(old);
         }
-        if let Some(buf) = samples.filter(|b| !b.is_empty()) {
-            let step = (SYNTH_SAMPLE_RATE as f64) / (self.out_sample_rate.max(8_000) as f64);
+        if let Some((buf, buf_sr)) = clip.filter(|(b, _)| !b.is_empty()) {
+            let sr = buf_sr.max(8_000);
+            let step = (sr as f64) / (self.out_sample_rate.max(8_000) as f64);
             self.bgm_active = Some(BgmLayer {
                 samples: buf,
+                sample_rate: sr,
                 cursor: 0.0,
                 step,
                 env: 0.0,
@@ -291,7 +429,7 @@ impl VoiceMixer {
         let len = layer.samples.len();
         let idx = (layer.cursor as usize) % len;
         let next_idx = (idx + 1) % len;
-        let frac = (layer.cursor - (layer.cursor.floor())) as f32;
+        let frac = (layer.cursor - layer.cursor.floor()) as f32;
         let s0 = layer.samples[idx];
         let s1 = layer.samples[next_idx];
         let sample = (s0 + (s1 - s0) * frac) * layer.env;
@@ -305,17 +443,33 @@ impl VoiceMixer {
 
     pub fn render_mono_sample(&mut self) -> f32 {
         let mut sum = 0.0_f32;
-        let gain_slew = 1.0 / ((self.out_sample_rate as f32) * 0.05).max(1.0);
+        let sr_f = self.out_sample_rate.max(8_000) as f32;
+        let gain_slew = 1.0 / (sr_f * 0.05).max(1.0);
         self.bgm_current_gain += (self.bgm_target_gain - self.bgm_current_gain) * gain_slew;
 
-        let fade_delta = 1.0 / ((self.out_sample_rate as f32) * BGM_CROSSFADE_SECS).max(1.0);
+        // Smooth BGM ducking envelope: 4 ms down during hold, 80 ms recovery after hold expires.
+        let duck_target = if self.duck_hold_samples > 0 {
+            self.duck_hold_samples -= 1;
+            BGM_DUCK_FACTOR
+        } else {
+            1.0
+        };
+        let duck_slew = if duck_target < self.duck_gain {
+            1.0 / (sr_f * 0.004).max(1.0)
+        } else {
+            1.0 / (sr_f * 0.080).max(1.0)
+        };
+        self.duck_gain += (duck_target - self.duck_gain) * duck_slew;
+
+        let effective_bgm_gain = self.bgm_current_gain * self.duck_gain * 0.52;
+        let fade_delta = 1.0 / (sr_f * BGM_CROSSFADE_SECS).max(1.0);
         if let Some(layer) = &mut self.bgm_active {
             let (s, _) = Self::step_bgm_layer(layer, fade_delta);
-            sum += s * self.bgm_current_gain * 0.55;
+            sum += s * effective_bgm_gain;
         }
         if let Some(layer) = &mut self.bgm_fading {
             let (s, done) = Self::step_bgm_layer(layer, fade_delta);
-            sum += s * self.bgm_current_gain * 0.55;
+            sum += s * effective_bgm_gain;
             if done {
                 self.bgm_fading = None;
             }
@@ -343,26 +497,45 @@ impl VoiceMixer {
         if sum.abs() < 1e-6 {
             0.0
         } else {
-            (sum * 0.85).tanh()
+            (sum * 0.88).tanh()
         }
     }
 }
 
-/// Decodes `.wav` (`hound`) or `.ogg` Vorbis (`lewton`) into mono 44.1 kHz `f32` PCM.
-pub fn decode_audio_bytes_to_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+/// Decodes `.wav` (`hound`) or `.ogg` Vorbis (`lewton`) into mono `target_sample_rate` `f32` PCM.
+/// Applies DC offset removal, peak normalization (-1.5 dB), and 2 ms edge fades on SFX clips.
+pub fn decode_audio_bytes_to_mono_resampled(
+    bytes: &[u8],
+    target_sample_rate: u32,
+    is_bgm: bool,
+) -> Option<Vec<f32>> {
     if bytes.len() < 16 {
         return None;
     }
-    if bytes.starts_with(b"RIFF") {
-        decode_wav_mono_44k(bytes)
+    let dst_sr = target_sample_rate.max(8_000);
+    let (mono, src_rate) = if bytes.starts_with(b"RIFF") {
+        decode_wav_raw_mono(bytes)?
     } else if bytes.starts_with(b"OggS") {
-        decode_ogg_mono_44k(bytes)
+        decode_ogg_raw_mono(bytes)?
     } else {
-        decode_ogg_mono_44k(bytes).or_else(|| decode_wav_mono_44k(bytes))
+        decode_ogg_raw_mono(bytes).or_else(|| decode_wav_raw_mono(bytes))?
+    };
+
+    let mut resampled = resample_mono_linear(&mono, src_rate, dst_sr);
+    if is_bgm {
+        condition_audio_buffer(&mut resampled, dst_sr, TARGET_PEAK_LINEAR, false);
+    } else {
+        condition_audio_buffer(&mut resampled, dst_sr, TARGET_PEAK_LINEAR, true);
     }
+    Some(resampled)
 }
 
-fn decode_wav_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+/// Convenience helper decoding `.wav`/`.ogg` into mono 44.1 kHz `f32` PCM.
+pub fn decode_audio_bytes_to_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+    decode_audio_bytes_to_mono_resampled(bytes, SYNTH_SAMPLE_RATE, false)
+}
+
+fn decode_wav_raw_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
     let reader = hound::WavReader::new(Cursor::new(bytes)).ok()?;
     let spec = reader.spec();
     let channels = (spec.channels as usize).max(1);
@@ -406,10 +579,10 @@ fn decode_wav_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
     if mono.is_empty() {
         return None;
     }
-    Some(resample_mono_linear(&mono, src_rate, SYNTH_SAMPLE_RATE))
+    Some((mono, src_rate))
 }
 
-fn decode_ogg_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
+fn decode_ogg_raw_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
     let mut reader = OggStreamReader::new(Cursor::new(bytes)).ok()?;
     let channels = (reader.ident_hdr.audio_channels as usize).max(1);
     let src_rate = reader.ident_hdr.audio_sample_rate.max(8_000);
@@ -429,10 +602,10 @@ fn decode_ogg_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
     if mono.is_empty() {
         return None;
     }
-    Some(resample_mono_linear(&mono, src_rate, SYNTH_SAMPLE_RATE))
+    Some((mono, src_rate))
 }
 
-fn resample_mono_linear(src: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+pub fn resample_mono_linear(src: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
     if src.is_empty() || src_rate == dst_rate {
         return src.to_vec();
     }
@@ -456,7 +629,7 @@ pub struct AudioEngine {
     synth_bank: SfxBank,
     bank: SfxBank,
     soundtrack: SoundtrackConfig,
-    bgm_cache: BTreeMap<String, Arc<[f32]>>,
+    bgm_cache: BTreeMap<String, AudioClip>,
     mixer: Arc<Mutex<VoiceMixer>>,
     _stream: Option<Stream>,
     device_sample_rate: u32,
@@ -467,7 +640,7 @@ impl AudioEngine {
     pub fn new() -> Self {
         let synth_bank = SfxBank::generate();
         let bank = SfxBank {
-            buffers: synth_bank.buffers.clone(),
+            clips: synth_bank.clips.clone(),
             gains: synth_bank.gains,
             pitches: synth_bank.pitches,
         };
@@ -494,27 +667,35 @@ impl AudioEngine {
 
     /// Creates an offline/silent audio engine without opening hardware output devices (ideal for headless tests/CI).
     pub fn new_headless() -> Self {
+        Self::new_headless_with_rate(SYNTH_SAMPLE_RATE)
+    }
+
+    pub fn new_headless_with_rate(sample_rate: u32) -> Self {
         let synth_bank = SfxBank::generate();
         let bank = SfxBank {
-            buffers: synth_bank.buffers.clone(),
+            clips: synth_bank.clips.clone(),
             gains: synth_bank.gains,
             pitches: synth_bank.pitches,
         };
+        let mut mixer_inner = VoiceMixer::default();
+        mixer_inner.set_out_sample_rate(sample_rate.max(8_000));
         Self {
             synth_bank,
             bank,
             soundtrack: SoundtrackConfig::default(),
             bgm_cache: BTreeMap::new(),
-            mixer: Arc::new(Mutex::new(VoiceMixer::default())),
+            mixer: Arc::new(Mutex::new(mixer_inner)),
             _stream: None,
-            device_sample_rate: SYNTH_SAMPLE_RATE,
+            device_sample_rate: sample_rate.max(8_000),
         }
     }
 
     /// Loads SFX overrides (`sfx.toml`) and soundtrack `.wav`/`.ogg` tracks from `ModVfs`.
     pub fn load_pack_audio(&mut self, pack: &BaseModPack, active_fighter_id: Option<&str>) {
         let sfx_cfg = pack.effective_sfx_for(active_fighter_id);
-        self.bank = self.synth_bank.with_overrides(pack, &sfx_cfg);
+        self.bank = self
+            .synth_bank
+            .with_overrides(pack, &sfx_cfg, self.device_sample_rate);
         self.soundtrack = pack.soundtrack.clone().clamped();
         self.bgm_cache.clear();
 
@@ -537,9 +718,16 @@ impl AudioEngine {
 
         for rel in paths {
             if let Some((_, bytes)) = pack.resolve_audio_bytes(&rel)
-                && let Some(decoded) = decode_audio_bytes_to_mono_44k(&bytes)
+                && let Some(decoded) =
+                    decode_audio_bytes_to_mono_resampled(&bytes, self.device_sample_rate, true)
             {
-                self.bgm_cache.insert(rel, Arc::from(decoded));
+                self.bgm_cache.insert(
+                    rel,
+                    AudioClip {
+                        samples: Arc::from(decoded),
+                        sample_rate: self.device_sample_rate,
+                    },
+                );
             }
         }
         if let Ok(mut mixer) = self.mixer.lock() {
@@ -606,10 +794,12 @@ impl AudioEngine {
             * self.soundtrack.volume_scale.clamp(0.0, 2.0);
         let target_path = self.resolve_bgm_path(cue);
         let key = target_path.unwrap_or("__silent__");
-        let buf = target_path.and_then(|p| self.bgm_cache.get(p).cloned());
+        let clip = target_path
+            .and_then(|p| self.bgm_cache.get(p))
+            .map(|c| (Arc::clone(&c.samples), c.sample_rate));
         if let Ok(mut mixer) = self.mixer.lock() {
             mixer.set_bgm_gain(gain);
-            mixer.switch_bgm(key, buf);
+            mixer.switch_bgm(key, clip);
         }
     }
 
@@ -618,6 +808,10 @@ impl AudioEngine {
             .lock()
             .map(|m| m.has_active_bgm())
             .unwrap_or(false)
+    }
+
+    pub fn bgm_duck_gain(&self) -> f32 {
+        self.mixer.lock().map(|m| m.bgm_duck_gain()).unwrap_or(1.0)
     }
 
     pub fn has_output_device(&self) -> bool {
@@ -651,23 +845,58 @@ impl AudioEngine {
         window_focused: bool,
         pitch: f32,
     ) {
+        let _ = self.play_sfx_measured(id, channel, audio, window_focused, pitch);
+    }
+
+    fn play_sfx_measured(
+        &self,
+        id: SfxId,
+        channel: AudioChannel,
+        audio: &AudioSettings,
+        window_focused: bool,
+        pitch: f32,
+    ) -> Option<(f32, f32)> {
         let (entry_gain, entry_pitch) = self.bank.entry_scale(id);
         let gain = audio.effective_gain(channel, window_focused) * entry_gain;
         if gain <= 0.0001 {
-            return;
+            return None;
         }
-        let buf = self.bank.buffer(id);
+        let clip = self.bank.clip(id);
         if let Ok(mut mixer) = self.mixer.lock() {
-            mixer.push_voice(buf, self.device_sample_rate, pitch * entry_pitch, gain);
+            return Some(mixer.push_voice_with_meta(
+                Arc::clone(&clip.samples),
+                clip.sample_rate,
+                self.device_sample_rate,
+                pitch * entry_pitch,
+                gain,
+                Some(id),
+            ));
         }
+        None
     }
 
-    /// Pure mapping from deduplicated simulation event kind to procedural `(SfxId, pitch_scale)`.
+    /// Pure mapping from deduplicated simulation event kind to `(SfxId, pitch_scale)`.
     pub fn sfx_for_sim_event(kind: &SimEventKind) -> Option<(SfxId, f32)> {
+        Self::sfx_for_sim_event_with_cfg(kind, None)
+    }
+
+    /// Mapping from simulation event to `(SfxId, pitch_scale)`, optionally inspecting `SimConfig` move weight.
+    pub fn sfx_for_sim_event_with_cfg(
+        kind: &SimEventKind,
+        cfg: Option<&SimConfig>,
+    ) -> Option<(SfxId, f32)> {
         match kind {
-            SimEventKind::AttackStarted { .. } | SimEventKind::ProjectileSpawned { .. } => {
-                Some((SfxId::Whoosh, 1.0))
+            SimEventKind::AttackStarted { player, move_id } => {
+                let heavy = cfg
+                    .and_then(|c| c.fighter_move(*player as usize, *move_id))
+                    .is_some_and(|m| m.damage >= 105 || m.guard_damage >= 240);
+                if heavy {
+                    Some((SfxId::WhooshHeavy, 1.0))
+                } else {
+                    Some((SfxId::Whoosh, 1.0))
+                }
             }
+            SimEventKind::ProjectileSpawned { .. } => Some((SfxId::Whoosh, 1.0)),
             SimEventKind::AttackHit { damage, .. } => {
                 if *damage >= 110 {
                     Some((SfxId::HitHeavy, 1.0))
@@ -699,10 +928,20 @@ impl AudioEngine {
         }
     }
 
-    /// Triggers procedural combat SFX exclusively from deduplicated [`SimEvent`]s.
+    /// Triggers combat SFX exclusively from deduplicated [`SimEvent`]s.
     pub fn ingest_sim_events(
         &self,
         events: &[SimEvent],
+        audio: &AudioSettings,
+        window_focused: bool,
+    ) {
+        self.ingest_sim_events_with_cfg(events, None, audio, window_focused);
+    }
+
+    pub fn ingest_sim_events_with_cfg(
+        &self,
+        events: &[SimEvent],
+        cfg: Option<&SimConfig>,
         audio: &AudioSettings,
         window_focused: bool,
     ) {
@@ -710,15 +949,8 @@ impl AudioEngine {
             return;
         }
         for evt in events {
-            if let Some((id, base_pitch)) = Self::sfx_for_sim_event(&evt.kind) {
-                let micro_var = 1.0 + (((evt.seq % 5) as f32 - 2.0) * 0.015);
-                self.play_sfx(
-                    id,
-                    AudioChannel::Sfx,
-                    audio,
-                    window_focused,
-                    base_pitch * micro_var,
-                );
+            if let Some((id, base_pitch)) = Self::sfx_for_sim_event_with_cfg(&evt.kind, cfg) {
+                self.play_sfx(id, AudioChannel::Sfx, audio, window_focused, base_pitch);
             }
         }
     }
@@ -817,286 +1049,13 @@ fn fill_audio_frames(
     }
 }
 
-struct XorNoise(u32);
-
-impl XorNoise {
-    fn next_bipolar(&mut self) -> f32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x.max(1);
-        ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
-    }
-}
-
-fn finish_buffer(mut samples: Vec<f32>, target_peak: f32) -> Vec<f32> {
-    let peak = samples
-        .iter()
-        .fold(0.0_f32, |acc, &s| acc.max(s.abs()));
-    if peak > 1e-5 {
-        let scale = target_peak / peak;
-        for s in &mut samples {
-            *s = (*s * scale).clamp(-0.95, 0.95);
-        }
-    }
-    samples
-}
-
-fn sample_len(secs: f32) -> usize {
-    ((SYNTH_SAMPLE_RATE as f32) * secs).round().max(1.0) as usize
-}
-
-fn synth_whoosh() -> Vec<f32> {
-    let n = sample_len(0.115);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0x9E37_79B9);
-    let mut lp = 0.0_f32;
-    let mut prev_lp = 0.0_f32;
-    let mut phase = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = (i as f32) / (n as f32);
-        let env = (t / 0.16).min(1.0) * (1.0 - t).powf(1.8);
-        let cutoff = 0.08 + 0.42 * (1.0 - t);
-        lp += cutoff * (rng.next_bipolar() - lp);
-        let bp = lp - prev_lp * 0.72;
-        prev_lp = lp;
-        phase += TAU * (260.0 - 170.0 * t) / sr;
-        out.push((bp * 1.45 + phase.sin() * 0.25) * env);
-    }
-    finish_buffer(out, 0.68)
-}
-
-fn synth_hit_light() -> Vec<f32> {
-    let n = sample_len(0.095);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0x1F2E_3D4C);
-    let mut phase = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let freq = 58.0 + 145.0 * (-sec * 42.0).exp();
-        phase += TAU * freq / sr;
-        let body = phase.sin() * (-sec * 24.0).exp();
-        let snap = rng.next_bipolar() * (-sec * 85.0).exp() * 0.65;
-        let click = if i < 24 { 0.85 * (1.0 - i as f32 / 24.0) } else { 0.0 };
-        out.push((body * 0.9 + snap + click).tanh());
-    }
-    finish_buffer(out, 0.82)
-}
-
-fn synth_hit_medium() -> Vec<f32> {
-    let n = sample_len(0.145);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0x3E4D_5C6B);
-    let mut phase = 0.0_f32;
-    let mut lp = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let freq = 46.0 + 135.0 * (-sec * 34.0).exp();
-        phase += TAU * freq / sr;
-        lp += 0.34 * (rng.next_bipolar() - lp);
-        let body = (phase.sin() * 1.35).tanh() * (-sec * 18.0).exp();
-        let crunch = lp * (-sec * 42.0).exp() * 0.72;
-        let transient = if i < 32 { 0.80 * (1.0 - i as f32 / 32.0) } else { 0.0 };
-        out.push((body * 0.92 + crunch + transient).tanh());
-    }
-    finish_buffer(out, 0.87)
-}
-
-fn synth_hit_heavy() -> Vec<f32> {
-    let n = sample_len(0.21);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0xA55A_3131);
-    let mut phase_sub = 0.0_f32;
-    let mut phase_mid = 0.0_f32;
-    let mut lp = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let f_sub = 36.0 + 120.0 * (-sec * 26.0).exp();
-        phase_sub += TAU * f_sub / sr;
-        phase_mid += TAU * 230.0 / sr;
-        lp += 0.28 * (rng.next_bipolar() - lp);
-        let sub = (phase_sub.sin() * 1.65).tanh() * (-sec * 12.0).exp();
-        let crunch = (phase_mid.sin() * 0.45 + lp * 0.85) * (-sec * 28.0).exp();
-        out.push((sub * 0.9 + crunch).tanh());
-    }
-    finish_buffer(out, 0.92)
-}
-
-fn synth_block() -> Vec<f32> {
-    let n = sample_len(0.115);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0xCAFE_BEEF);
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let ring = (TAU * 420.0 * sec).sin() * 0.55 + (TAU * 685.0 * sec).sin() * 0.45;
-        let thud = (TAU * 95.0 * sec).sin() * (-sec * 42.0).exp() * 0.65;
-        let transient = rng.next_bipolar() * (-sec * 110.0).exp() * 0.45;
-        out.push(ring * (-sec * 34.0).exp() + thud + transient);
-    }
-    finish_buffer(out, 0.78)
-}
-
-fn synth_perfect_parry() -> Vec<f32> {
-    let n = sample_len(0.28);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let fm = (TAU * 590.0 * sec).sin() * 1.8 * (-sec * 30.0).exp();
-        let p1 = (TAU * 1180.0 * sec + fm).sin() * (-sec * 11.0).exp();
-        let p2 = (TAU * 1770.0 * sec).sin() * 0.65 * (-sec * 14.0).exp();
-        let p3 = (TAU * 2910.0 * sec).sin() * 0.45 * (-sec * 24.0).exp();
-        let sub_snap = (TAU * 165.0 * sec).sin() * (-sec * 55.0).exp() * 0.40;
-        let atk = (sec / 0.0025).min(1.0);
-        out.push((p1 + p2 + p3 + sub_snap) * atk);
-    }
-    finish_buffer(out, 0.88)
-}
-
-fn synth_guard_break() -> Vec<f32> {
-    let n = sample_len(0.32);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0xDEAD_7741);
-    let mut phase_low = 0.0_f32;
-    let mut lp = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let f_low = 30.0 + 95.0 * (-sec * 16.0).exp();
-        phase_low += TAU * f_low / sr;
-        lp += 0.35 * (rng.next_bipolar() - lp);
-        let crack = (TAU * 310.0 * sec + (TAU * 473.0 * sec).sin() * 2.5).sin() * (-sec * 15.0).exp();
-        let shatter = lp * (-sec * 11.0).exp();
-        let boom = (phase_low.sin() * 1.8).tanh() * (-sec * 8.0).exp();
-        out.push((boom * 0.75 + crack * 0.55 + shatter * 0.60).tanh());
-    }
-    finish_buffer(out, 0.92)
-}
-
-fn synth_snap_step() -> Vec<f32> {
-    let n = sample_len(0.085);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut rng = XorNoise(0x5512_88AA);
-    let mut phase = 0.0_f32;
-    let mut lp = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = (i as f32) / (n as f32);
-        let sec = (i as f32) / sr;
-        let freq = 120.0 + 210.0 * (1.0 - t).powf(2.0);
-        phase += TAU * freq / sr;
-        lp += 0.32 * (rng.next_bipolar() - lp);
-        let air = lp * (1.0 - t).powf(1.5) * 0.65;
-        let servo = phase.sin() * (-sec * 36.0).exp() * 0.55;
-        out.push(air + servo);
-    }
-    finish_buffer(out, 0.74)
-}
-
-fn synth_kairos_cancel() -> Vec<f32> {
-    let n = sample_len(0.24);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut phase_a = 0.0_f32;
-    let mut phase_b = 0.0_f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = (i as f32) / (n as f32);
-        let sec = (i as f32) / sr;
-        let fa = 220.0 + 660.0 * t.powf(0.65);
-        let fb = 880.0 - 440.0 * t;
-        phase_a += TAU * fa / sr;
-        phase_b += TAU * fb / sr;
-        let env = (sec / 0.004).min(1.0) * (-sec * 9.5).exp();
-        let sub_lock = (TAU * 90.0 * sec).sin() * (-sec * 48.0).exp() * 0.60;
-        out.push((phase_a.sin() * 0.55 + phase_b.sin() * 0.45) * env + sub_lock);
-    }
-    finish_buffer(out, 0.86)
-}
-
-fn synth_ui_hover() -> Vec<f32> {
-    let n = sample_len(0.025);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let click = (TAU * 1420.0 * sec).sin() * (-sec * 150.0).exp();
-        out.push(click);
-    }
-    finish_buffer(out, 0.45)
-}
-
-fn synth_ui_confirm() -> Vec<f32> {
-    let n = sample_len(0.075);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let step1 = (TAU * 740.0 * sec).sin() * (-sec * 62.0).exp();
-        let step2 = if sec >= 0.024 {
-            (TAU * 1110.0 * (sec - 0.024)).sin() * (-(sec - 0.024) * 52.0).exp()
-        } else {
-            0.0
-        };
-        out.push(step1 * 0.55 + step2 * 0.70);
-    }
-    finish_buffer(out, 0.62)
-}
-
-fn synth_round_announce() -> Vec<f32> {
-    let n = sample_len(0.28);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let bell = (TAU * 220.0 * sec).sin() * 0.55 + (TAU * 440.0 * sec).sin() * 0.30;
-        let tail = (-sec * 7.2).exp();
-        out.push(bell * tail);
-    }
-    finish_buffer(out, 0.80)
-}
-
-fn synth_fight_slash() -> Vec<f32> {
-    let n = sample_len(0.22);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    let mut rng = XorNoise(0x51A5_7788);
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let t = (sec / 0.22).min(1.0);
-        let freq = 260.0 + 780.0 * t;
-        let noise = rng.next_bipolar() * (-sec * 16.0).exp() * 0.45;
-        let sweep = (TAU * freq * sec).sin() * (-sec * 9.5).exp() * 0.65;
-        out.push(sweep + noise);
-    }
-    finish_buffer(out, 0.85)
-}
-
-fn synth_ko_boom() -> Vec<f32> {
-    let n = sample_len(0.65);
-    let sr = SYNTH_SAMPLE_RATE as f32;
-    let mut out = Vec::with_capacity(n);
-    let mut rng = XorNoise(0xDE4D_BEEF);
-    let mut phase = 0.0_f32;
-    for i in 0..n {
-        let sec = (i as f32) / sr;
-        let pitch = 135.0 * (-sec * 5.0).exp() + 34.0;
-        phase += TAU * pitch / sr;
-        let sub = phase.sin() * (-sec * 2.8).exp() * 0.85;
-        let crunch = rng.next_bipolar() * (-sec * 11.0).exp() * 0.55;
-        out.push(sub + crunch);
-    }
-    finish_buffer(out, 0.92)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::TAU;
+
     use super::*;
+    use crate::sfx_synth::encode_wav_i16_bytes;
+    use hound::{WavSpec, WavWriter};
     use kairos_math::Vec3Fix;
     use kairos_sim::KairosCancelKind;
 
@@ -1112,7 +1071,8 @@ mod tests {
                 buf.len()
             );
             let mut peak = 0.0_f32;
-            let mut sq_sum = 0.0_f32;
+            let mut sum = 0.0_f64;
+            let mut sq_sum = 0.0_f64;
             for &s in buf.iter() {
                 assert!(s.is_finite(), "{} produced non-finite sample", id.slug());
                 assert!(
@@ -1121,15 +1081,109 @@ mod tests {
                     id.slug()
                 );
                 peak = peak.max(s.abs());
-                sq_sum += s * s;
+                sum += s as f64;
+                sq_sum += (s as f64) * (s as f64);
             }
-            let rms = (sq_sum / (buf.len() as f32)).sqrt();
+            let mean = (sum / (buf.len() as f64)).abs();
+            let rms = (sq_sum / (buf.len() as f64)).sqrt();
             assert!(
-                peak >= 0.15 && rms > 0.01,
-                "{} signal too weak: peak={peak}, rms={rms}",
+                mean < 1e-3 && peak <= 0.86 && peak >= 0.15 && rms > 0.01,
+                "{} failed audio conditioning: peak={peak}, rms={rms}, mean={mean}",
                 id.slug()
             );
+            // Edge fades avoid click/pop transients at start and end.
+            assert!(buf[0].abs() < 0.05 && buf[buf.len() - 1].abs() < 0.05);
         }
+    }
+
+    #[test]
+    fn resampler_accurately_converts_48k_to_44k_and_stereo_to_mono() {
+        // Stereo 48 kHz sine WAV (Left=+A, Right=+0.5*A -> Mono avg = +0.75*A) resampled to 44.1 kHz.
+        let src_rate = 48_000_u32;
+        let frames = 4_800_usize; // 0.1s
+        let mut cursor = Cursor::new(Vec::new());
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: src_rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        {
+            let mut w = WavWriter::new(&mut cursor, spec).unwrap();
+            for i in 0..frames {
+                let s = (TAU * 440.0 * (i as f32) / (src_rate as f32)).sin();
+                let l = (s * 0.8 * (i16::MAX as f32)) as i16;
+                let r = (s * 0.4 * (i16::MAX as f32)) as i16;
+                w.write_sample(l).unwrap();
+                w.write_sample(r).unwrap();
+            }
+            w.finalize().unwrap();
+        }
+        let decoded = decode_audio_bytes_to_mono_44k(&cursor.into_inner()).expect("stereo 48k wav");
+        // Expected 0.1s at 44.1 kHz = ~4410 samples (within +-2 samples)
+        assert!(
+            (decoded.len() as isize - 4410).abs() <= 2,
+            "expected ~4410 resampled samples, got {}",
+            decoded.len()
+        );
+        assert!(decoded.iter().all(|s| s.is_finite() && s.abs() <= 0.85));
+
+        // 22.05 kHz -> 48 kHz roundtrip check via encoder
+        let half_sr = 22_050_u32;
+        let tone: Vec<f32> = (0..2205)
+            .map(|i| (TAU * 330.0 * (i as f32) / (half_sr as f32)).sin() * 0.7)
+            .collect();
+        let bytes = encode_wav_i16_bytes(&tone, half_sr).unwrap();
+        let up = decode_audio_bytes_to_mono_resampled(&bytes, 48_000, false).unwrap();
+        assert!((up.len() as isize - 4800).abs() <= 2);
+    }
+
+    #[test]
+    fn dynamic_pitch_gain_jitter_and_bgm_ducking_trigger_on_parry() {
+        let engine = AudioEngine::new_headless();
+        let settings = AudioSettings::default();
+        let base_gain = settings.effective_gain(AudioChannel::Sfx, true);
+
+        let mut pitches = Vec::new();
+        let mut gains = Vec::new();
+        for _ in 0..8 {
+            let (p, g) = engine
+                .play_sfx_measured(SfxId::HitLight, AudioChannel::Sfx, &settings, true, 1.0)
+                .unwrap();
+            let rel_g = g / base_gain;
+            assert!((0.93..=1.07).contains(&p), "pitch variation out of range: {p}");
+            assert!(
+                (0.93..=1.07).contains(&rel_g),
+                "gain variation out of range: {rel_g} (abs {g}, base {base_gain})"
+            );
+            pitches.push(p);
+            gains.push(g);
+        }
+        let first_p = pitches[0];
+        assert!(
+            pitches.iter().any(|&p| (p - first_p).abs() > 0.002),
+            "repeated hits must vary pitch dynamically"
+        );
+
+        // Perfect Parry triggers temporary ~25% BGM ducking.
+        engine.play_sfx(SfxId::PerfectParry, AudioChannel::Sfx, &settings, true, 1.0);
+        for _ in 0..400 {
+            let _ = engine.render_sample_for_test();
+        }
+        assert!(
+            engine.bgm_duck_gain() < 0.85,
+            "PerfectParry should duck BGM gain (got {})",
+            engine.bgm_duck_gain()
+        );
+        // After 0.35s without impact events, duck gain smoothly recovers back toward 1.0.
+        for _ in 0..16_000 {
+            let _ = engine.render_sample_for_test();
+        }
+        assert!(
+            engine.bgm_duck_gain() > 0.96,
+            "BGM ducking should release smoothly (got {})",
+            engine.bgm_duck_gain()
+        );
     }
 
     #[test]
@@ -1138,7 +1192,6 @@ mod tests {
         let mut settings = AudioSettings::default();
         settings.mute_unfocused = true;
 
-        // Unfocused window must mute events completely
         engine.ingest_sim_events(
             &[SimEvent {
                 frame: 10,
@@ -1155,7 +1208,6 @@ mod tests {
         );
         assert_eq!(engine.active_voice_count(), 0);
 
-        // Focused window queues SFX from deduplicated SimEvents
         engine.ingest_sim_events(
             &[
                 SimEvent {
@@ -1205,17 +1257,41 @@ mod tests {
     #[test]
     fn decodes_cc0_wav_and_ogg_from_base_mod_pack_and_loops_bgm() {
         let pack = BaseModPack::load_default().expect("mods/base");
-        let (_, wav_bytes) = pack
-            .resolve_audio_bytes("audio/sfx/ui_confirm.wav")
-            .expect("cc0 wav must exist via ModVfs");
-        let wav_pcm = decode_audio_bytes_to_mono_44k(&wav_bytes).expect("wav decode");
-        assert!(wav_pcm.len() > 2000 && wav_pcm.iter().all(|s| s.is_finite()));
-
-        let (_, ogg_bytes) = pack
-            .resolve_audio_bytes("audio/sfx/whoosh.ogg")
-            .expect("cc0 ogg must exist via ModVfs");
-        let ogg_pcm = decode_audio_bytes_to_mono_44k(&ogg_bytes).expect("ogg decode");
-        assert!(ogg_pcm.len() > 1000 && ogg_pcm.iter().all(|s| s.is_finite()));
+        let wav_names = [
+            "whoosh_light.wav",
+            "whoosh_heavy.wav",
+            "hit_light.wav",
+            "hit_medium.wav",
+            "hit_heavy.wav",
+            "block.wav",
+            "perfect_parry.wav",
+            "guard_break.wav",
+            "snap_step.wav",
+            "kairos_cancel.wav",
+            "round_announce.wav",
+            "fight_slash.wav",
+            "ko_boom.wav",
+            "ui_hover.wav",
+            "ui_confirm.wav",
+        ];
+        for name in wav_names {
+            let rel = format!("audio/sfx/{name}");
+            let (_, bytes) = pack
+                .resolve_audio_bytes(&rel)
+                .unwrap_or_else(|| panic!("missing base sfx file {rel}"));
+            let pcm = decode_audio_bytes_to_mono_44k(&bytes).expect("wav decode");
+            let peak = pcm.iter().fold(0.0_f32, |a, &b| a.max(b.abs()));
+            let mean = (pcm.iter().map(|&v| v as f64).sum::<f64>() / (pcm.len() as f64)).abs();
+            assert!(
+                pcm.len() > 500
+                    && pcm.iter().all(|s| s.is_finite() && s.abs() <= 1.0)
+                    && peak > 0.10
+                    && peak <= 0.86
+                    && mean < 1e-3,
+                "{rel} failed PCM quality gate: len={}, peak={peak}, mean={mean}",
+                pcm.len()
+            );
+        }
 
         let mut engine = AudioEngine::new_headless();
         engine.load_pack_audio(&pack, Some("kuro"));
@@ -1250,7 +1326,6 @@ mod tests {
             assert!(s.is_finite() && (-1.0..=1.0).contains(&s));
         }
 
-        // Unfocused window fades BGM target gain down cleanly.
         engine.update_bgm(&BgmCue::Menu, &settings, false);
         assert!(engine.has_bgm_playing());
     }
