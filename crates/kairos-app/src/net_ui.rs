@@ -3,7 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kairos_mod::download_and_install_mod;
 use kairos_net::{
-    NetError, NetworkIceConfig, OnlinePhase, OnlineSessionManager, RequiredModDescriptor, hash_hex,
+    DEFAULT_SIGNALING_URL, NetError, NetworkIceConfig, OnlinePhase, OnlineSessionManager,
+    RequiredModDescriptor, hash_hex,
 };
 
 use crate::i18n::{I18n, Locale};
@@ -39,7 +40,7 @@ impl OnlineUiState {
     pub fn new() -> Self {
         Self {
             open: false,
-            signaling_url: "ws://127.0.0.1:3536".to_owned(),
+            signaling_url: DEFAULT_SIGNALING_URL.to_owned(),
             room_code: "KAIROS".to_owned(),
             status_banner: None,
             missing_mods_prompt: None,

@@ -1,7 +1,7 @@
 use matchbox_socket::RtcIceServerConfig;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_SIGNALING_URL: &str = "ws://127.0.0.1:3536";
+pub const DEFAULT_SIGNALING_URL: &str = "wss://kairos-signal.onrender.com";
 pub const DEFAULT_STUN_URLS: &[&str] = &[
     "stun:stun.l.google.com:19302",
     "stun:stun1.l.google.com:19302",

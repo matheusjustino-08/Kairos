@@ -538,3 +538,28 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A separação entre Etapa 1 (preparar `render.yaml`, `Dockerfile`, `.dockerignore` e empacotador com launcher antes da tag `v1.0.0`) e Etapa 2 (gravar a URL `wss://...onrender.com` real em `crates/kairos-net/src/ice.rs` + publicar tag `v1.0.0`) evita que os binários portáteis da primeira Release pública saiam apontando para `ws://127.0.0.1:3536`.
 - Como `render.yaml` na raiz usa `plan: free`, o serviço `kairos-signal` hibernará após ~15 min sem tráfego; caso a comunidade cresça e o cold start de 20–40s incomode, basta migrar para uma VM *Always Free* com o mesmo binário e `deploy/coturn.conf.example`.
+
+---
+
+## [2026-12-02] — Infraestrutura R$ 0 (Etapa 2): URL de Produção `kairos-signal` & Publicação da Release `v1.0.0`
+
+### 1. O que foi feito
+
+1. **Ativação e configuração da URL de produção do servidor de sinalização (`crates/kairos-net/src/ice.rs`, `crates/kairos-app/src/net_ui.rs`, `docs/DEPLOY_FREE_GUIDE.md`):**
+   - Publicado `kairos-signal` no Render Free Tier via Blueprint em `https://kairos-signal.onrender.com`.
+   - Atualizado `DEFAULT_SIGNALING_URL` em `crates/kairos-net/src/ice.rs` e o estado inicial de `OnlineUiState::new()` em `crates/kairos-app/src/net_ui.rs` de `ws://127.0.0.1:3536` para `wss://kairos-signal.onrender.com`.
+   - Documentada a instância padrão em produção em `docs/DEPLOY_FREE_GUIDE.md`.
+2. **Disparo da Release `v1.0.0` (`.github/workflows/release.yml`):**
+   - Criada e enviada a tag anotada `v1.0.0` para acionar o empacotamento oficial multi-OS (`kairos-v1.0-windows.zip`, `kairos-v1.0-linux.tar.gz`, `SHA256SUMS.txt` e `latest.json`).
+
+### 2. Resultados medidos
+
+- **Smoke test ao vivo no Render (`https://kairos-signal.onrender.com`):**
+  - `GET /healthz` -> `ok`
+  - `POST /rooms` -> `{"room_code":"EU6WXK","ws_path":"/ws/EU6WXK"}`
+- **Suite completa (`cargo test -j 2 --workspace`):** todos os testes de todos os crates (`kairos-app`, `kairos-math`, `kairos-mod`, `kairos-net`, `kairos-render`, `kairos-signal`, `kairos-sim`) passaram com código `0` e zero warnings após a troca da URL padrão.
+
+### 3. Opinião técnica honesta
+
+- Agora todos os 3 pilares gratuitos estão integrados ponta a ponta: Site/Hub no GitHub Pages (`https://matheusjustino-08.github.io/Kairos/`), sinalização P2P + lobbies 16p no Render (`wss://kairos-signal.onrender.com`) e distribuição/Auto-Updater via GitHub Releases (`v1.0.0`).
+- Como o plano Free do Render hiberna após ~15 min sem tráfego, o primeiro `POST /rooms` ou conexão WebSocket após ociosidade pode levar ~20–40s para acordar o container; os clientes continuam podendo sobrescrever `signaling_url` na UI Online (F4), `settings.toml` ou `KAIROS_SIGNAL_URL`.
