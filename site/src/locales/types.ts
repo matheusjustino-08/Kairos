@@ -65,6 +65,7 @@ export interface SiteDictionary {
     roster: string;
     roadmap: string;
     modHub: string;
+    download: string;
     devlog: string;
     infrastructure: string;
     github: string;
@@ -74,8 +75,11 @@ export interface SiteDictionary {
     phaseTag: string;
     headline: string;
     lead: string;
+    ctaDownloadWin: string;
+    ctaDownloadLinux: string;
     ctaGithub: string;
     ctaInfrastructure: string;
+    downloadHint: string;
     specs: { label: string; value: string }[];
   };
   openArena: {

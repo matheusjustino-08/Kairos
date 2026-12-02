@@ -149,6 +149,14 @@ export function KairosLandingClient({
             >
               {dict.nav.modHub}
             </a>
+            <a
+              href={siteConfig.windowsDownloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="kairos-chamfer border border-[#FF4F17] bg-[#FF4F17] px-3 py-1 font-bold text-[#090A0C] hover:bg-[#F4F3EF] hover:border-[#F4F3EF] transition-colors"
+            >
+              {dict.nav.download}
+            </a>
             <a href="#devlog" className="hover:text-[#F4F3EF] transition-colors">
               {dict.nav.devlog}
             </a>
@@ -227,19 +235,35 @@ export function KairosLandingClient({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <ScrambleButton
-                  label={dict.nav.modHub}
-                  href={localizedRoute(locale, "/mods")}
-                  variant="primary"
-                />
-                <ScrambleButton
-                  label={dict.hero.ctaGithub}
-                  href={siteConfig.githubUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                />
-                <ScrambleButton label={dict.hero.ctaInfrastructure} href="#infrastructure" />
+              <div>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <ScrambleButton
+                    label={dict.hero.ctaDownloadWin}
+                    href={siteConfig.windowsDownloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    variant="primary"
+                  />
+                  <ScrambleButton
+                    label={dict.hero.ctaDownloadLinux}
+                    href={siteConfig.linuxDownloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                  <ScrambleButton
+                    label={dict.nav.modHub}
+                    href={localizedRoute(locale, "/mods")}
+                  />
+                  <ScrambleButton
+                    label={dict.hero.ctaGithub}
+                    href={siteConfig.githubUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                </div>
+                <p className="mt-3 font-mono text-[11px] tracking-[0.06em] text-[#8A919E]">
+                  {dict.hero.downloadHint}
+                </p>
               </div>
             </div>
 

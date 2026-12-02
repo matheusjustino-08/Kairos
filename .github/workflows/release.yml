@@ -58,7 +58,10 @@ jobs:
           npm --prefix launcher ci
           npm --prefix launcher run build
       - name: Build portable Linux release archive
-        run: ./tools/package_release.sh
+        run: |
+          sed -i 's/\r$//' tools/package_release.sh
+          chmod +x tools/package_release.sh
+          bash ./tools/package_release.sh
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:

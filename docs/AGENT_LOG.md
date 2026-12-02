@@ -563,3 +563,26 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - Agora todos os 3 pilares gratuitos estão integrados ponta a ponta: Site/Hub no GitHub Pages (`https://matheusjustino-08.github.io/Kairos/`), sinalização P2P + lobbies 16p no Render (`wss://kairos-signal.onrender.com`) e distribuição/Auto-Updater via GitHub Releases (`v1.0.0`).
 - Como o plano Free do Render hiberna após ~15 min sem tráfego, o primeiro `POST /rooms` ou conexão WebSocket após ociosidade pode levar ~20–40s para acordar o container; os clientes continuam podendo sobrescrever `signaling_url` na UI Online (F4), `settings.toml` ou `KAIROS_SIGNAL_URL`.
+
+---
+
+## [2026-12-02] — UX de Download Direto no Site + Correção de Permissão Linux no Release `v1.0.0`
+
+### 1. O que foi feito
+
+1. **Botões de download direto (Launcher + Jogo v1.0) no topo do Site (`site/`):**
+   - Adicionadas URLs diretas `windowsDownloadUrl` e `linuxDownloadUrl` em `site/site.config.json` e `site/src/lib/siteConfig.ts` apontando para `/releases/latest/download/kairos-v1.0-windows.zip` e `kairos-v1.0-linux.tar.gz`.
+   - Expandido `site/src/locales/{types.ts,en.ts,pt-BR.ts,es.ts}` com `nav.download`, `hero.ctaDownloadWin`, `hero.ctaDownloadLinux` e `hero.downloadHint` nos 3 idiomas sem strings hardcoded.
+   - Atualizado `site/src/components/KairosLandingClient.tsx` com botão de destaque na barra superior e CTAs primários de download logo no Hero acima da dobra.
+2. **Correção do `exit code 126` no job Linux de `.github/workflows/release.yml`:**
+   - Adicionado `.gitattributes` (`*.sh text eol=lf`), marcado `+x` via `git update-index --chmod=+x` em `tools/package_release.sh` e `deploy/r2/publish_mod.sh`, e protegido o step `Build portable Linux release archive` com `sed -i 's/\r$//'`, `chmod +x` e `bash ./tools/package_release.sh`.
+
+### 2. Resultados medidos
+
+- **Site TypeScript & Static Export:** `npm --prefix site run typecheck` e `npm --prefix site run build` executados pós-edição e concluídos com código `0`.
+- **Workflow `KAIROS Release & Auto-Updater`:** execução anterior (`46914196597`) apresentou falha no step Linux (`exit code 126`), corrigida e substituída pelo re-tag `v1.0.0`.
+
+### 3. Opinião técnica honesta
+
+- Ter `Baixar Windows (.zip)` e `Baixar Linux (.tar.gz)` diretamente no Hero e na barra de navegação elimina a fricção de o jogador precisar ir até a seção final `#infrastructure` para achar os pacotes portáteis com o `kairos-launcher`.
+- Manter `.gitattributes` garantindo `eol=lf` em `*.sh` previne regressões futuras de permissão/shebang vindas de commits feitos no Windows.
