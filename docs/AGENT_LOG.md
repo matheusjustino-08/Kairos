@@ -467,3 +467,47 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Com o catálogo reduzido apenas aos pacotes reais e o `basePath` injetado via `configure-pages`, todos os links de download `.kpack`, rotas `/mods` e endpoints do launcher apontam para artefatos e URLs reais do repositório. Quando novos mods da comunidade ou um bucket R2 próprio forem publicados, basta atualizar `site/public/mods-index.json` e as variáveis `R2_*`.
+
+
+---
+
+## [2026-12-01] — Prompt 16: Reforma Total do Motor de Áudio, Banco SFX em Camadas & Calibração Cirúrgica do Combate
+
+### 1. O que foi feito
+
+1. **Reforma do Motor de Áudio & Banco 44.1 kHz em Camadas (`kairos-app`, `mods/base/audio/sfx/`, commit `23bc749`):**
+   - Criado `crates/kairos-app/src/sfx_synth.rs` e o utilitário `gen_base_sfx` gerando **15 arquivos `.wav` mono 44.1 kHz / 16-bit** em `mods/base/audio/sfx/` (`whoosh_light`, `whoosh_heavy`, `hit_light`, `hit_medium`, `hit_heavy`, `block`, `perfect_parry`, `guard_break`, `snap_step`, `kairos_cancel`, `round_announce`, `fight_slash`, `ko_boom`, `ui_hover`, `ui_confirm`) com síntese multi-camada (sub-grave `34–110 Hz`, filtro SVF esculpido e parciais modais metálicas no `perfect_parry`), normalização a `-1.5 dB` (`0.841395`), remoção de DC offset e *fade* linear de `2ms` nas bordas.
+   - Reformado `crates/kairos-app/src/audio.rs`: adicionado `SfxId::WhooshHeavy`, `decode_audio_bytes_to_mono_resampled` com resampling linear direto para a taxa real do dispositivo `cpal` (`sample_rate` por clipe no `VoiceMixer`), variação dinâmica de *pitch* (`±6.5%` / `±3%` / `±1.5%`) e ganho (`±6%` / `±4%` / `±2%`) via `AudioRng` para eliminar efeito metralhadora, e *ducking* automático de `25%` na BGM por `180ms` ao disparar `PerfectParry`, `GuardBreak`, `KairosCancel` ou `KoBoom`.
+   - Atualizados `mods/base/sfx.toml`, `mods/template/sfx.toml`, `mods/base/CREDITS.md` e `crates/kairos-app/src/main.rs` (`ingest_sim_events_with_cfg` para diferenciar `whoosh_light` de `whoosh_heavy`).
+2. **Árvore de Cancelamento, Tracking 3D, Vantagem de Frames & Identidade Kuro vs Kaze (`kairos-sim`, `mods/base/fighters/`, `kairos-app`):**
+   - `crates/kairos-sim/src/state.rs`: ampliado `MAX_MOVE_TRIGGERS` para `24` e adicionado `landing_frames: u8` ao `Fighter` (incluído no hash BLAKE3).
+   - `crates/kairos-sim/src/sim.rs`:
+     - **Tracking 3D em cone limitado:** implementado `steer_xz_towards_clamped` em `I48F16` (`kairos_math::cos_deg`/`sin_deg`); ataques seguem dentro do cone de `75°` no início e `7°/frame` em cone `60°` apenas durante `tracking_frames.min(startup_frames)`, travando rotação ao iniciar frames ativos para viabilizar esquiva lateral por *Snap-Step* (enquanto follow-ups conectados alinham direto no alvo).
+     - **Cancel Tree & Kairós Cancel:** projéteis que acertam/são defendidos marcam `has_connected = true`, habilitando `Q` (*Kairós Cancel* ofensivo) que agora também zera `dash_cooldown_frames` e permite encadear `Dash` imediato; `mods/base/fighters/{kuro,kaze}/triggers.toml` expandidos com rotas `Hit 1 -> Hit 2 -> Hit 3`, `Hit 1 / Hit 2 -> F (Pesado)`, e `Hit 1 / Hit 2 / F -> E (Especial)` no acerto e no bloqueio.
+     - **Perfect Parry (+7f), Landing Recovery (3f) & Corner Pushback:** `PerfectParry` trava o atacante nos últimos `8` frames de recuperação (`+7` frames práticos de vantagem ao defensor); aterrissagem de pulo/ataque aéreo aplica `3f` de *landing recovery* mantendo defesa imediata e `InputBuffer` ativo; *pushback* no canto reexecuta `separate_pushboxes` para impedir sobreposição de modelos.
+     - Atualizado `crates/kairos-app/src/training.rs` (`remaining + 1` para stun) refletindo a vantagem real frame a frame no HUD de Treino.
+
+### 2. Tabela Calibrada de Frame Data (`Kuro` vs `Kaze`)
+
+| Lutador | Golpe | Startup | Active | Recovery | Dano | On Hit | On Block |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Kuro** (`1000 HP`, dash `14f`) | `jab` (`LMB 1`) | `6f` | `3f` | `9f` | `78` | **`+4f`** | **`-1f`** |
+| **Kuro** | `cross_slash` (`LMB 2`) | `9f` | `4f` | `13f` | `98` | **`+4f`** | **`-4f`** |
+| **Kuro** | `guard_crusher` (`F` / `LMB 3`) | `14f` | `4f` | `19f` | `132` | **`+4f`** | **`-8f`** |
+| **Kuro** | `dash_lunge` (`Dash + LMB`) | `6f` | `4f` | `13f` | `102` | **`+3f`** | **`-4f`** |
+| **Kaze** (`920 HP`, dash `12f`) | `jab` (`LMB 1`) | `4f` | `3f` | `8f` | `62` | **`+3f`** | **`-1f`** |
+| **Kaze** | `cyclone_combo` (`LMB 2`) | `7f` | `4f` | `11f` | `84` | **`+4f`** | **`-3f`** |
+| **Kaze** | `shatter_palm` (`F` / `LMB 3`) | `12f` | `4f` | `18f` | `115` | **`+4f`** | **`-8f`** |
+| **Kaze** | `flash_dash_strike` (`E` / `Dash + LMB`) | `6f` | `4f` | `13f` | `92` | **`+3f`** | **`-4f`** |
+
+### 3. Resultados medidos
+
+- **Workspace Rust (`cargo test -j 2 --workspace`):** todos os testes passaram com código `0` e **0 warnings** (incluindo os novos testes em `audio::tests`: resampling `48k->44.1k`/`22.05k->48k`, normalização `-1.5 dB`/DC zero, variação dinâmica + *ducking*, e validação dos 15 `.wav` de `mods/base`; `kairos_sim`: `24/24`; `part1_game_feel_gate`: `7/7` com `gate_7_cancel_tree_frame_advantage_and_kuro_kaze_identity`; `kairos_app`: `27/27`; `kairos_mod`: `25/25`; `kairos_net`: `12/12`; `kairos_render`: `13/13`; `kairos_signal`: `3/3`; `kairos_math`: `9/9`).
+- **Determinismo headless (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lang pt-BR`, 2 execuções consecutivas):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=136, blake3=030cad48e208438fb50c0af39f2a594d09e57ea4d8705a3d1844a7af8a98eefb` (100% idêntico).
+- **Hashes `validate-mod mods/base --json`:** `logic_blake3=5b72079cb892f7ac8cee9d4d4d4a83f9827f9bf3752acb5ba985ba5856ff2436`, `package_blake3=44a81a7955e0af13cdf1d5dc5b5c3718b4b2d683a080cfc7b860f30f54da5a05`, `valid=true` (sincronizados em `site/public/mods-index.json`, `launcher/src/api.ts` e `ui_theme.rs`).
+- **Auditoria anti-float (`crates/kairos-math/src/`, `crates/kairos-sim/src/`):** 0 violações executáveis de `f32`/`f64`/`HashMap`/`HashSet`/`std::time`/`rand::`.
+- **Site & Launcher:** `npm --prefix site run typecheck && npm --prefix site run build` (**26/26 rotas estáticas SSG**), `npm --prefix launcher run build` (`vite` 1.04s) e `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml` (`2/2` testes) passando com código `0`.
+
+### 4. Opinião técnica honesta
+
+- A separação prática entre Kuro (`6f` jab, `1000 HP`, mais dano/alcance + projétil `energy_blast` por `150` stamina) e Kaze (`4f` jab, `12f` *Snap-Step*, `920 HP`, `flash_dash_strike` veloz que fecha distância por `90` stamina), somada ao `+7f` real do *Perfect Parry* e aos `-1f` seguros no `Hit 1`, cria um ciclo leitura/punição imediatamente recompensador. O único ponto aberto para futuros patches é que `cross_slash` / `cyclone_combo` ainda compartilham o botão `LMB` como cadeia de `Hit 1`, e pacotes `.kpack` antigos gerados antes do Prompt 16 (`mods-index.json`) precisam ter `dist/` reempacotado caso se deseje atualizar binários portáteis antigos.
