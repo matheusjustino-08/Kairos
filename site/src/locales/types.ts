@@ -66,7 +66,7 @@ export interface SiteDictionary {
     roadmap: string;
     modHub: string;
     devlog: string;
-    donations: string;
+    infrastructure: string;
     github: string;
     langSwitchAria: string;
   };
@@ -75,7 +75,7 @@ export interface SiteDictionary {
     headline: string;
     lead: string;
     ctaGithub: string;
-    ctaDonate: string;
+    ctaInfrastructure: string;
     specs: { label: string; value: string }[];
   };
   openArena: {
@@ -163,40 +163,17 @@ export interface SiteDictionary {
     readingLabel: string;
     empty: string;
   };
-  donations: {
+  infrastructure: {
     index: string;
     heading: string;
     sub: string;
-    goalTitle: string;
-    goalSubtitle: string;
-    currencyLabel: string;
-    currentFormatted: string;
-    targetFormatted: string;
-    percentFormatted: string;
-    priorityTag: string;
-    pix: {
+    cards: {
+      code: string;
       title: string;
       desc: string;
-      qrLabel: string;
-      beneficiaryLabel: string;
-      copyBtn: string;
-      copiedBtn: string;
-    };
-    apoiase: {
-      title: string;
-      desc: string;
+      hrefKey: "githubUrl" | "releasesUrl" | "deployGuideUrl" | "issuesUrl";
       cta: string;
-    };
-    kofi: {
-      title: string;
-      desc: string;
-      cta: string;
-    };
-    sponsors: {
-      title: string;
-      desc: string;
-      cta: string;
-    };
+    }[];
   };
   modHub: {
     badge: string;
@@ -227,6 +204,7 @@ export interface SiteDictionary {
     trisLabel: string;
     sizeLabel: string;
     downloadKpack: string;
+    viewSourceRepo: string;
     cliTitle: string;
     r2StatusNote: string;
   };

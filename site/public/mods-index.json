@@ -15,8 +15,8 @@
       "blake3LogicHash": "5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58",
       "packageBlake3Hash": "788fe959e12e83a382e70acfca1b6a1aa7f3442fe0162547413b979f95d7f626",
       "maxGlbTriangles": 6952,
-      "sizeLabel": "1.9 MB",
-      "downloadUrl": "https://r2.kairos.example/mods/base-1.0.0.kpack",
+      "sizeLabel": "11.0 MB",
+      "downloadUrl": "https://github.com/matheusjustino-08/Kairos/tree/main/mods/base",
       "r2Key": "mods/base-1.0.0.kpack",
       "launcherUri": "kairos://mod/base",
       "summary": {
@@ -94,75 +94,6 @@
         "es": "Paquete oficial de ejemplo de SFX + VFX personalizando chispas starburst/diamond, intensidad de Impact Frame y sonidos digitales CC0."
       },
       "tags": ["example", "vfx", "sfx", "cc0", "cosmetic"]
-    },
-    {
-      "id": "swiss_noir_fx",
-      "slug": "swiss-noir-fx",
-      "name": "Swiss Noir Cel & Outline Preset",
-      "version": "1.0.0",
-      "modApi": 1,
-      "category": "visual",
-      "modType": "cosmetic",
-      "author": "KAIROS Visual Studio",
-      "blake3LogicHash": "9e83c26e37a846b80d8f865d678b5663237eb5e6b9c07f338d86b2a2f78413a0",
-      "packageBlake3Hash": "114f8a2231c90f67ab4420f8892a701d9e0332b4f212e47aa9c0441e8a71b990",
-      "maxGlbTriangles": 0,
-      "sizeLabel": "12 KB",
-      "downloadUrl": "https://r2.kairos.example/mods/swiss_noir_fx-1.0.0.kpack",
-      "r2Key": "mods/swiss_noir_fx-1.0.0.kpack",
-      "launcherUri": "kairos://mod/swiss_noir_fx",
-      "summary": {
-        "en": "Purely cosmetic 2-band high-contrast Cel-Shading & bold 0.032 Toon outline visuals.toml layer. Zero effect on online BLAKE3 handshakes.",
-        "pt-BR": "Camada puramente cosmética visuals.toml com Cel-Shading 2 bandas e contorno Toon 0.032. Zero impacto no handshake BLAKE3 online.",
-        "es": "Capa puramente cosmética visuals.toml con Cel-Shading de 2 bandas y contorno Toon 0.032. Cero impacto en el handshake BLAKE3 online."
-      },
-      "tags": ["cosmetic", "cel-shading", "visuals", "client-safe"]
-    },
-    {
-      "id": "crimson_circuit_arena",
-      "slug": "crimson-circuit-arena",
-      "name": "Crimson Circuit Tournament Ring",
-      "version": "1.0.0",
-      "modApi": 1,
-      "category": "arena",
-      "modType": "logic",
-      "author": "KAIROS Competitive Lab",
-      "blake3LogicHash": "4f809c2b17f6d242a81d2570221c33fe941068d08e294fa9a0b9cb187f6f99e4",
-      "packageBlake3Hash": "92d80c17f9e348a105c9a712b38f542e8cd08190b8d7215623fc74410d781223",
-      "maxGlbTriangles": 0,
-      "sizeLabel": "8 KB",
-      "downloadUrl": "https://r2.kairos.example/mods/crimson_circuit_arena-1.0.0.kpack",
-      "r2Key": "mods/crimson_circuit_arena-1.0.0.kpack",
-      "launcherUri": "kairos://mod/crimson_circuit_arena",
-      "summary": {
-        "en": "Compact 9.5m competitive octagonal ring with asymmetric Wall-Splat corners calibrated for faster neutral engagements.",
-        "pt-BR": "Ringue octogonal competitivo compacto de 9,5m com quinas Wall-Splat calibradas para neutral rápido e leitura clara.",
-        "es": "Ring octogonal competitivo compacto de 9,5m con esquinas Wall-Splat calibradas para neutral rápido."
-      },
-      "tags": ["arena", "competitive", "octagon", "logic"]
-    },
-    {
-      "id": "kairos_turbo_rules",
-      "slug": "kairos-turbo-rules",
-      "name": "Kairós Turbo Frame Ruleset",
-      "version": "1.0.0",
-      "modApi": 1,
-      "category": "logic",
-      "modType": "logic",
-      "author": "KAIROS Balance Lab",
-      "blake3LogicHash": "7a4d2c9801f2b3a4c5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c",
-      "packageBlake3Hash": "3f9a1b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8",
-      "maxGlbTriangles": 0,
-      "sizeLabel": "14 KB",
-      "downloadUrl": "https://r2.kairos.example/mods/kairos_turbo_rules-1.0.0.kpack",
-      "r2Key": "mods/kairos_turbo_rules-1.0.0.kpack",
-      "launcherUri": "kairos://mod/kairos_turbo_rules",
-      "summary": {
-        "en": "Granular ModVfs balance patch increasing stamina regen and run velocity across the base cast for tournament exhibition brackets.",
-        "pt-BR": "Patch granular via ModVfs que acelera regeneração de stamina e corrida no elenco base para brackets de exibição.",
-        "es": "Parche granular por ModVfs que acelera la regeneración de stamina y velocidad en el elenco base para exhibiciones."
-      },
-      "tags": ["logic", "balance", "vfs-patch", "wasm"]
     }
   ]
 }

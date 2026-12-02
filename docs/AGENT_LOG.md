@@ -440,3 +440,30 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 1. **Overdraws residuais em painéis `F3`/`F4`:** Os overlays modais de Replay (`F3`) e Lobby Online/Arcade (`F4`) ainda usam `egui::Window` utilitário dentro de partida/menu em vez de painéis em tela cheia no padrão pôster de `ui_screens.rs`.
 2. **Pacote `@fontsource/space-grotesk` no `site/package.json`:** A importação CSS de `Space Grotesk` foi removida de `site/src/app/globals.css`, porém a entrada continua declarada em `site/package.json` sem uso em runtime; pode ser limpa em um futuro prune de dependências (`npm uninstall`).
 3. **Captura de Screenshots Automatizada no CI:** O `--gui-smoke-frames` valida compilação de shaders, upload de atlas de fontes e zero *panics* por 24 frames reais de GPU, mas ainda não exporta *framebuffer PNG* para regressão visual automatizada por pixel em PRs.
+
+
+---
+
+## [2026-12-01] — Limpeza de Dados Mockados do Site & Correção do CI Linux / GitHub Pages
+
+### 1. O que foi feito
+
+1. **Remoção completa de dados mockados/placeholders (`site/`, `launcher/`):**
+   - `site/public/mods-index.json`: removidos os 3 pacotes inexistentes (`swiss_noir_fx`, `crimson_circuit_arena`, `kairos_turbo_rules`) e URLs fictícias `r2.kairos.example`, mantendo apenas os 4 mods reais presentes no repositório (`base`, `template_fighter`, `soundtrack_example`, `vfx_sfx_example`) com tamanho real de `mods/base` (`11.0 MB`), link real no GitHub e hashes BLAKE3 verificados.
+   - `site/site.config.json`, `site/src/lib/siteConfig.ts`, `site/src/locales/{types,en,pt-BR,es}.ts` e `KairosLandingClient.tsx`: substituída a antiga seção fictícia de doações (`pix@kairos-engine.org (CONFIGURE_SUA_CHAVE_PIX)`, `apoia.se`, `ko-fi`, meta `$0/$85`) pela seção real **`infrastructure`** (GitHub, Releases, Guia de Deploy `docs/DEPLOY_FREE_GUIDE.md` e Issues), além da atualização dos contadores de testes por crate (`9/9`, `23/23`, `25/25`, `13/13`, `3/3`, `12/12`, `43/43`).
+   - `site/src/components/ArenaTelemetryHero.tsx`: removida a função sintética `pseudoBlake3` e exibida a coordenada real quantizada em ponto fixo `I48F16` (`P1 I48F16`: `qx, qz`).
+   - `launcher/src/api.ts`, `launcher/src/main.ts` e `launcher/src-tauri/src/lib.rs`: substituídos hashes e URLs fictícias (`kairos.gg`, `swiss_noir_fx`) pelo hash real de `mods/base`, URL pública do catálogo em GitHub Pages (`https://matheusjustino-08.github.io/Kairos/mods-index.json`), URL real de releases e `template_fighter` nos testes.
+2. **Suporte ao subcaminho `/Kairos` no GitHub Pages & Correção dos Workflows CI (`.github/workflows/`):**
+   - Criado `site/src/lib/basePath.ts` (`withBasePath`) e configurado `basePath` em `site/next.config.ts` via `NEXT_PUBLIC_BASE_PATH`.
+   - Adicionado `libudev-dev` aos workflows Linux em `.github/workflows/ci.yml` e `.github/workflows/release.yml` para satisfazer `libudev-sys`.
+   - Habilitado GitHub Pages em modo `workflow` no repositório (`https://matheusjustino-08.github.io/Kairos/`) e adicionado `actions/configure-pages@v5` em `.github/workflows/deploy-site.yml`.
+
+### 2. Resultados medidos
+
+- **Auditoria zero mocks (`git grep` em `site/` e `launcher/`):** zero ocorrências de `r2.kairos`, `CONFIGURE_SUA`, `pix@`, `apoia.se`, `ko-fi`, `kairos.gg`, `pseudoBlake3`, `swiss_noir`, `crimson_circuit` ou `kairos_turbo`.
+- **Site Next.js (`tsc --noEmit` + `next build` com `NEXT_PUBLIC_BASE_PATH=/Kairos` e sem prefixo):** **26/26 páginas estáticas SSG** geradas sem erros.
+- **Launcher (`npm --prefix launcher run build` + `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`):** build Vite em `426ms` e `2/2` testes Rust passando sem warnings.
+
+### 3. Opinião técnica honesta
+
+- Com o catálogo reduzido apenas aos pacotes reais e o `basePath` injetado via `configure-pages`, todos os links de download `.kpack`, rotas `/mods` e endpoints do launcher apontam para artefatos e URLs reais do repositório. Quando novos mods da comunidade ou um bucket R2 próprio forem publicados, basta atualizar `site/public/mods-index.json` e as variáveis `R2_*`.

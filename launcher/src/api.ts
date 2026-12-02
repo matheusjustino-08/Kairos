@@ -93,7 +93,7 @@ export async function duplicateProfile(sourceName: string, newName: string): Pro
 
 export async function computeProfileHash(profile: ModProfile): Promise<string> {
   if (!isTauriRuntime()) {
-    return "2de58d97430c74db03c8f7d305e373704ad88778090b9daa17f698a634413d2f";
+    return "5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58";
   }
   return invoke<string>("compute_profile_hash", { profile });
 }
@@ -107,7 +107,7 @@ export async function listInstalledMods(): Promise<LocalModInfo[]> {
         version: "1.0.0",
         mod_type: "logic",
         path: "mods/base",
-        logic_blake3: "2de58d97430c74db03c8f7d305e373704ad88778090b9daa17f698a634413d2f",
+        logic_blake3: "5d04c4d62c5627e1adc7d06e3d69b29fa93b27d97ef1f96189f7d9ac32f79b58",
         valid: true,
       },
     ];

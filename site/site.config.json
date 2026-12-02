@@ -1,28 +1,7 @@
 {
   "project": "KAIROS",
   "githubUrl": "https://github.com/matheusjustino-08/Kairos",
-  "donations": {
-    "infraGoal": {
-      "currentUsd": 0,
-      "targetUsd": 85,
-      "currentBrl": 0,
-      "targetBrl": 480
-    },
-    "pix": {
-      "key": "pix@kairos-engine.org (CONFIGURE_SUA_CHAVE_PIX)",
-      "beneficiary": "KAIROS Engine — Infraestrutura"
-    },
-    "apoiase": {
-      "url": "https://apoia.se/kairos-engine",
-      "handle": "apoia.se/kairos-engine"
-    },
-    "kofi": {
-      "url": "https://ko-fi.com/kairosengine",
-      "handle": "ko-fi.com/kairosengine"
-    },
-    "githubSponsors": {
-      "url": "https://github.com/sponsors/matheusjustino-08",
-      "handle": "github.com/sponsors/matheusjustino-08"
-    }
-  }
+  "releasesUrl": "https://github.com/matheusjustino-08/Kairos/releases",
+  "issuesUrl": "https://github.com/matheusjustino-08/Kairos/issues",
+  "deployGuideUrl": "https://github.com/matheusjustino-08/Kairos/blob/main/docs/DEPLOY_FREE_GUIDE.md"
 }

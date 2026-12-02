@@ -427,8 +427,8 @@ mod tests {
             "URI JOIN ROOM: K9P4X2"
         );
         assert_eq!(
-            handle_kairos_uri("kairos://mod/swiss_noir_fx".into()).unwrap(),
-            "URI INSTALL MOD: swiss_noir_fx"
+            handle_kairos_uri("kairos://mod/template_fighter".into()).unwrap(),
+            "URI INSTALL MOD: template_fighter"
         );
         assert!(handle_kairos_uri("kairos://mod/../bad".into()).is_err());
 

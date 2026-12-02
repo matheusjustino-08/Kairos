@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { ModCatalogEntry } from "@/lib/modsCatalog";
+import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
 import { SUPPORTED_LOCALES } from "@/locales/types";
@@ -29,9 +30,10 @@ export function ModDetailClient({
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const hub = dict.modHub;
 
-  const hubHref =
-    localizedRoutePrefix || locale !== "en" ? `/${locale}/mods/` : "/mods/";
-  const homeHref = locale === "en" ? "/" : `/${locale}/`;
+  const hubHref = withBasePath(
+    localizedRoutePrefix || locale !== "en" ? `/${locale}/mods/` : "/mods/"
+  );
+  const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
   const isLogic = mod.modType === "logic";
 
   const copyValue = async (field: string, value: string) => {
@@ -111,7 +113,13 @@ export function ModDetailClient({
           </p>
 
           <div className="mt-8 flex flex-wrap gap-3">
-            <ScrambleButton label={hub.downloadKpack} href={mod.downloadUrl} variant="primary" />
+            <ScrambleButton
+              label={mod.id === "base" ? hub.viewSourceRepo : hub.downloadKpack}
+              href={withBasePath(mod.downloadUrl)}
+              target={mod.downloadUrl.startsWith("http") ? "_blank" : undefined}
+              rel={mod.downloadUrl.startsWith("http") ? "noreferrer" : undefined}
+              variant="primary"
+            />
             <ScrambleButton label={hub.openInLauncher} href={mod.launcherUri} />
             <ScrambleButton label={hub.backToHub} href={hubHref} />
           </div>

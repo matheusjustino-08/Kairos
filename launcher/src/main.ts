@@ -52,7 +52,7 @@ const state: LauncherState = {
   selectedProfileName: "default",
   profileHash: "----",
   installedMods: [],
-  hubIndexUrl: "https://kairos.gg/mods-index.json",
+  hubIndexUrl: "https://matheusjustino-08.github.io/Kairos/mods-index.json",
   hubMods: [],
   hubSearch: "",
   hubFilterType: "all",
@@ -518,7 +518,9 @@ function bindEvents(): void {
   });
 
   document.getElementById("btn-check-updates")?.addEventListener("click", async () => {
-    state.updateStatus = await checkUpdates("https://kairos.gg/releases/latest.json");
+    state.updateStatus = await checkUpdates(
+      "https://github.com/matheusjustino-08/Kairos/releases/latest/download/latest.json",
+    );
     render();
   });
 

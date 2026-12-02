@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { siteConfig } from "@/lib/siteConfig";
+import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { DevlogPost, SiteLocale } from "@/locales/types";
 import { SUPPORTED_LOCALES } from "@/locales/types";
@@ -24,8 +25,8 @@ const LOCALE_LABELS: Record<SiteLocale, string> = {
 function localizedRoute(locale: SiteLocale, subPath: string): string {
   const cleanSub = subPath.startsWith("/") ? subPath : `/${subPath}`;
   const withSlash = cleanSub.endsWith("/") ? cleanSub : `${cleanSub}/`;
-  if (locale === "en") return withSlash;
-  return `/${locale}${withSlash}`;
+  const route = locale === "en" ? withSlash : `/${locale}${withSlash}`;
+  return withBasePath(route);
 }
 
 export function KairosLandingClient({
@@ -39,7 +40,6 @@ export function KairosLandingClient({
     devlogsByLocale[initialLocale]?.[0]?.slug ?? null
   );
   const [readProgress, setReadProgress] = useState<number>(0);
-  const [pixCopied, setPixCopied] = useState<boolean>(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const dict = useMemo(() => getDictionary(locale), [locale]);
@@ -54,19 +54,6 @@ export function KairosLandingClient({
       dict.roadmap.phases[dict.roadmap.phases.length - 1],
     [dict.roadmap.phases, activePhaseId]
   );
-
-  const goalPct = useMemo(() => {
-    const goal = siteConfig.donations.infraGoal;
-    if (!goal.targetUsd) return 0;
-    return Math.min(100, Math.round((goal.currentUsd / goal.targetUsd) * 100));
-  }, []);
-
-  const donationOrder = useMemo<("pix" | "apoiase" | "kofi" | "sponsors")[]>(() => {
-    if (locale === "pt-BR") {
-      return ["pix", "apoiase", "kofi", "sponsors"];
-    }
-    return ["kofi", "sponsors", "pix", "apoiase"];
-  }, [locale]);
 
   useEffect(() => {
     setExpandedSlug((prev) => {
@@ -114,16 +101,6 @@ export function KairosLandingClient({
 
     return () => ctx.revert();
   }, []);
-
-  const handleCopyPix = async () => {
-    try {
-      await navigator.clipboard.writeText(siteConfig.donations.pix.key);
-      setPixCopied(true);
-      window.setTimeout(() => setPixCopied(false), 1800);
-    } catch {
-      setPixCopied(false);
-    }
-  };
 
   return (
     <div ref={rootRef} className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
@@ -175,8 +152,8 @@ export function KairosLandingClient({
             <a href="#devlog" className="hover:text-[#F4F3EF] transition-colors">
               {dict.nav.devlog}
             </a>
-            <a href="#donations" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.donations}
+            <a href="#infrastructure" className="hover:text-[#F4F3EF] transition-colors">
+              {dict.nav.infrastructure}
             </a>
           </nav>
 
@@ -262,7 +239,7 @@ export function KairosLandingClient({
                   target="_blank"
                   rel="noreferrer"
                 />
-                <ScrambleButton label={dict.hero.ctaDonate} href="#donations" />
+                <ScrambleButton label={dict.hero.ctaInfrastructure} href="#infrastructure" />
               </div>
             </div>
 
@@ -376,7 +353,7 @@ export function KairosLandingClient({
                     <span className="font-mono text-[10px] text-[#8A919E] truncate">
                       {ex.id}.kpack
                     </span>
-                    <ScrambleButton label={dict.openArena.downloadCta} href={ex.href} />
+                    <ScrambleButton label={dict.openArena.downloadCta} href={withBasePath(ex.href)} />
                   </div>
                 </div>
               ))}
@@ -746,211 +723,52 @@ export function KairosLandingClient({
           )}
         </section>
 
-        {/* 06 // INFRASTRUCTURE LEDGER & SUPPORT */}
-        <section id="donations" className="kairos-reveal-section px-5 sm:px-10 py-14 bg-[#090A0C]">
+        {/* 06 // INFRASTRUCTURE & REPOSITORY LINKS */}
+        <section id="infrastructure" className="kairos-reveal-section px-5 sm:px-10 py-14 bg-[#090A0C]">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#242832] pb-5">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {dict.donations.index} //
+                {dict.infrastructure.index} //
               </div>
               <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.2rem)] uppercase leading-[0.9] text-[#F4F3EF]">
-                {dict.donations.heading}
+                {dict.infrastructure.heading}
               </h2>
             </div>
-            <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.donations.sub}</p>
-          </div>
-
-          <div className="mb-8 border border-[#242832] bg-[#111318] p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 font-mono text-xs">
-              <div>
-                <div className="text-[#F4F3EF] font-bold uppercase tracking-[0.12em]">
-                  {dict.donations.goalTitle}
-                </div>
-                <div className="mt-1 text-[11px] text-[#8A919E]">{dict.donations.goalSubtitle}</div>
-              </div>
-              <div className="text-right tabular-nums">
-                <span className="font-display text-3xl text-[#18D26E]">
-                  {dict.donations.currentFormatted}
-                </span>{" "}
-                <span className="text-[#8A919E]">/ {dict.donations.targetFormatted}</span>{" "}
-                <span className="ml-2 border border-[#242832] bg-[#090A0C] px-2 py-0.5 text-[11px] text-[#F4F3EF]">
-                  {goalPct}%
-                </span>
-              </div>
-            </div>
-            <div className="mt-4 h-2.5 border border-[#242832] bg-[#090A0C]">
-              <div
-                className="h-full bg-[#18D26E] transition-all duration-300"
-                style={{ width: `${Math.max(2, goalPct)}%` }}
-              />
-            </div>
+            <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.infrastructure.sub}</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            {donationOrder.map((kind, idx) => {
-              const isHighlighted = idx < 2;
-              if (kind === "pix") {
-                return (
-                  <div
-                    key="pix"
-                    className={`border p-6 bg-[#111318] ${
-                      isHighlighted ? "border-[#18D26E]/60" : "border-[#242832]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display text-3xl uppercase text-[#F4F3EF]">
-                        {dict.donations.pix.title}
-                      </h3>
-                      {isHighlighted && (
-                        <span className="border border-[#18D26E] px-2 py-0.5 font-mono text-[10px] text-[#18D26E]">
-                          {dict.donations.priorityTag}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-2 text-sm text-[#A8AFBC]">{dict.donations.pix.desc}</p>
-
-                    <div className="mt-4 flex flex-col sm:flex-row gap-4 items-start">
-                      <div className="border border-[#242832] bg-[#F4F3EF] p-2 shrink-0">
-                        <svg viewBox="0 0 64 64" className="h-20 w-20" aria-label={dict.donations.pix.qrLabel}>
-                          <rect width="64" height="64" fill="#F4F3EF" />
-                          <rect x="6" y="6" width="18" height="18" stroke="#090A0C" strokeWidth="4" fill="none" />
-                          <rect x="12" y="12" width="6" height="6" fill="#090A0C" />
-                          <rect x="40" y="6" width="18" height="18" stroke="#090A0C" strokeWidth="4" fill="none" />
-                          <rect x="46" y="12" width="6" height="6" fill="#090A0C" />
-                          <rect x="6" y="40" width="18" height="18" stroke="#090A0C" strokeWidth="4" fill="none" />
-                          <rect x="12" y="46" width="6" height="6" fill="#090A0C" />
-                          <rect x="30" y="10" width="5" height="5" fill="#090A0C" />
-                          <rect x="30" y="22" width="6" height="12" fill="#090A0C" />
-                          <rect x="40" y="34" width="14" height="6" fill="#090A0C" />
-                          <rect x="32" y="42" width="8" height="14" fill="#090A0C" />
-                          <rect x="46" y="46" width="10" height="10" fill="#FF4F17" />
-                        </svg>
-                      </div>
-
-                      <div className="flex-1 space-y-2.5 w-full">
-                        <div className="font-mono text-[11px] text-[#8A919E]">
-                          {dict.donations.pix.beneficiaryLabel}:{" "}
-                          <span className="text-[#F4F3EF]">{siteConfig.donations.pix.beneficiary}</span>
-                        </div>
-                        <div className="border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF] break-all">
-                          {siteConfig.donations.pix.key}
-                        </div>
-                        <ScrambleButton
-                          label={pixCopied ? dict.donations.pix.copiedBtn : dict.donations.pix.copyBtn}
-                          variant={pixCopied ? "active" : "primary"}
-                          onClick={handleCopyPix}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              }
-
-              if (kind === "apoiase") {
-                return (
-                  <div
-                    key="apoiase"
-                    className={`border p-6 bg-[#111318] flex flex-col justify-between ${
-                      isHighlighted ? "border-[#18D26E]/60" : "border-[#242832]"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-3xl uppercase text-[#F4F3EF]">
-                          {dict.donations.apoiase.title}
-                        </h3>
-                        {isHighlighted && (
-                          <span className="border border-[#18D26E] px-2 py-0.5 font-mono text-[10px] text-[#18D26E]">
-                            {dict.donations.priorityTag}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-2 text-sm text-[#A8AFBC]">{dict.donations.apoiase.desc}</p>
-                      <div className="mt-3 font-mono text-xs text-[#8A919E]">
-                        {siteConfig.donations.apoiase.handle}
-                      </div>
-                    </div>
-                    <div className="mt-5">
-                      <ScrambleButton
-                        label={dict.donations.apoiase.cta}
-                        href={siteConfig.donations.apoiase.url}
-                        target="_blank"
-                        rel="noreferrer"
-                      />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (kind === "kofi") {
-                return (
-                  <div
-                    key="kofi"
-                    className={`border p-6 bg-[#111318] flex flex-col justify-between ${
-                      isHighlighted ? "border-[#FF4F17]/70" : "border-[#242832]"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-3xl uppercase text-[#F4F3EF]">
-                          {dict.donations.kofi.title}
-                        </h3>
-                        {isHighlighted && (
-                          <span className="border border-[#FF4F17] px-2 py-0.5 font-mono text-[10px] text-[#FF4F17]">
-                            {dict.donations.priorityTag}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-2 text-sm text-[#A8AFBC]">{dict.donations.kofi.desc}</p>
-                      <div className="mt-3 font-mono text-xs text-[#8A919E]">
-                        {siteConfig.donations.kofi.handle}
-                      </div>
-                    </div>
-                    <div className="mt-5">
-                      <ScrambleButton
-                        label={dict.donations.kofi.cta}
-                        href={siteConfig.donations.kofi.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        variant={isHighlighted ? "primary" : "secondary"}
-                      />
-                    </div>
-                  </div>
-                );
-              }
-
+            {dict.infrastructure.cards.map((card, idx) => {
+              const targetUrl = siteConfig[card.hrefKey];
               return (
-                <div
-                  key="sponsors"
-                  className={`border p-6 bg-[#111318] flex flex-col justify-between ${
-                    isHighlighted ? "border-[#FF4F17]/70" : "border-[#242832]"
+                <article
+                  key={card.code}
+                  className={`border p-6 bg-[#111318] flex flex-col justify-between gap-5 ${
+                    idx === 0 ? "border-[#FF4F17]/70" : "border-[#242832]"
                   }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display text-3xl uppercase text-[#F4F3EF]">
-                        {dict.donations.sponsors.title}
-                      </h3>
-                      {isHighlighted && (
-                        <span className="border border-[#FF4F17] px-2 py-0.5 font-mono text-[10px] text-[#FF4F17]">
-                          {dict.donations.priorityTag}
-                        </span>
-                      )}
+                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                      {card.code}
                     </div>
-                    <p className="mt-2 text-sm text-[#A8AFBC]">{dict.donations.sponsors.desc}</p>
-                    <div className="mt-3 font-mono text-xs text-[#8A919E]">
-                      {siteConfig.donations.githubSponsors.handle}
-                    </div>
+                    <h3 className="mt-2 font-display text-3xl uppercase leading-none text-[#F4F3EF]">
+                      {card.title}
+                    </h3>
+                    <p className="mt-3 text-sm leading-relaxed text-[#A8AFBC]">{card.desc}</p>
                   </div>
-                  <div className="mt-5">
+                  <div className="border-t border-[#242832] pt-4 flex items-center justify-between gap-3">
+                    <span className="font-mono text-[10px] text-[#8A919E] truncate">
+                      {targetUrl}
+                    </span>
                     <ScrambleButton
-                      label={dict.donations.sponsors.cta}
-                      href={siteConfig.donations.githubSponsors.url}
+                      label={card.cta}
+                      href={targetUrl}
                       target="_blank"
                       rel="noreferrer"
+                      variant={idx === 0 ? "primary" : "secondary"}
                     />
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>

@@ -23,7 +23,7 @@ interface SimSnapshot {
   stamina: number;
   guardGauge: number;
   lockDeg: number;
-  hashHex: string;
+  i48f16Pos: string;
   history: PhaseKey[];
 }
 
@@ -46,16 +46,10 @@ function phaseColor(key: PhaseKey): string {
   }
 }
 
-function pseudoBlake3(frame: number, p1x: number, p1z: number, guard: number): string {
-  let h = (0x811c9dc5 ^ frame) >>> 0;
+function formatI48F16Pos(p1x: number, p1z: number): string {
   const qx = Math.round(p1x * 65536);
   const qz = Math.round(p1z * 65536);
-  h = Math.imul(h ^ qx, 0x01000193) >>> 0;
-  h = Math.imul(h ^ qz, 0x01000193) >>> 0;
-  h = Math.imul(h ^ guard, 0x01000193) >>> 0;
-  const hexA = h.toString(16).padStart(8, "0");
-  const hexB = ((h ^ 0x9e3779b9) >>> 0).toString(16).padStart(8, "0");
-  return `${hexA}${hexB}`;
+  return `${qx}, ${qz}`;
 }
 
 export function ArenaTelemetryHero({ labels }: ArenaTelemetryHeroProps) {
@@ -86,7 +80,7 @@ export function ArenaTelemetryHero({ labels }: ArenaTelemetryHeroProps) {
     stamina: 1000,
     guardGauge: 500,
     lockDeg: -14,
-    hashHex: "f82ddcb8c6d178b7",
+    i48f16Pos: formatI48F16Pos(-0.34, 0.08),
     history: Array<PhaseKey>(48).fill("phaseIdle"),
   });
 
@@ -204,7 +198,7 @@ export function ArenaTelemetryHero({ labels }: ArenaTelemetryHeroProps) {
           stamina: s.stamina,
           guardGauge: s.guard,
           lockDeg,
-          hashHex: pseudoBlake3(s.frame, s.p1x, s.p1z, s.guard),
+          i48f16Pos: formatI48F16Pos(s.p1x, s.p1z),
           history: s.history,
         });
       }
@@ -458,7 +452,7 @@ export function ArenaTelemetryHero({ labels }: ArenaTelemetryHeroProps) {
         </div>
         <div className="px-3 py-2.5">
           <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A919E]">{labels.metricHash}</div>
-          <div className="text-[#8A919E] truncate">{telemetry.hashHex.slice(0, 14)}…</div>
+          <div className="text-[#8A919E] tabular-nums truncate">{telemetry.i48f16Pos}</div>
         </div>
       </div>
 
