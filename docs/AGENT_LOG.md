@@ -403,3 +403,40 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 1. **Decodificação integral de BGM em memória vs. *Streaming*:** `AudioEngine::load_pack_audio` decodifica todas as faixas `.ogg` listadas em `soundtrack.toml` para `Vec<f32>` em `44.1 kHz` na troca de pack/luta. Para trilhas curtas (1–2 min) o uso de RAM é baixo (~10–20 MB), mas se um modpack adicionar dezenas de temas de 5+ minutos por personagem, será necessário migrar `BgmLayer` para *ring-buffer streaming* em thread separada.
 2. **Semeação do Modo Torneio:** O `TournamentState::generate` preenche chaves 4/8 ciclando automaticamente pelos lutadores instalados (excelente para o Core Pack de 2 lutadores), mas quando a comunidade instalar 10+ personagens, valerá adicionar seleção manual/arrastável de *slots* na tela `TournamentSetup`.
 3. **Cold-Start no Signaling Gratuito (`R$ 0`):** Tanto Render Free quanto Fly Scale-to-Zero hibernam o processo ociosamente (`~15–40s` no Render, `~2–4s` no Fly). Antes de lançar torneios públicos grandes, recomenda-se adicionar uma barra de estado *"Acordando servidor de sinalização..."* com retentativa exponencial no painel `F4` ou rodar na Oracle Cloud Always Free caso deseje latência zero de conexão inicial.
+
+
+---
+
+## [2026-12-01] — Prompt 15: Redesign Visual Radical, Tipografia Autoral Unificada & Reconstrução Cinematográfica
+
+### 1. O que foi feito
+
+1. **Sistema Tipográfico Unificado & Estática TTF (`assets/fonts/`, `site/public/fonts/`, `launcher/public/fonts/`, `tools/package_release.*`):**
+   - Substituídas fontes genéricas/sistema pelas famílias autorais **Big Shoulders Display** (`Black` / `ExtraBold`, display editorial), **Chakra Petch** (`SemiBold` / `Medium`, UI) e **JetBrains Mono** (`Medium` / `Bold`, telemetria, frames e hashes BLAKE3), sob licença SIL OFL 1.1 registrada em `assets/fonts/OFL-CREDITS.md`.
+   - Atualizados `tools/package_release.ps1` e `tools/package_release.sh` para incluir `assets/` no pacote portátil distribuído.
+2. **Menus do Jogo em 3D Vivo, Fontes Embutidas & HUD Autoral (`kairos-render`, `kairos-app`, `locales/`, commit `d4dad08`):**
+   - `crates/kairos-render/src/lib.rs`: adicionado `visual_idle_clock: f32` ao `WireframeRenderer` para animar as poses *idle* de Kuro e Kaze na cena de fundo já no frame 0, sem tocar no `GameState`.
+   - `crates/kairos-app/src/ui_theme.rs`: fontes `.ttf` estáticas embutidas via `include_bytes!` (com override opcional em `assets/fonts/`) e registradas em `egui::FontDefinitions` (`kairos_display`, `Proportional` = Chakra Petch, `Monospace`/`kairos_mono` = JetBrains Mono).
+   - `crates/kairos-app/src/ui_widgets.rs` e `ui_screens.rs`: substituído o fundo chapado por gradiente direcional interpolado por vértice (`egui::Mesh`) preservando a arena 3D à direita, navegação lateral sem caixa (`+12px` deslizante + barra `#FF4F17` + *wipe* chanfrado), cartão **Mode Dossier** (`menu.sys_line` e `menu.desc_0..9` em `en`/`pt-BR`/`es`), pan dinâmico P1/P2 em `CharacterSelect`, conectores ortogonais no chaveamento de Torneio e flag `--gui-smoke-frames <N>` em `main.rs`.
+3. **Site Editorial Pôster & Mod Hub (`site/`, commit `f1bf8b6`):**
+   - `layout.tsx` e `globals.css`: carregados os `.ttf` locais via `next/font/local` (`--font-display`, `--font-sans`, `--font-mono`), clip-paths chanfrados e botões com *wipe* cinético (`cubic-bezier(0.16, 1, 0.3, 1)`).
+   - `ArenaTelemetryHero.tsx`: instrumento octogonal calibrado com faixa viva de 48 células mostrando fases (`Idle`, `Startup`, `Active`, `Hitstop`, `Recovery`, `Dash`, `Rollback`) a 60 Hz.
+   - `KairosLandingClient.tsx`, `ModHubClient.tsx` e `ModDetailClient.tsx`: reconstruídos com composição assimétrica editorial, índice interativo de pilares (`01`–`03`), faixa perfurada de `.kpack`, manifesto com índice sticky, cards de lutadores 50/50, leitor de devlog e Mod Hub/Detalhe editorial.
+4. **Desktop Launcher Tauri v2 (`launcher/`, commit `b874289`):**
+   - `launcher/src/styles.css`, `i18n.ts` e `main.ts`: reconstruídos com `@font-face` locais, barra lateral fixa de `74px` com ícones SVG minimalistas (`PLAY`, `MODS`, `IMPORT`, `CONFIG`), palco **Active Profile Hero** com cópia direta de `BLAKE3` (`#btn-copy-hash`) e botão `PLAY` chanfrado com *wipe* horizontal, cards táteis de pilha `ModVfs` substituindo a antiga tabela HTML, transições de aba de `180ms` e barra de progresso linear de `2px`.
+
+### 2. Resultados medidos
+
+- **Workspace Rust (`cargo test -j 2 --workspace`):** **128 testes passaram, 0 falhas, 0 ignorados, 0 warnings**.
+- **Launcher Backend (`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`):** **2/2 testes passaram, 0 falhas, 0 warnings**.
+- **Smoke Test Gráfico (`cargo run -j 2 -p kairos-app -- --gui-smoke-frames 24`):** ciclo completo (`MainMenu` -> `CharacterSelect` -> `TournamentSetup` -> `InMatch`) em `wgpu` com saída `KAIROS GUI SMOKE OK` (código `0`).
+- **Determinismo headless (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lang pt-BR`):** `frames=1200, check_distance=4, rollbacks=1195, unique_events=121, blake3=f82ddcb8c6d178b72b6d3325cdb4927dc080874e5ac0604bfa1aae491f94c99b` (inalterado bit a bit).
+- **Site Next.js (`npm --prefix site run typecheck && npm --prefix site run build`):** `tsc --noEmit` limpo e **38/38 rotas estáticas SSG** geradas sem erros.
+- **Launcher Web (`npm --prefix launcher run build`):** `tsc --noEmit && vite build` concluído em `360ms` (`dist/assets/index-xa7eQa3R.css` `10.84 kB`, `dist/assets/index-D1j6Omi_.js` `30.13 kB`).
+- **Auditorias estáticas:** zero usos executáveis de `f32`/`f64`/`HashMap`/`HashSet`/`std::time` em `kairos-math` e `kairos-sim`; zero ocorrências de termos proibidos (`MUGEN`, `Space Grotesk`, `Roboto`, `Poppins`, `Open Sans`, `rounded-full`) nos códigos-fonte reconstruídos.
+
+### 3. Opinião técnica honesta & Dívidas residuais
+
+1. **Overdraws residuais em painéis `F3`/`F4`:** Os overlays modais de Replay (`F3`) e Lobby Online/Arcade (`F4`) ainda usam `egui::Window` utilitário dentro de partida/menu em vez de painéis em tela cheia no padrão pôster de `ui_screens.rs`.
+2. **Pacote `@fontsource/space-grotesk` no `site/package.json`:** A importação CSS de `Space Grotesk` foi removida de `site/src/app/globals.css`, porém a entrada continua declarada em `site/package.json` sem uso em runtime; pode ser limpa em um futuro prune de dependências (`npm uninstall`).
+3. **Captura de Screenshots Automatizada no CI:** O `--gui-smoke-frames` valida compilação de shaders, upload de atlas de fontes e zero *panics* por 24 frames reais de GPU, mas ainda não exporta *framebuffer PNG* para regressão visual automatizada por pixel em PRs.
