@@ -42,6 +42,7 @@ interface LauncherState {
   uriInput: string;
   statusLine: string;
   updateStatus: UpdateStatus | null;
+  hashCopied: boolean;
 }
 
 const state: LauncherState = {
@@ -64,6 +65,7 @@ const state: LauncherState = {
   uriInput: "kairos://join/K9P4X2",
   statusLine: "READY",
   updateStatus: null,
+  hashCopied: false,
 };
 
 function esc(value: string): string {
@@ -101,6 +103,19 @@ async function reloadAll(): Promise<void> {
   render();
 }
 
+function railSvg(tab: TabId): string {
+  switch (tab) {
+    case "profiles":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`;
+    case "modHub":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 21,8 12,13 3,8"/><polyline points="3,13 12,18 21,13"/><polyline points="3,17 12,22 21,17"/></svg>`;
+    case "importFighter":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><polyline points="7 8 12 3 17 8"/><path d="M4 17v3h16v-3"/></svg>`;
+    case "protocol":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 7 10 12 4 17"/><line x1="12" y1="17" x2="20" y2="17"/></svg>`;
+  }
+}
+
 function render(): void {
   const app = document.getElementById("app");
   if (!app) return;
@@ -114,46 +129,78 @@ function render(): void {
         ? `${d.labels.updateAvailable}: v${state.updateStatus.latest_version ?? ""}`
         : `${d.labels.updateUpToDate} (v${state.updateStatus.current_version})`;
 
+  const currentTabTitle =
+    state.activeTab === "profiles"
+      ? d.tabs.profiles
+      : state.activeTab === "modHub"
+        ? d.tabs.modHub
+        : state.activeTab === "importFighter"
+          ? d.tabs.importFighter
+          : d.tabs.protocol;
+
   app.innerHTML = `
     <div class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark">KAIROS // v1.0</span>
-          <span class="brand-title">${esc(d.brandSub)}</span>
+      <aside class="rail">
+        <div class="rail-brand">
+          <div class="rail-k">K</div>
+          <div class="rail-ver">v1.0</div>
         </div>
-        <div class="top-actions">
-          <label class="muted mono" for="locale-select">${esc(d.labels.language)}</label>
-          <select id="locale-select" class="select mono">
+
+        <nav class="rail-nav" aria-label="Launcher Navigation">
+          <button class="rail-btn ${state.activeTab === "profiles" ? "active" : ""}" data-tab="profiles" title="${esc(d.tabs.profiles)}">
+            ${railSvg("profiles")}
+            <span>${esc(d.rail.play)}</span>
+          </button>
+          <button class="rail-btn ${state.activeTab === "modHub" ? "active" : ""}" data-tab="modHub" title="${esc(d.tabs.modHub)}">
+            ${railSvg("modHub")}
+            <span>${esc(d.rail.mods)}</span>
+          </button>
+          <button class="rail-btn ${state.activeTab === "importFighter" ? "active" : ""}" data-tab="importFighter" title="${esc(d.tabs.importFighter)}">
+            ${railSvg("importFighter")}
+            <span>${esc(d.rail.import)}</span>
+          </button>
+          <button class="rail-btn ${state.activeTab === "protocol" ? "active" : ""}" data-tab="protocol" title="${esc(d.tabs.protocol)}">
+            ${railSvg("protocol")}
+            <span>${esc(d.rail.config)}</span>
+          </button>
+        </nav>
+
+        <div class="rail-foot">
+          <select id="locale-select" class="rail-locale" aria-label="${esc(d.labels.language)}">
             <option value="en" ${state.locale === "en" ? "selected" : ""}>EN</option>
-            <option value="pt-BR" ${state.locale === "pt-BR" ? "selected" : ""}>PT-BR</option>
+            <option value="pt-BR" ${state.locale === "pt-BR" ? "selected" : ""}>PT</option>
             <option value="es" ${state.locale === "es" ? "selected" : ""}>ES</option>
           </select>
-          <button id="btn-play" class="btn btn-primary btn-play">${esc(d.actions.play)}</button>
         </div>
-      </header>
+      </aside>
 
-      <nav class="navstrip">
-        <div class="tabs">
-          <button class="tab-btn ${state.activeTab === "profiles" ? "active" : ""}" data-tab="profiles">${esc(d.tabs.profiles)}</button>
-          <button class="tab-btn ${state.activeTab === "modHub" ? "active" : ""}" data-tab="modHub">${esc(d.tabs.modHub)}</button>
-          <button class="tab-btn ${state.activeTab === "importFighter" ? "active" : ""}" data-tab="importFighter">${esc(d.tabs.importFighter)}</button>
-          <button class="tab-btn ${state.activeTab === "protocol" ? "active" : ""}" data-tab="protocol">${esc(d.tabs.protocol)}</button>
-        </div>
-        <div class="updater-pill mono">
-          <span>${esc(updaterText)}</span>
-          <button id="btn-check-updates" class="btn">${esc(d.actions.checkUpdates)}</button>
-        </div>
-      </nav>
+      <main class="stage">
+        <header class="stage-header">
+          <div>
+            <div class="stage-eyebrow">${esc(d.brandSub)}</div>
+            <h1 class="stage-title">${esc(currentTabTitle)}</h1>
+          </div>
+          <div class="toolbar-row">
+            <span class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(updaterText)}</span>
+            <button id="btn-check-updates" class="btn">${esc(d.actions.checkUpdates)}</button>
+            ${
+              state.activeTab !== "profiles"
+                ? `<button id="btn-play" class="btn btn-primary">${esc(d.actions.play)}</button>`
+                : ""
+            }
+          </div>
+        </header>
 
-      <main class="workspace">
-        ${state.activeTab === "profiles" ? renderProfilesTab(prof) : ""}
-        ${state.activeTab === "modHub" ? renderModHubTab() : ""}
-        ${state.activeTab === "importFighter" ? renderImportTab() : ""}
-        ${state.activeTab === "protocol" ? renderProtocolTab() : ""}
+        <div class="tab-panel">
+          ${state.activeTab === "profiles" ? renderProfilesTab(prof) : ""}
+          ${state.activeTab === "modHub" ? renderModHubTab() : ""}
+          ${state.activeTab === "importFighter" ? renderImportTab() : ""}
+          ${state.activeTab === "protocol" ? renderProtocolTab() : ""}
+        </div>
       </main>
 
-      <footer class="statusbar mono">
-        <span>${esc(state.statusLine)}</span>
+      <footer class="status-bar">
+        <span>STATUS // ${esc(state.statusLine)}</span>
         <span>${isTauriRuntime() ? "TAURI NATIVE RUNTIME" : esc(d.labels.previewMode)}</span>
       </footer>
     </div>
@@ -168,103 +215,112 @@ function renderProfilesTab(prof: ModProfile): string {
   const sortedMods = [...prof.mods].sort(
     (a, b) => a.priority - b.priority || a.mod_id.localeCompare(b.mod_id),
   );
+  const enabledCount = sortedMods.filter((m) => m.enabled).length;
   const availableToAdd = state.installedMods.filter(
     (m) => !prof.mods.some((e) => e.mod_id === m.mod_id),
   );
 
   return `
-    <div class="grid-2">
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">${esc(d.labels.profilesTitle)}</span>
-          <div class="row">
+    <section class="hero-deck">
+      <div>
+        <div class="hero-meta-row">
+          <span>${esc(d.labels.activeProfile)} // ${enabledCount}/${sortedMods.length} ${esc(d.hero.activeLayers)}</span>
+        </div>
+        <h2 class="hero-profile-name">${esc(prof.name)}</h2>
+        <div class="hero-hash-bar">
+          <span style="color:var(--muted)">${esc(d.labels.logicBlake3)}:</span>
+          <span class="hero-hash-value">${esc(state.profileHash)}</span>
+          <button id="btn-copy-hash" class="btn">${state.hashCopied ? esc(d.hero.copiedHash) : esc(d.hero.copyHash)}</button>
+        </div>
+      </div>
+
+      <div class="hero-actions">
+        <button id="btn-play" class="btn-play">${esc(d.actions.play)}</button>
+        <div class="toolbar-row">
+          <button id="btn-save-profile" class="btn">${esc(d.actions.save)}</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid-two">
+      <section class="card">
+        <div class="card-header">
+          <span>${esc(d.labels.profilesTitle)}</span>
+          <div class="toolbar-row">
             <button id="btn-new-profile" class="btn">${esc(d.actions.newProfile)}</button>
             <button id="btn-refresh-all" class="btn">${esc(d.actions.refresh)}</button>
           </div>
         </div>
-        <div class="panel-body">
+
+        <div>
           ${state.profiles
             .map(
               (p) => `
-              <div class="profile-item ${p.name === prof.name ? "active" : ""}" data-profile="${esc(p.name)}">
-                <span class="mono">${esc(p.name)}</span>
-                <span class="badge">${p.mods.filter((m) => m.enabled).length}</span>
-              </div>`,
+              <button class="profile-item ${p.name === prof.name ? "selected" : ""}" data-profile="${esc(p.name)}">
+                <span>${esc(p.name)}</span>
+                <span class="tag-badge">${p.mods.filter((m) => m.enabled).length}</span>
+              </button>`,
             )
             .join("")}
-          <div class="row-wrap">
-            <button id="btn-dup-profile" class="btn">${esc(d.actions.duplicate)}</button>
-            <button id="btn-ren-profile" class="btn">${esc(d.actions.rename)}</button>
-            <button id="btn-del-profile" class="btn btn-danger" ${prof.name === "default" ? "disabled" : ""}>${esc(d.actions.delete)}</button>
-          </div>
+        </div>
+
+        <div class="toolbar-row" style="margin-top:12px">
+          <button id="btn-dup-profile" class="btn">${esc(d.actions.duplicate)}</button>
+          <button id="btn-ren-profile" class="btn">${esc(d.actions.rename)}</button>
+          <button id="btn-del-profile" class="btn btn-danger" ${prof.name === "default" ? "disabled" : ""}>${esc(d.actions.delete)}</button>
         </div>
       </section>
 
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">${esc(d.labels.activeProfile)}: ${esc(prof.name)}</span>
-          <button id="btn-save-profile" class="btn btn-primary">${esc(d.actions.save)}</button>
+      <section class="card">
+        <div class="card-header">
+          <span>${esc(d.hero.vfsTitle)}</span>
+          <span>${esc(d.labels.modOrder)}</span>
         </div>
-        <div class="panel-body">
-          <div class="hash-box">
-            <div>
-              <div class="hash-label">${esc(d.labels.logicBlake3)}</div>
-              <div class="hash-val mono">${esc(state.profileHash)}</div>
-            </div>
-          </div>
 
-          <div class="panel-title">${esc(d.labels.modOrder)}</div>
-          ${
-            sortedMods.length === 0
-              ? `<p class="muted">${esc(d.labels.noModsInProfile)}</p>`
-              : `
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>${esc(d.labels.priority)}</th>
-                  <th>${esc(d.labels.modId)}</th>
-                  <th>${esc(d.labels.modType)}</th>
-                  <th>${esc(d.labels.status)}</th>
-                  <th>${esc(d.labels.controlsCol)}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${sortedMods
-                  .map((entry, idx) => {
-                    const meta = installedIds.get(entry.mod_id);
-                    const cls = meta?.mod_type ?? "logic";
-                    const clsBadge =
-                      cls === "cosmetic"
-                        ? `<span class="badge badge-cosmetic">${esc(d.labels.cosmeticBadge)}</span>`
-                        : `<span class="badge badge-logic">${esc(d.labels.logicBadge)}</span>`;
-                    return `
-                    <tr class="${state.lastReorderedModId === entry.mod_id ? "row-flash" : ""}">
-                      <td class="mono">${entry.priority}</td>
-                      <td class="mono">${esc(entry.mod_id)}<div class="muted">${esc(entry.path)}</div></td>
-                      <td>${clsBadge}</td>
-                      <td>
-                        <button class="btn" data-toggle-mod="${esc(entry.mod_id)}">
-                          ${entry.enabled ? esc(d.actions.disable) : esc(d.actions.enable)}
-                        </button>
-                      </td>
-                      <td>
-                        <div class="row">
-                          <button class="btn" data-move-up="${esc(entry.mod_id)}" ${idx === 0 ? "disabled" : ""}>${esc(d.actions.moveUp)}</button>
-                          <button class="btn" data-move-down="${esc(entry.mod_id)}" ${idx === sortedMods.length - 1 ? "disabled" : ""}>${esc(d.actions.moveDown)}</button>
-                        </div>
-                      </td>
-                    </tr>`;
-                  })
-                  .join("")}
-              </tbody>
-            </table>`
-          }
+        ${
+          sortedMods.length === 0
+            ? `<p class="muted">${esc(d.labels.noModsInProfile)}</p>`
+            : `
+          <div class="vfs-stack">
+            ${sortedMods
+              .map((entry, idx) => {
+                const meta = installedIds.get(entry.mod_id);
+                const cls = meta?.mod_type ?? "logic";
+                const clsBadge =
+                  cls === "cosmetic"
+                    ? `<span class="tag-badge tag-cosmetic">${esc(d.labels.cosmeticBadge)}</span>`
+                    : `<span class="tag-badge tag-logic">${esc(d.labels.logicBadge)}</span>`;
+                const ord = String(entry.priority + 1).padStart(2, "0");
+                return `
+                <article class="vfs-card ${state.lastReorderedModId === entry.mod_id ? "flash-reorder" : ""}">
+                  <div class="vfs-priority">${ord}</div>
+                  <div>
+                    <div class="vfs-title">${esc(entry.mod_id)}</div>
+                    <div class="vfs-path">${esc(entry.path)}</div>
+                  </div>
+                  <div class="toolbar-row">
+                    ${clsBadge}
+                    <button class="vfs-switch ${entry.enabled ? "on" : ""}" data-toggle-mod="${esc(entry.mod_id)}">
+                      <span class="vfs-switch-dot"></span>
+                      <span>${entry.enabled ? esc(d.actions.disable) : esc(d.actions.enable)}</span>
+                    </button>
+                  </div>
+                  <div class="toolbar-row">
+                    <button class="btn" data-move-up="${esc(entry.mod_id)}" ${idx === 0 ? "disabled" : ""}>${esc(d.actions.moveUp)}</button>
+                    <button class="btn" data-move-down="${esc(entry.mod_id)}" ${idx === sortedMods.length - 1 ? "disabled" : ""}>${esc(d.actions.moveDown)}</button>
+                  </div>
+                </article>`;
+              })
+              .join("")}
+          </div>`
+        }
 
-          ${
-            availableToAdd.length > 0
-              ? `
-            <div class="row">
-              <span class="panel-title">${esc(d.labels.installedModsTitle)}</span>
+        ${
+          availableToAdd.length > 0
+            ? `
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hairline)">
+            <div class="form-label">${esc(d.labels.installedModsTitle)}</div>
+            <div class="toolbar-row">
               ${availableToAdd
                 .map(
                   (m) => `
@@ -273,10 +329,10 @@ function renderProfilesTab(prof: ModProfile): string {
                   </button>`,
                 )
                 .join("")}
-            </div>`
-              : ""
-          }
-        </div>
+            </div>
+          </div>`
+            : ""
+        }
       </section>
     </div>
   `;
@@ -299,77 +355,77 @@ function renderModHubTab(): string {
   });
 
   return `
-    <div class="panel">
-      <div class="panel-head">
-        <span class="panel-title">${esc(d.tabs.modHub)}</span>
+    <div class="hub-banner">
+      <div>
+        <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent);letter-spacing:0.14em">${esc(d.labels.examplesBannerTitle)}</div>
+        <div class="muted" style="margin-top:2px">${esc(d.labels.examplesBannerHint)}</div>
+      </div>
+      <div class="toolbar-row">
+        <button class="btn" data-quick-cat="bgm">${esc(d.labels.catBgm)}</button>
+        <button class="btn" data-quick-cat="sfx_vfx">${esc(d.labels.catSfxVfx)}</button>
+        <button class="btn" data-quick-cat="all">${esc(d.labels.allCategories)}</button>
+      </div>
+    </div>
+
+    <section class="card" style="margin-bottom:14px">
+      <div class="toolbar-row">
+        <input id="hub-url-input" class="input-field" style="flex:1;min-width:200px" value="${esc(state.hubIndexUrl)}" placeholder="${esc(d.labels.hubIndexUrl)}" />
+        <input id="hub-search-input" class="input-field" style="flex:1;min-width:200px" value="${esc(state.hubSearch)}" placeholder="${esc(d.labels.searchMods)}" />
+        <select id="hub-cat-select" class="select-field">
+          <option value="all" ${state.hubFilterCategory === "all" ? "selected" : ""}>${esc(d.labels.allCategories)}</option>
+          <option value="fighter" ${state.hubFilterCategory === "fighter" ? "selected" : ""}>${esc(d.labels.catFighter)}</option>
+          <option value="arena" ${state.hubFilterCategory === "arena" ? "selected" : ""}>${esc(d.labels.catArena)}</option>
+          <option value="bgm" ${state.hubFilterCategory === "bgm" ? "selected" : ""}>${esc(d.labels.catBgm)}</option>
+          <option value="sfx_vfx" ${state.hubFilterCategory === "sfx_vfx" ? "selected" : ""}>${esc(d.labels.catSfxVfx)}</option>
+        </select>
+        <select id="hub-type-select" class="select-field">
+          <option value="all" ${state.hubFilterType === "all" ? "selected" : ""}>${esc(d.labels.allTypes)}</option>
+          <option value="logic" ${state.hubFilterType === "logic" ? "selected" : ""}>${esc(d.labels.logicBadge)}</option>
+          <option value="cosmetic" ${state.hubFilterType === "cosmetic" ? "selected" : ""}>${esc(d.labels.cosmeticBadge)}</option>
+        </select>
         <button id="btn-fetch-hub" class="btn btn-primary">${esc(d.actions.refresh)}</button>
       </div>
-      <div class="panel-body">
-        <div class="examples-banner">
-          <div>
-            <div class="panel-title">${esc(d.labels.examplesBannerTitle)}</div>
-            <div class="muted">${esc(d.labels.examplesBannerHint)}</div>
-          </div>
-          <div class="row">
-            <button class="btn" data-quick-cat="bgm">${esc(d.labels.catBgm)}</button>
-            <button class="btn" data-quick-cat="sfx_vfx">${esc(d.labels.catSfxVfx)}</button>
-            <button class="btn" data-quick-cat="all">${esc(d.labels.allCategories)}</button>
-          </div>
-        </div>
+    </section>
 
-        <div class="row-wrap">
-          <input id="hub-url-input" class="input grow mono" value="${esc(state.hubIndexUrl)}" placeholder="${esc(d.labels.hubIndexUrl)}" />
-          <input id="hub-search-input" class="input grow" value="${esc(state.hubSearch)}" placeholder="${esc(d.labels.searchMods)}" />
-          <select id="hub-cat-select" class="select">
-            <option value="all" ${state.hubFilterCategory === "all" ? "selected" : ""}>${esc(d.labels.allCategories)}</option>
-            <option value="fighter" ${state.hubFilterCategory === "fighter" ? "selected" : ""}>${esc(d.labels.catFighter)}</option>
-            <option value="arena" ${state.hubFilterCategory === "arena" ? "selected" : ""}>${esc(d.labels.catArena)}</option>
-            <option value="bgm" ${state.hubFilterCategory === "bgm" ? "selected" : ""}>${esc(d.labels.catBgm)}</option>
-            <option value="sfx_vfx" ${state.hubFilterCategory === "sfx_vfx" ? "selected" : ""}>${esc(d.labels.catSfxVfx)}</option>
-          </select>
-          <select id="hub-type-select" class="select">
-            <option value="all" ${state.hubFilterType === "all" ? "selected" : ""}>${esc(d.labels.allTypes)}</option>
-            <option value="logic" ${state.hubFilterType === "logic" ? "selected" : ""}>${esc(d.labels.logicBadge)}</option>
-            <option value="cosmetic" ${state.hubFilterType === "cosmetic" ? "selected" : ""}>${esc(d.labels.cosmeticBadge)}</option>
-          </select>
-        </div>
+    <div class="hub-grid">
+      ${filtered
+        .map((m) => {
+          const isInstalled = installedIds.has(m.id);
+          const isBusy = state.installingModId === m.id;
+          const summary = m.summary[state.locale] ?? m.summary.en ?? "";
+          return `
+          <article class="hub-card">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <div>
+                  <div class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(m.id)} // v${esc(m.version)} // ${esc(m.sizeLabel)}</div>
+                  <h3 class="hub-card-title">${esc(m.name)}</h3>
+                </div>
+                <span class="tag-badge ${m.modType === "cosmetic" ? "tag-cosmetic" : "tag-logic"}">
+                  ${m.modType === "cosmetic" ? esc(d.labels.cosmeticBadge) : esc(d.labels.logicBadge)}
+                </span>
+              </div>
+              <p class="hub-card-summary">${esc(summary)}</p>
+            </div>
 
-        <div class="cards-grid">
-          ${filtered
-            .map((m) => {
-              const isInstalled = installedIds.has(m.id);
-              const isBusy = state.installingModId === m.id;
-              const summary = m.summary[state.locale] ?? m.summary.en ?? "";
-              return `
-              <article class="mod-card">
-                <div class="mod-card-head">
-                  <div>
-                    <div class="panel-title">${esc(m.name)}</div>
-                    <div class="mono muted">${esc(m.id)} · v${esc(m.version)} · ${esc(m.sizeLabel)}</div>
-                  </div>
-                  <span class="badge ${m.modType === "cosmetic" ? "badge-cosmetic" : "badge-logic"}">
-                    ${m.modType === "cosmetic" ? esc(d.labels.cosmeticBadge) : esc(d.labels.logicBadge)}
-                  </span>
-                </div>
-                <p class="muted">${esc(summary)}</p>
-                <div class="hash-val mono muted">BLAKE3 ${esc(m.blake3LogicHash.slice(0, 20))}...</div>
-                ${isBusy ? `<div class="progress-track"><div class="progress-bar-indeterminate"></div></div>` : ""}
-                <div class="row">
-                  <button
-                    class="btn ${isInstalled ? "" : "btn-primary"}"
-                    data-install-mod="${esc(m.id)}"
-                    data-install-url="${esc(m.downloadUrl)}"
-                    data-install-hash="${esc(m.blake3LogicHash)}"
-                    ${isBusy ? "disabled" : ""}
-                  >
-                    ${isBusy ? esc(d.actions.installing) : isInstalled ? esc(d.actions.installed) : esc(d.actions.install)}
-                  </button>
-                </div>
-              </article>`;
-            })
-            .join("")}
-        </div>
-      </div>
+            <div>
+              <div class="muted" style="font-family:var(--font-mono);font-size:10px;margin-bottom:8px">BLAKE3 // ${esc(m.blake3LogicHash.slice(0, 22))}…</div>
+              ${isBusy ? `<div class="progress-track-2px"><div class="progress-fill-2px"></div></div>` : ""}
+              <div class="toolbar-row" style="margin-top:8px">
+                <button
+                  class="btn ${isInstalled ? "" : "btn-primary"}"
+                  data-install-mod="${esc(m.id)}"
+                  data-install-url="${esc(m.downloadUrl)}"
+                  data-install-hash="${esc(m.blake3LogicHash)}"
+                  ${isBusy ? "disabled" : ""}
+                >
+                  ${isBusy ? esc(d.actions.installing) : isInstalled ? esc(d.actions.installed) : esc(d.actions.install)}
+                </button>
+              </div>
+            </div>
+          </article>`;
+        })
+        .join("")}
     </div>
   `;
 }
@@ -377,46 +433,46 @@ function renderModHubTab(): string {
 function renderImportTab(): string {
   const d = getDict(state.locale);
   return `
-    <div class="panel">
-      <div class="panel-head">
-        <span class="panel-title">${esc(d.labels.importTitle)}</span>
+    <section class="card">
+      <div class="card-header">
+        <span>${esc(d.labels.importTitle)}</span>
       </div>
-      <div class="panel-body">
-        <p class="muted">${esc(d.labels.importHint)}</p>
-        <div class="form-grid">
-          <label class="panel-title" for="import-glb">${esc(d.labels.glbPath)}</label>
-          <input id="import-glb" class="input mono" value="${esc(state.importGlbPath)}" />
-
-          <label class="panel-title" for="import-id">${esc(d.labels.fighterId)}</label>
-          <input id="import-id" class="input mono" value="${esc(state.importFighterId)}" />
-
-          <label class="panel-title" for="import-out">${esc(d.labels.outputDir)}</label>
-          <input id="import-out" class="input mono" value="${esc(state.importOutputDir)}" />
+      <p class="muted" style="margin-top:0">${esc(d.labels.importHint)}</p>
+      <div class="form-grid">
+        <div>
+          <label class="form-label" for="import-glb">${esc(d.labels.glbPath)}</label>
+          <input id="import-glb" class="input-field" style="width:100%" value="${esc(state.importGlbPath)}" />
         </div>
-        <div class="row">
-          <button id="btn-run-import" class="btn btn-primary">${esc(d.actions.runImport)}</button>
+        <div>
+          <label class="form-label" for="import-id">${esc(d.labels.fighterId)}</label>
+          <input id="import-id" class="input-field" style="width:100%" value="${esc(state.importFighterId)}" />
+        </div>
+        <div>
+          <label class="form-label" for="import-out">${esc(d.labels.outputDir)}</label>
+          <input id="import-out" class="input-field" style="width:100%" value="${esc(state.importOutputDir)}" />
         </div>
       </div>
-    </div>
+      <div class="toolbar-row" style="margin-top:16px">
+        <button id="btn-run-import" class="btn btn-primary">${esc(d.actions.runImport)}</button>
+      </div>
+    </section>
   `;
 }
 
 function renderProtocolTab(): string {
   const d = getDict(state.locale);
   return `
-    <div class="panel">
-      <div class="panel-head">
-        <span class="panel-title">${esc(d.labels.uriTitle)}</span>
+    <section class="card">
+      <div class="card-header">
+        <span>${esc(d.labels.uriTitle)}</span>
       </div>
-      <div class="panel-body">
-        <p class="muted">${esc(d.labels.uriHint)}</p>
-        <div class="row">
-          <label class="panel-title" for="uri-input">${esc(d.labels.uriInput)}</label>
-          <input id="uri-input" class="input grow mono" value="${esc(state.uriInput)}" />
-          <button id="btn-dispatch-uri" class="btn btn-primary">${esc(d.actions.executeUri)}</button>
-        </div>
+      <p class="muted" style="margin-top:0">${esc(d.labels.uriHint)}</p>
+      <div class="toolbar-row">
+        <label class="form-label" for="uri-input" style="margin:0">${esc(d.labels.uriInput)}</label>
+        <input id="uri-input" class="input-field" style="flex:1;min-width:240px" value="${esc(state.uriInput)}" />
+        <button id="btn-dispatch-uri" class="btn btn-primary">${esc(d.actions.executeUri)}</button>
       </div>
-    </div>
+    </section>
   `;
 }
 
@@ -445,6 +501,20 @@ function bindEvents(): void {
       state.statusLine = String(err);
     }
     render();
+  });
+
+  document.getElementById("btn-copy-hash")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(state.profileHash);
+      state.hashCopied = true;
+      render();
+      window.setTimeout(() => {
+        state.hashCopied = false;
+        render();
+      }, 1500);
+    } catch {
+      state.hashCopied = false;
+    }
   });
 
   document.getElementById("btn-check-updates")?.addEventListener("click", async () => {
