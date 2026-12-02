@@ -26,6 +26,9 @@ if [ -d "$ROOT/mods/examples" ]; then
   cp -r "$ROOT/mods/examples" "$BUNDLE_DIR/mods/examples"
 fi
 cp -r "$ROOT/locales" "$BUNDLE_DIR/locales"
+if [ -d "$ROOT/assets" ]; then
+  cp -r "$ROOT/assets" "$BUNDLE_DIR/assets"
+fi
 cp -r "$ROOT/deploy" "$BUNDLE_DIR/deploy"
 cp "$ROOT/README.md" "$BUNDLE_DIR/README.md"
 cp "$ROOT/README_PLAY.txt" "$BUNDLE_DIR/README_PLAY.txt"

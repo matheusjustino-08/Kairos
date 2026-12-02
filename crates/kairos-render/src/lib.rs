@@ -140,6 +140,7 @@ pub struct WireframeRenderer {
     shadow_scratch: [ArenaVertex; 12],
     impact_frame_queue: VecDeque<u8>,
     ko_dramatic_timer: f32,
+    visual_idle_clock: f32,
     last_render_time: Option<Instant>,
     pub camera: ArenaCamera,
     pub vfx: VfxSystem,
@@ -644,6 +645,7 @@ impl WireframeRenderer {
             }; 12],
             impact_frame_queue: VecDeque::with_capacity(8),
             ko_dramatic_timer: 0.0,
+            visual_idle_clock: 0.0,
             last_render_time: None,
             camera: ArenaCamera::new(),
             vfx: VfxSystem::new(),
@@ -936,6 +938,12 @@ impl WireframeRenderer {
         if self.ko_dramatic_timer > 0.0 {
             self.ko_dramatic_timer = (self.ko_dramatic_timer - dt).max(0.0);
         }
+        self.visual_idle_clock = (self.visual_idle_clock + dt * 60.0) % 36_000.0;
+        let anim_frame = if state.frame == 0 {
+            self.visual_idle_clock as u32
+        } else {
+            state.frame
+        };
 
         let aspect = self.config.width as f32 / self.config.height as f32;
         let (view_proj, eye) = self
@@ -966,7 +974,7 @@ impl WireframeRenderer {
                 let mut skin_uni = skinned.asset.build_skin_uniform_smoothed_at(
                     &state.fighters[p],
                     cfg,
-                    state.frame,
+                    anim_frame,
                     p,
                     &mut self.fighter_smoothing[p],
                     dt,

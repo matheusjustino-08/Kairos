@@ -2,19 +2,19 @@ use std::path::Path;
 
 use egui::Color32;
 
-/// Neo-Tactical Kinetic palette tokens for KAIROS commercial menus and HUD.
-pub const BG_VOID: Color32 = Color32::from_rgba_premultiplied(11, 12, 14, 238);
-pub const BG_SCRIM: Color32 = Color32::from_rgba_premultiplied(11, 12, 14, 212);
-pub const BG_PANEL: Color32 = Color32::from_rgba_premultiplied(18, 20, 24, 236);
-pub const BG_PANEL_ELEVATED: Color32 = Color32::from_rgba_premultiplied(24, 27, 33, 242);
-pub const BG_BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(22, 25, 32, 224);
+/// Authorial Kinetic Poster palette tokens ("Precision Arena Instrument").
+pub const BG_VOID: Color32 = Color32::from_rgba_premultiplied(9, 10, 12, 244);
+pub const BG_SCRIM: Color32 = Color32::from_rgba_premultiplied(9, 10, 12, 188);
+pub const BG_PANEL: Color32 = Color32::from_rgba_premultiplied(17, 19, 24, 236);
+pub const BG_PANEL_ELEVATED: Color32 = Color32::from_rgba_premultiplied(23, 26, 33, 244);
+pub const BG_BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(18, 21, 27, 228);
 
-pub const HAIRLINE: Color32 = Color32::from_rgb(37, 41, 50);
-pub const HAIRLINE_BRIGHT: Color32 = Color32::from_rgb(62, 69, 84);
+pub const HAIRLINE: Color32 = Color32::from_rgb(36, 40, 50);
+pub const HAIRLINE_BRIGHT: Color32 = Color32::from_rgb(66, 74, 90);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 245, 246);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(140, 147, 161);
-pub const TEXT_DARK: Color32 = Color32::from_rgb(11, 12, 14);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(244, 243, 239);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(138, 145, 158);
+pub const TEXT_DARK: Color32 = Color32::from_rgb(9, 10, 12);
 
 pub const SIGNAL_ACCENT: Color32 = Color32::from_rgb(255, 79, 23);
 pub const P1_DEFAULT_ACCENT: Color32 = Color32::from_rgb(255, 79, 23);
@@ -22,13 +22,19 @@ pub const P2_DEFAULT_ACCENT: Color32 = Color32::from_rgb(239, 68, 68);
 
 pub const HP_GOLD: Color32 = Color32::from_rgb(245, 196, 48);
 pub const HP_CRITICAL: Color32 = Color32::from_rgb(235, 64, 72);
-pub const HP_TRAIL: Color32 = Color32::from_rgba_premultiplied(244, 245, 246, 200);
-pub const STAMINA_CYAN: Color32 = Color32::from_rgb(186, 202, 224);
+pub const HP_TRAIL: Color32 = Color32::from_rgba_premultiplied(255, 188, 92, 215);
+pub const STAMINA_CYAN: Color32 = Color32::from_rgb(200, 210, 224);
 pub const GUARD_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
 pub const DANGER_RED: Color32 = Color32::from_rgb(239, 68, 68);
 
 const DISPLAY_FAMILY_NAME: &str = "kairos_display";
+const BODY_FAMILY_NAME: &str = "kairos_body";
 const MONO_FAMILY_NAME: &str = "kairos_mono";
+
+const EMBEDDED_DISPLAY_TTF: &[u8] =
+    include_bytes!("../../../assets/fonts/BigShouldersDisplay-Black.ttf");
+const EMBEDDED_BODY_TTF: &[u8] = include_bytes!("../../../assets/fonts/ChakraPetch-SemiBold.ttf");
+const EMBEDDED_MONO_TTF: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf");
 
 #[inline]
 pub fn color_from_rgb(rgb: [u8; 3]) -> Color32 {
@@ -58,7 +64,7 @@ pub fn ease_out_expo(t: f32) -> f32 {
     }
 }
 
-/// Frame-rate independent exponential smoothing toward `target`.
+/// Frame-rate independent exponential smoothing toward `target` (`1.0 - (-k * dt).exp()`).
 #[inline]
 pub fn approach_exp(current: f32, target: f32, speed: f32, dt: f32) -> f32 {
     let alpha = (1.0 - (-speed * dt.max(0.0)).exp()).clamp(0.0, 1.0);
@@ -69,7 +75,12 @@ pub fn approach_exp(current: f32, target: f32, speed: f32, dt: f32) -> f32 {
 pub fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |u: u8, v: u8| -> u8 { ((u as f32) + ((v as f32) - (u as f32)) * t).round() as u8 };
-    Color32::from_rgba_unmultiplied(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()), lerp(a.a(), b.a()))
+    Color32::from_rgba_unmultiplied(
+        lerp(a.r(), b.r()),
+        lerp(a.g(), b.g()),
+        lerp(a.b(), b.b()),
+        lerp(a.a(), b.a()),
+    )
 }
 
 #[inline]
@@ -87,51 +98,69 @@ pub fn font_body(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Proportional)
 }
 
-/// Registers optional custom fonts from `assets/fonts/` with clean built-in fallbacks
-/// and applies Swiss-Brutalist crisp visuals (used by menus while keeping F1 editor readable).
+/// Registers KAIROS custom typography (`Big Shoulders Display` Black, `Chakra Petch` SemiBold,
+/// and `JetBrains Mono` Medium) from `assets/fonts/` with guaranteed embedded TTF bytes so the
+/// game never falls back to `egui`'s default Ubuntu/Hack fonts.
 pub fn configure_theme_and_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
-    let display_loaded = try_load_font_family(
-        &mut fonts,
-        DISPLAY_FAMILY_NAME,
-        &[
-            "assets/fonts/Display.ttf",
-            "assets/fonts/BebasNeue-Regular.ttf",
-            "assets/fonts/SpaceGrotesk-Bold.ttf",
-            "assets/fonts/Oswald-Bold.ttf",
-        ],
-    );
-    if !display_loaded {
-        fonts.families.insert(
-            egui::FontFamily::Name(DISPLAY_FAMILY_NAME.into()),
-            fonts
-                .families
-                .get(&egui::FontFamily::Proportional)
-                .cloned()
-                .unwrap_or_default(),
-        );
-    }
+    let display_bytes = read_optional_font(&[
+        "assets/fonts/BigShouldersDisplay-Black.ttf",
+        "assets/fonts/Display.ttf",
+    ])
+    .unwrap_or_else(|| EMBEDDED_DISPLAY_TTF.to_vec());
 
-    let mono_loaded = try_load_font_family(
-        &mut fonts,
-        MONO_FAMILY_NAME,
-        &[
-            "assets/fonts/Mono.ttf",
-            "assets/fonts/JetBrainsMono-Medium.ttf",
-            "assets/fonts/JetBrainsMono-Regular.ttf",
-        ],
+    let body_bytes = read_optional_font(&[
+        "assets/fonts/ChakraPetch-SemiBold.ttf",
+        "assets/fonts/Body.ttf",
+    ])
+    .unwrap_or_else(|| EMBEDDED_BODY_TTF.to_vec());
+
+    let mono_bytes = read_optional_font(&[
+        "assets/fonts/JetBrainsMono-Medium.ttf",
+        "assets/fonts/Mono.ttf",
+    ])
+    .unwrap_or_else(|| EMBEDDED_MONO_TTF.to_vec());
+
+    fonts.font_data.insert(
+        DISPLAY_FAMILY_NAME.to_owned(),
+        egui::FontData::from_owned(display_bytes).into(),
     );
-    if !mono_loaded {
-        fonts.families.insert(
-            egui::FontFamily::Name(MONO_FAMILY_NAME.into()),
-            fonts
-                .families
-                .get(&egui::FontFamily::Monospace)
-                .cloned()
-                .unwrap_or_default(),
-        );
+    fonts.font_data.insert(
+        BODY_FAMILY_NAME.to_owned(),
+        egui::FontData::from_owned(body_bytes).into(),
+    );
+    fonts.font_data.insert(
+        MONO_FAMILY_NAME.to_owned(),
+        egui::FontData::from_owned(mono_bytes).into(),
+    );
+
+    let mut prop_chain = vec![BODY_FAMILY_NAME.to_owned()];
+    if let Some(existing) = fonts.families.get(&egui::FontFamily::Proportional) {
+        prop_chain.extend(existing.iter().cloned());
     }
+    fonts
+        .families
+        .insert(egui::FontFamily::Proportional, prop_chain.clone());
+
+    let mut display_chain = vec![DISPLAY_FAMILY_NAME.to_owned(), BODY_FAMILY_NAME.to_owned()];
+    display_chain.extend(prop_chain);
+    fonts.families.insert(
+        egui::FontFamily::Name(DISPLAY_FAMILY_NAME.into()),
+        display_chain,
+    );
+
+    let mut mono_chain = vec![MONO_FAMILY_NAME.to_owned()];
+    if let Some(existing) = fonts.families.get(&egui::FontFamily::Monospace) {
+        mono_chain.extend(existing.iter().cloned());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Monospace, mono_chain.clone());
+    fonts.families.insert(
+        egui::FontFamily::Name(MONO_FAMILY_NAME.into()),
+        mono_chain,
+    );
 
     ctx.set_fonts(fonts);
 
@@ -142,34 +171,25 @@ pub fn configure_theme_and_fonts(ctx: &egui::Context) {
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.active.corner_radius = egui::CornerRadius::ZERO;
-    visuals.panel_fill = Color32::from_rgba_premultiplied(15, 19, 27, 232);
-    visuals.window_fill = Color32::from_rgba_premultiplied(15, 19, 27, 238);
-    visuals.window_stroke = egui::Stroke::new(1.0, HAIRLINE_BRIGHT);
+    visuals.panel_fill = BG_PANEL;
+    visuals.window_fill = BG_PANEL;
+    visuals.window_stroke = egui::Stroke::new(1.0, HAIRLINE);
+    visuals.selection.bg_fill = SIGNAL_ACCENT;
+    visuals.selection.stroke = egui::Stroke::new(1.0, TEXT_DARK);
     ctx.set_visuals(visuals);
 }
 
-fn try_load_font_family(
-    fonts: &mut egui::FontDefinitions,
-    family_key: &str,
-    candidate_paths: &[&str],
-) -> bool {
+fn read_optional_font(candidate_paths: &[&str]) -> Option<Vec<u8>> {
     for rel in candidate_paths {
         let p = Path::new(rel);
         if p.is_file()
             && let Ok(bytes) = std::fs::read(p)
+            && bytes.len() > 1024
         {
-            fonts.font_data.insert(
-                family_key.to_owned(),
-                egui::FontData::from_owned(bytes).into(),
-            );
-            fonts.families.insert(
-                egui::FontFamily::Name(family_key.into()),
-                vec![family_key.to_owned()],
-            );
-            return true;
+            return Some(bytes);
         }
     }
-    false
+    None
 }
 
 #[cfg(test)]
@@ -184,11 +204,14 @@ mod tests {
         assert!((ease_out_expo(1.5) - 1.0).abs() < 1e-6);
         let mid = approach_exp(0.0, 1.0, 12.0, 1.0 / 60.0);
         assert!(mid > 0.0 && mid < 1.0);
-        assert_eq!(color_from_rgb([230, 57, 70]), Color32::from_rgb(230, 57, 70));
+        assert_eq!(color_from_rgb([255, 79, 23]), SIGNAL_ACCENT);
     }
 
     #[test]
     fn configure_theme_and_fonts_succeeds_without_assets_dir() {
+        assert!(EMBEDDED_DISPLAY_TTF.len() > 40_000);
+        assert!(EMBEDDED_BODY_TTF.len() > 40_000);
+        assert!(EMBEDDED_MONO_TTF.len() > 40_000);
         let ctx = egui::Context::default();
         configure_theme_and_fonts(&ctx);
         let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
@@ -196,12 +219,30 @@ mod tests {
                 ui.painter().text(
                     egui::pos2(0.0, 0.0),
                     egui::Align2::LEFT_TOP,
-                    "KAIROS",
-                    font_display(24.0),
+                    "KAIROS // ÇÃÕÑ",
+                    font_display(48.0),
                     TEXT_PRIMARY,
+                );
+                ui.painter().text(
+                    egui::pos2(0.0, 56.0),
+                    egui::Align2::LEFT_TOP,
+                    "Chakra Petch Body + Áudio",
+                    font_body(16.0),
+                    TEXT_PRIMARY,
+                );
+                ui.painter().text(
+                    egui::pos2(0.0, 80.0),
+                    egui::Align2::LEFT_TOP,
+                    "BLAKE3: 5d04c4d6",
+                    font_mono(12.0),
+                    SIGNAL_ACCENT,
                 );
             });
         });
+        assert!(
+            !out.textures_delta.set.is_empty(),
+            "custom TTF glyphs must rasterize into egui font atlas"
+        );
         out.textures_delta.clear();
     }
 }

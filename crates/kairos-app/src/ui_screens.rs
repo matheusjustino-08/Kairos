@@ -9,15 +9,15 @@ use crate::mode::SessionMode;
 use crate::settings::{AppSettings, ControlAction, ControlsConfig, InputBinding};
 use crate::tournament::{BracketSize, ParticipantControl, TournamentState};
 use crate::ui_theme::{
-    BG_PANEL, BG_PANEL_ELEVATED, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
+    BG_PANEL, BG_PANEL_ELEVATED, BG_VOID, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
     P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, SIGNAL_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED,
     TEXT_PRIMARY, approach_exp, color_from_rgb, ease_out_expo, font_body, font_display, font_mono,
     with_alpha,
 };
 use crate::ui_widgets::{
     draw_chamfered_rect, draw_fighter_emblem, draw_footer_hints, draw_health_bar,
-    draw_keybind_row, draw_menu_button, draw_rating_bar, draw_resource_bar, draw_slider_row,
-    draw_stepper_row, draw_toggle_row, draw_vignette_scrim, fullscreen_overlay_area,
+    draw_keybind_row, draw_menu_button, draw_poster_nav_item, draw_rating_bar, draw_resource_bar,
+    draw_slider_row, draw_stepper_row, draw_toggle_row, draw_vignette_scrim, fullscreen_overlay_area,
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -210,6 +210,7 @@ pub struct UiFlowState {
     pub screen_enter_t: f32,
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
+    pub char_select_cam_yaw: f32,
     pub main_hover_anim: [f32; 10],
     pub pause_hover_anim: [f32; 7],
     pub victory_hover_anim: [f32; 3],
@@ -244,6 +245,7 @@ impl Default for UiFlowState {
             screen_enter_t: 0.0,
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
+            char_select_cam_yaw: 1.24,
             main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             victory_hover_anim: [1.0, 0.0, 0.0],
@@ -340,21 +342,21 @@ impl UiFlowState {
             | AppScreen::TournamentSetup { .. }
             | AppScreen::TournamentBracket { .. } => Some(CameraMode::FreeOrbit {
                 yaw_rad: self.orbit_yaw,
-                pitch_rad: 0.24,
-                distance: 8.5,
+                pitch_rad: 0.19,
+                distance: 5.4,
             }),
             AppScreen::CharacterSelect { .. } => Some(CameraMode::FreeOrbit {
-                yaw_rad: 1.57,
-                pitch_rad: 0.16,
-                distance: 6.8,
+                yaw_rad: self.char_select_cam_yaw,
+                pitch_rad: 0.14,
+                distance: 5.0,
             }),
             AppScreen::Settings {
                 return_to_match: false,
                 ..
             } => Some(CameraMode::FreeOrbit {
                 yaw_rad: self.orbit_yaw,
-                pitch_rad: 0.24,
-                distance: 8.5,
+                pitch_rad: 0.20,
+                distance: 5.6,
             }),
             AppScreen::Settings {
                 return_to_match: true,
@@ -437,9 +439,16 @@ impl UiFlowState {
     }
 
     pub fn update_visuals(&mut self, dt: f32, state: &GameState, p1_max_hp: f32, p2_max_hp: f32) {
-        self.screen_enter_t = (self.screen_enter_t + dt * 4.2).min(1.0);
-        self.stat_bar_anim = (self.stat_bar_anim + dt * 3.6).min(1.0);
-        self.orbit_yaw = (self.orbit_yaw + dt * 0.14) % std::f32::consts::TAU;
+        self.screen_enter_t = (self.screen_enter_t + dt / 0.22).min(1.0);
+        self.stat_bar_anim = (self.stat_bar_anim + dt * 3.8).min(1.0);
+        self.orbit_yaw = (self.orbit_yaw + dt * 0.15) % std::f32::consts::TAU;
+        let target_cs_yaw = match self.screen {
+            AppScreen::CharacterSelect { active_slot, .. } => {
+                if active_slot == 0 { 1.24 } else { 1.90 }
+            }
+            _ => 1.57,
+        };
+        self.char_select_cam_yaw = approach_exp(self.char_select_cam_yaw, target_cs_yaw, 7.5, dt);
         self.victory_active = matches!(self.screen, AppScreen::InMatch { .. })
             && matches!(state.round_phase, kairos_sim::RoundPhase::MatchOver { .. });
         self.last_match_winner = match state.round_phase {
@@ -461,7 +470,7 @@ impl UiFlowState {
 
         for i in 0..10 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
-            self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 16.0, dt);
+            self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 18.0, dt);
 
             if i < 7 {
                 let pause_cursor = match self.screen {
@@ -1108,40 +1117,46 @@ impl UiFlowState {
     ) {
         let screen = ctx.content_rect();
         let lang = locale.as_code();
-        let enter_slide = (1.0 - ease_out_expo(self.screen_enter_t)) * -36.0;
-        let p1_accent = color_from_rgb(pack.fighter_profile(p1_id).accent_rgb());
+        let enter_t = ease_out_expo(self.screen_enter_t);
+        let enter_slide = (1.0 - enter_t) * -42.0;
 
         fullscreen_overlay_area("kairos_main_menu", egui::Order::Middle).show(ctx, |ui| {
             ui.set_clip_rect(screen);
             let painter = ui.painter();
-            draw_vignette_scrim(painter, screen, true, 0.88);
+            draw_vignette_scrim(painter, screen, true, enter_t.max(0.25));
 
-            let left_x = screen.min.x + 56.0 + enter_slide;
-            let header_y = screen.min.y + 44.0;
+            let left_x = screen.min.x + 52.0 + enter_slide;
+            let header_y = screen.min.y + 32.0;
 
+            // Giant asymmetric poster masthead anchored top-left with vertical #FF4F17 slash
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(left_x - 14.0, header_y + 10.0), Vec2::new(4.0, 68.0)),
+                0.0,
+                SIGNAL_ACCENT,
+            );
             painter.text(
                 Pos2::new(left_x, header_y),
                 Align2::LEFT_TOP,
                 "KAIROS",
-                font_display(64.0),
+                font_display(84.0),
                 TEXT_PRIMARY,
             );
-            painter.line_segment(
-                [
-                    Pos2::new(left_x, header_y + 72.0),
-                    Pos2::new(left_x + 310.0, header_y + 72.0),
-                ],
-                Stroke::new(2.0, p1_accent),
+            painter.text(
+                Pos2::new(left_x + 2.0, header_y + 82.0),
+                Align2::LEFT_TOP,
+                i18n.get(locale, "menu.sys_line"),
+                font_mono(10.5),
+                SIGNAL_ACCENT,
             );
             painter.text(
-                Pos2::new(left_x, header_y + 82.0),
+                Pos2::new(left_x + 2.0, header_y + 98.0),
                 Align2::LEFT_TOP,
                 i18n.get(locale, "menu.tagline"),
-                font_mono(11.0),
+                font_mono(10.0),
                 TEXT_MUTED,
             );
 
-            // Active mod & controller badge top-right
+            // Top-right ultra-clean technical telemetry strip (non-intrusive over open 3D scene)
             let badge_txt = i18n.format(
                 locale,
                 "menu.mod_badge",
@@ -1155,64 +1170,66 @@ impl UiFlowState {
                 "menu.controller_hint",
                 &[("count", &gamepad_count.to_string())],
             );
-            let badge_rect = Rect::from_min_size(
-                Pos2::new(screen.max.x - 380.0, screen.min.y + 28.0),
-                Vec2::new(344.0, 52.0),
+            let top_chip = Rect::from_min_size(
+                Pos2::new(screen.max.x - 360.0, screen.min.y + 28.0),
+                Vec2::new(324.0, 44.0),
             );
             draw_chamfered_rect(
                 painter,
-                badge_rect,
-                8.0,
-                BG_PANEL,
+                top_chip,
+                6.0,
+                Color32::from_rgba_unmultiplied(11, 12, 16, 185),
                 Stroke::new(1.0, HAIRLINE),
             );
             painter.text(
-                Pos2::new(badge_rect.max.x - 16.0, badge_rect.min.y + 16.0),
+                Pos2::new(top_chip.max.x - 14.0, top_chip.min.y + 14.0),
                 Align2::RIGHT_CENTER,
                 badge_txt,
-                font_mono(11.0),
-                p1_accent,
+                font_mono(10.0),
+                TEXT_PRIMARY,
             );
             painter.text(
-                Pos2::new(badge_rect.max.x - 16.0, badge_rect.min.y + 36.0),
+                Pos2::new(top_chip.max.x - 14.0, top_chip.min.y + 30.0),
                 Align2::RIGHT_CENTER,
                 pad_txt,
-                font_mono(10.5),
+                font_mono(9.5),
                 TEXT_MUTED,
             );
 
-            let items: [(&str, Option<String>, Color32); 10] = [
-                (i18n.get(locale, "menu.play_cpu"), None, SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.watch_cpu"), None, STAMINA_CYAN),
-                (i18n.get(locale, "menu.tournament"), None, SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.play_local"), None, TEXT_PRIMARY),
-                (i18n.get(locale, "menu.training_mode"), None, STAMINA_CYAN),
-                (i18n.get(locale, "menu.online_p2p"), None, TEXT_PRIMARY),
-                (i18n.get(locale, "menu.replays"), None, TEXT_PRIMARY),
-                (i18n.get(locale, "menu.settings"), None, STAMINA_CYAN),
+            let items: [(&str, Option<String>, &str, Color32); 10] = [
+                (i18n.get(locale, "menu.play_cpu"), None, "menu.desc_0", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.watch_cpu"), None, "menu.desc_1", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.tournament"), None, "menu.desc_2", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.play_local"), None, "menu.desc_3", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.training_mode"), None, "menu.desc_4", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.online_p2p"), None, "menu.desc_5", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.replays"), None, "menu.desc_6", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.settings"), None, "menu.desc_7", SIGNAL_ACCENT),
                 (
                     i18n.get(locale, "menu.language"),
                     Some(lang.to_uppercase()),
-                    GUARD_AMBER,
+                    "menu.desc_8",
+                    SIGNAL_ACCENT,
                 ),
-                (i18n.get(locale, "menu.quit"), None, DANGER_RED),
+                (i18n.get(locale, "menu.quit"), None, "menu.desc_9", DANGER_RED),
             ];
 
-            let btn_w = 344.0_f32.min(screen.width() * 0.36);
-            let btn_h = 37.0;
-            let start_y = (screen.min.y + 148.0).min(screen.center().y - 208.0);
+            let btn_w = 340.0_f32.min(screen.width() * 0.34);
+            let btn_h = 34.0;
+            let start_y = (screen.min.y + 160.0).min(screen.center().y - 190.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
-            for (i, (label, sub, accent)) in items.iter().enumerate() {
+            for (i, (label, sub, _, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 5.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 4.0)),
                     Vec2::new(btn_w, btn_h),
                 );
-                let (clicked, hovered) = draw_menu_button(
+                let (clicked, hovered) = draw_poster_nav_item(
                     ui,
                     &format!("main_btn_{i}"),
                     rect,
+                    i + 1,
                     label,
                     sub.as_deref(),
                     self.main_cursor == i,
@@ -1234,8 +1251,59 @@ impl UiFlowState {
                 self.trigger_main_menu_item(c, pack, p1_id, p2_id);
             }
 
+            // Bottom-right Mode Dossier Card: concise live telemetry & description for focused mode
+            let active_idx = self.main_cursor.min(9);
+            let (mode_title, _, desc_key, mode_acc) = &items[active_idx];
+            let dossier_w = 388.0_f32.min(screen.width() * 0.42);
+            let dossier_h = 116.0;
+            let dossier_rect = Rect::from_min_size(
+                Pos2::new(
+                    screen.max.x - 36.0 - dossier_w,
+                    screen.max.y - 62.0 - dossier_h,
+                ),
+                Vec2::new(dossier_w, dossier_h),
+            );
+            let painter = ui.painter();
+            draw_chamfered_rect(
+                painter,
+                dossier_rect,
+                10.0,
+                BG_VOID,
+                Stroke::new(1.0, HAIRLINE),
+            );
+            painter.rect_filled(
+                Rect::from_min_size(dossier_rect.min, Vec2::new(4.0, dossier_h)),
+                0.0,
+                *mode_acc,
+            );
+            painter.text(
+                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 18.0),
+                Align2::LEFT_CENTER,
+                format!("MODE // {:02}", active_idx + 1),
+                font_mono(10.5),
+                *mode_acc,
+            );
+            painter.text(
+                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 42.0),
+                Align2::LEFT_CENTER,
+                mode_title.to_uppercase(),
+                font_display(28.0),
+                TEXT_PRIMARY,
+            );
+            let desc_galley = painter.layout(
+                i18n.get(locale, desc_key).to_owned(),
+                font_body(13.0),
+                TEXT_MUTED,
+                dossier_w - 36.0,
+            );
+            painter.galley(
+                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 62.0),
+                desc_galley,
+                TEXT_MUTED,
+            );
+
             if settings.hud.show_footer_hints {
-                let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 46.0), screen.max);
+                let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 44.0), screen.max);
                 draw_footer_hints(
                     ui.painter(),
                     footer,
@@ -1413,18 +1481,18 @@ impl UiFlowState {
 
                     let text_left = emblem_rect.max.x + 14.0;
                     painter.text(
-                        Pos2::new(text_left, emblem_rect.min.y + 6.0),
+                        Pos2::new(text_left, emblem_rect.min.y + 2.0),
                         Align2::LEFT_TOP,
                         f_name.to_uppercase(),
-                        font_display(30.0),
+                        font_display(44.0),
                         TEXT_PRIMARY,
                     );
                     if let Some(title) = pack.fighter_title_for(fid, lang) {
                         painter.text(
-                            Pos2::new(text_left, emblem_rect.min.y + 42.0),
+                            Pos2::new(text_left, emblem_rect.min.y + 52.0),
                             Align2::LEFT_TOP,
                             title,
-                            font_mono(12.0),
+                            font_mono(11.5),
                             accent,
                         );
                     }
@@ -2043,6 +2111,39 @@ impl UiFlowState {
                             Stroke::new(if is_active { 1.6 } else { 1.0 }, stroke_col),
                         );
 
+                        // Orthogonal bracket tree connector lines joining this match to next round
+                        if round + 1 < rounds {
+                            let mid_x = box_rect.max.x + col_gap * 0.5;
+                            let line_col = if m.winner.is_some() {
+                                SIGNAL_ACCENT
+                            } else {
+                                HAIRLINE
+                            };
+                            painter.line_segment(
+                                [
+                                    Pos2::new(box_rect.max.x, box_rect.center().y),
+                                    Pos2::new(mid_x, box_rect.center().y),
+                                ],
+                                Stroke::new(1.0, line_col),
+                            );
+                            if ri % 2 == 0 && ri + 1 < count {
+                                let pair_y = top_y
+                                    + 24.0
+                                    + ((ri + 1) as f32) * slot_h
+                                    + (slot_h - box_h) * 0.5
+                                    + box_h * 0.5;
+                                let avg_y = (box_rect.center().y + pair_y) * 0.5;
+                                painter.line_segment(
+                                    [Pos2::new(mid_x, box_rect.center().y), Pos2::new(mid_x, pair_y)],
+                                    Stroke::new(1.0, HAIRLINE_BRIGHT),
+                                );
+                                painter.line_segment(
+                                    [Pos2::new(mid_x, avg_y), Pos2::new(box_rect.max.x + col_gap, avg_y)],
+                                    Stroke::new(1.0, HAIRLINE_BRIGHT),
+                                );
+                            }
+                        }
+
                         for (side_idx, slot_opt) in [m.p1, m.p2].into_iter().enumerate() {
                             let row_y = box_rect.min.y
                                 + if side_idx == 0 {
@@ -2226,10 +2327,10 @@ impl UiFlowState {
                     TEXT_PRIMARY
                 };
                 painter.text(
-                    Pos2::new(clock_rect.center().x, clock_rect.min.y + 20.0 * hud_scale),
+                    Pos2::new(clock_rect.center().x, clock_rect.min.y + 19.0 * hud_scale),
                     Align2::CENTER_CENTER,
                     format!("{secs:02}"),
-                    font_display(26.0 * hud_scale),
+                    font_display(32.0 * hud_scale),
                     clock_col,
                 );
                 let mode_tag = match active_mode {

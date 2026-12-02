@@ -159,6 +159,15 @@ fn main() {
 
     let profile_flag = parse_str_flag(&args, "--profile");
     let uri_flag = parse_str_flag(&args, "--uri");
+    let gui_smoke_frames = args
+        .windows(2)
+        .find(|w| w[0] == "--gui-smoke-frames")
+        .and_then(|w| w[1].parse::<u32>().ok())
+        .or_else(|| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("--gui-smoke-frames="))
+                .and_then(|v| v.parse::<u32>().ok())
+        });
 
     let (pack, cfg) = load_mod_and_config(locale, &i18n, profile_flag.as_deref());
     let mut session = SessionCoordinator::new(
@@ -229,6 +238,7 @@ fn main() {
         ko_slowmo_timer: 0.0,
         accumulator: Duration::ZERO,
         should_exit: false,
+        smoke_frames_remaining: gui_smoke_frames,
     };
 
     if let Err(err) = event_loop.run_app(&mut app) {
@@ -421,6 +431,7 @@ struct KairosApp {
     ko_slowmo_timer: f32,
     accumulator: Duration,
     should_exit: bool,
+    smoke_frames_remaining: Option<u32>,
 }
 
 impl KairosApp {
@@ -1218,6 +1229,37 @@ impl ApplicationHandler for KairosApp {
         if self.should_exit {
             event_loop.exit();
             return;
+        }
+        if let Some(rem) = self.smoke_frames_remaining {
+            if rem == 0 {
+                println!("KAIROS GUI SMOKE OK");
+                self.should_exit = true;
+                event_loop.exit();
+                return;
+            }
+            self.smoke_frames_remaining = Some(rem - 1);
+            if rem == 18 {
+                self.session.ui_flow.open_character_select(
+                    &self.session.pack,
+                    &self.session.fighter_select.p1_id,
+                    &self.session.fighter_select.p2_id,
+                    kairos_app::ui_screens::PendingLaunchMode::CpuVersus,
+                );
+            } else if rem == 12 {
+                self.session.ui_flow.screen = AppScreen::TournamentSetup {
+                    size: kairos_app::tournament::BracketSize::Four,
+                    human_slots: 1,
+                    difficulty: kairos_sim::CpuDifficulty::Normal,
+                    cursor: 0,
+                };
+            } else if rem == 6 {
+                self.session.ui_flow.screen = AppScreen::InMatch {
+                    paused: false,
+                    show_move_list: false,
+                    move_list_player: 0,
+                    pause_cursor: 0,
+                };
+            }
         }
         let now = Instant::now();
         self.session.poll_watcher(now);
