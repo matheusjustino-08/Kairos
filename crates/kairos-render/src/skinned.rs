@@ -26,6 +26,11 @@ pub struct BoneLocalPose {
 }
 
 impl BoneLocalPose {
+    #[inline]
+    fn matches_node_count(&self, count: usize) -> bool {
+        self.t.len() == count && self.r.len() == count && self.s.len() == count
+    }
+
     fn copy_from(&mut self, other: &Self) {
         self.t.clear();
         self.t.extend_from_slice(&other.t);
@@ -777,6 +782,21 @@ impl SkinnedModelAsset {
             }
         };
 
+        let expected_nodes = self.nodes.len();
+        if smooth
+            .last_pose
+            .as_ref()
+            .is_some_and(|p| !p.matches_node_count(expected_nodes))
+            || smooth
+                .blend_from_pose
+                .as_ref()
+                .is_some_and(|p| !p.matches_node_count(expected_nodes))
+        {
+            smooth.last_pose = None;
+            smooth.blend_from_pose = None;
+            smooth.active_clip.clear();
+        }
+
         let (clip_name, time_sec, looping) =
             self.resolve_anim_clip_in_round(fighter, cfg, sim_frame, player_idx, round_phase);
 
@@ -801,6 +821,13 @@ impl SkinnedModelAsset {
         }
 
         self.sample_local_pose_into(clip_name, time_sec, looping, &mut smooth.target_pose_scratch);
+        let blend_valid = smooth
+            .blend_from_pose
+            .as_ref()
+            .is_some_and(|p| p.matches_node_count(expected_nodes));
+        if !blend_valid {
+            smooth.blend_from_pose = None;
+        }
         let active_pose = if let Some(ref prev_pose) = smooth.blend_from_pose {
             let dur = if smooth.blend_duration > 0.005 {
                 smooth.blend_duration
@@ -1037,10 +1064,11 @@ impl SkinnedModelAsset {
         let mut out = [Mat4::IDENTITY.to_cols_array_2d(); MAX_JOINTS];
         locals.clear();
         locals.reserve(self.nodes.len());
-        for i in 0..self.nodes.len() {
-            locals.push(Mat4::from_scale_rotation_translation(
-                pose.s[i], pose.r[i], pose.t[i],
-            ));
+        for (i, node) in self.nodes.iter().enumerate() {
+            let s = pose.s.get(i).copied().unwrap_or(node.scale);
+            let r = pose.r.get(i).copied().unwrap_or(node.rotation);
+            let t = pose.t.get(i).copied().unwrap_or(node.translation);
+            locals.push(Mat4::from_scale_rotation_translation(s, r, t));
         }
         globals.clear();
         globals.resize(self.nodes.len(), None);
@@ -1576,6 +1604,54 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn swapping_models_across_all_four_core_fighters_with_shared_smoothing_never_panics() {
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let assets: Vec<SkinnedModelAsset> = ["kuro", "kaze", "tetsuo", "vex"]
+            .into_iter()
+            .map(|id| {
+                SkinnedModelAsset::load_from_glb(&mod_dir.join(format!("fighters/{id}/model.glb")))
+                    .expect("valid core fighter GLB")
+            })
+            .collect();
+
+        let mut fighter = kairos_sim::GameState::new(&cfg).fighters[0].clone();
+        let mut smooth = FighterVisualSmoothing::default();
+
+        // Cycle forward and backward across skeletons with different node counts mid-crossfade.
+        for idx in [0usize, 1, 2, 3, 2, 1, 0, 3, 0, 2] {
+            let asset = &assets[idx];
+            fighter.state = FighterState::Idle;
+            let _ = asset.build_skin_uniform_smoothed(
+                &fighter,
+                &cfg,
+                10,
+                0,
+                &mut smooth,
+                1.0 / 60.0,
+                Vec3::ZERO,
+            );
+            fighter.state = FighterState::Attack {
+                move_id: 0,
+                elapsed: 2,
+                has_connected: false,
+            };
+            let _ = asset.build_skin_uniform_smoothed(
+                &fighter,
+                &cfg,
+                11,
+                0,
+                &mut smooth,
+                0.016,
+                Vec3::ZERO,
+            );
         }
     }
 }

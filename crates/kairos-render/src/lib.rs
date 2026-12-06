@@ -838,6 +838,7 @@ impl WireframeRenderer {
             index_buffer,
             index_count,
         });
+        self.fighter_smoothing[slot] = FighterVisualSmoothing::default();
         self.show_debug_capsules = false;
         Ok(())
     }

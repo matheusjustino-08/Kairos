@@ -620,3 +620,24 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 - **Mod Studio:** usa `f64` apenas para formatar o raio da arena dentro do launcher. Fica fora da simulação e não afeta o determinismo, mas o TOML gerado ainda passa pelo `validate_mod_dir` como única barreira.
 - **Ping no lobby:** o valor exibido é uma estimativa informada pelo host, não uma medição RTT do cliente.
 - **Dívida estrutural:** `crates/kairos-app/src/main.rs` e `ui_screens.rs` continuam crescendo; devem ser divididos (ex: loop de simulação, render/egui e tratamento de eventos em módulos separados) antes da próxima fase.
+
+---
+
+## [2026-12-06] — Hotfix: Crash por troca de esqueleto GLB na Seleção de Lutadores (`skinned.rs:1042`)
+
+### 1. O que foi feito
+
+1. **Diagnóstico via `logs/crash.log`:** o panic `index out of bounds: the len is 54 but the index is 54` ocorreu na tela `CharacterSelect` ao alternar entre modelos `.glb` com quantidades diferentes de bones: `WireframeRenderer::reload_fighter_model` substituía `skinned_models[slot]` mantendo `fighter_smoothing[slot]` da pose anterior, fazendo `BoneLocalPose::lerp_into` truncar `blended_pose_scratch` para 54 nós enquanto o novo modelo tinha mais de 54.
+2. **Correções em `crates/kairos-render/`:**
+   - [crates/kairos-render/src/lib.rs](../crates/kairos-render/src/lib.rs): `reload_fighter_model` agora reseta `self.fighter_smoothing[slot] = FighterVisualSmoothing::default();` a cada troca de modelo.
+   - [crates/kairos-render/src/skinned.rs](../crates/kairos-render/src/skinned.rs): adicionado `BoneLocalPose::matches_node_count(usize)`, limpeza automática de `last_pose` / `blend_from_pose` / `active_clip` no `build_skin_uniform_with_phase_at` caso haja divergência de contagem de nós, e leitura segura com `.get(i).copied().unwrap_or(...)` no `joint_matrices_from_pose_with_scratch`.
+   - Adicionado teste de regressão `swapping_models_across_all_four_core_fighters_with_shared_smoothing_never_panics` cobrindo trocas repetidas entre `kuro`, `kaze`, `tetsuo` e `vex`.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** saída `0`, zero warnings, **141 testes passaram, 0 falharam** (`kairos-render` subiu para 14 testes).
+- **`cargo run -j 2 -p kairos-app -- --gui-smoke-frames 30 --lang pt-BR --user "Matheus"`:** saída `0`, imprimiu `KAIROS GUI SMOKE OK`, sem gerar `logs/crash.log`.
+
+### 3. Opinião técnica honesta
+
+- O hook de `logs/crash.log` entregue no Prompt 17 já cumpriu seu papel na primeira execução real de QA apontando linha exata, estado da tela e backtrace. Como melhoria futura, vale também associar um `asset_uid` ou contador de geração ao `FighterVisualSmoothing` em vez de depender apenas da contagem de nós e do reset no `reload_fighter_model`.
