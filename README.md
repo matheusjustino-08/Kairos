@@ -44,6 +44,7 @@ Four balanced archetypes and three arenas ship in [`mods/base/`](mods/base) usin
 - **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Watch Mode (`CPU vs CPU`)** with Broadcast/Shoulder camera switching (`1`/`2`/`3`), **Tournament Mode (`4` or `8` fighters)** single-elimination brackets mixing Human & CPU slots, **Local Versus** Best-of-3, **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P & 16p Arcade** (`F4`), and **Replays** (`F3`).
 - **Official Mod Examples Included (`mods/` & `.kpack` downloads):** [`mods/template/`](mods/template), [`mods/examples/soundtrack_example/`](mods/examples/soundtrack_example), and [`mods/examples/vfx_sfx_example/`](mods/examples/vfx_sfx_example) — also available as packed `.kpack` files in `site/public/downloads/examples/`.
 - **Zero-Cost (`R$ 0`) Deploy & Launch Playbook:** Step-by-step hosting automation for GitHub Pages / Cloudflare R2 / Render / Fly.io / GitHub Releases in [`docs/DEPLOY_FREE_GUIDE.md`](docs/DEPLOY_FREE_GUIDE.md) and [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md).
+- **Product Overview & Readiness Matrix (PT-BR):** High-level architecture, end-to-end flow, working features, and pending external activations/limitations in [`docs/PRODUCT_OVERVIEW.md`](docs/PRODUCT_OVERVIEW.md).
 
 ---
 

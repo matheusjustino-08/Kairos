@@ -641,3 +641,20 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - O hook de `logs/crash.log` entregue no Prompt 17 já cumpriu seu papel na primeira execução real de QA apontando linha exata, estado da tela e backtrace. Como melhoria futura, vale também associar um `asset_uid` ou contador de geração ao `FighterVisualSmoothing` em vez de depender apenas da contagem de nós e do reset no `reload_fighter_model`.
+
+---
+
+## [2026-12-06] — Documentação Executiva: Visão Geral do Produto (`docs/PRODUCT_OVERVIEW.md`)
+
+### 1. O que foi feito
+
+- Criado [docs/PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md) em português claro explicando os 4 pilares do ecossistema (`site/`, `launcher/`, `kairos-app`, `kairos-signal`), diagrama de fluxo ponta a ponta, separação Lógica vs Cosmético via BLAKE3, lista completa do que já funciona localmente como produto, bloqueios externos vs limitações reais atuais e matriz resumida de prontidão.
+- Adicionado link direto em [README.md](../README.md).
+
+### 2. Resultados medidos
+
+- Alteração estritamente documental verificada por busca de termos proibidos (`0` ocorrências fora deste log).
+
+### 3. Opinião técnica honesta
+
+- Ter em um único arquivo a fronteira exata entre **o que roda 100% hoje** e **o que ainda depende de ativações externas** (Release `v*`, **Manual sync** no Render, Supabase/OAuth, R2 e hardware físico de gamepad) facilita testes, priorização e alinhamento antes da publicação aberta.
