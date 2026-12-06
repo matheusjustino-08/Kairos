@@ -1,0 +1,28 @@
+[fighter]
+name = "Tetsuo"
+title = "The Iron Colossus"
+bio = "Heavy close-range Grappler with towering HP, fortified posture, and devastating axe cleaves built to shatter guards."
+
+[moves.jab]
+name = "Iron Chop"
+description = "Heavy-hitting close strike that links smoothly into Titan Cleave or Earth Shatter."
+
+[moves.titan_cleave]
+name = "Titan Cleave"
+description = "Wide vertical axe cleave with strong hitstop and dash-cancel extension."
+
+[moves.earth_shatter]
+name = "Earth Shatter"
+description = "Crushing two-handed slam designed to obliterate opponent guard gauges."
+
+[moves.bull_charge]
+name = "Bull Charge"
+description = "Explosive shoulder-and-axe rush fired out of a Snap-Step dash."
+
+[moves.seismic_shock]
+name = "Seismic Shock"
+description = "Ground-hugging shockwave projectile that controls midrange approaches."
+
+[moves.meteor_drop]
+name = "Meteor Drop"
+description = "Heavy aerial axe smash with wide downward hitbox coverage."

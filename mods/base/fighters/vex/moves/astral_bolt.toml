@@ -1,0 +1,37 @@
+id = "astral_bolt"
+kind = "Projectile"
+air_ok = true
+tracking_frames = 9
+cancel_into_dash_on_hit = false
+startup_frames = 8
+active_frames = 2
+recovery_frames = 11
+damage = 86
+chip_damage = 14
+guard_damage = 145
+stamina_cost = 115
+hitstop_frames = 3
+hitstun_frames = 17
+blockstun_frames = 11
+pushback_on_hit = "0.52"
+pushback_on_block = "0.38"
+launch_vel_y = "0.00"
+hitbox_radius = "0.10"
+projectile_speed = "0.40"
+projectile_radius = "0.20"
+projectile_lifetime_frames = 100
+
+[hitbox_a]
+x = "0.60"
+y = "1.30"
+z = "0.00"
+
+[hitbox_b]
+x = "0.90"
+y = "1.30"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.75"
+y = "1.30"
+z = "0.00"

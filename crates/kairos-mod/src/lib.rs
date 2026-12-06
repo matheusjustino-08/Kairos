@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use kairos_math::{Fix, Vec2Fix, Vec3Fix};
 pub use kairos_sim::{EdgeProp, MoveKind, TriggerButton, TriggerContext};
 use kairos_sim::{
-    Arena2D, ArenaError, FighterMoveSet, FighterSimStats, MAX_MOVE_FRAMES, MoveTrigger, SimConfig,
-    SimMoveData,
+    Arena2D, ArenaError, FighterMoveSet, FighterSimStats, MAX_MOVE_FRAMES, MatchRules, MoveTrigger,
+    SimConfig, SimMoveData,
 };
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
@@ -313,6 +313,58 @@ pub struct ArenaDef {
     #[serde(deserialize_with = "deserialize_fix")]
     pub p2_spawn_z: Fix,
     pub vertices: Vec<ArenaVertexDef>,
+}
+
+/// Optional deterministic ruleset override loaded from `rules.toml` (`type = "logic"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomRulesDef {
+    pub rounds_to_win: Option<u8>,
+    pub round_time_seconds: Option<u16>,
+    pub one_hit_ko: bool,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub hp_scale: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub damage_scale: Fix,
+    #[serde(deserialize_with = "deserialize_fix")]
+    pub gravity_scale: Fix,
+    pub infinite_kairos: bool,
+}
+
+impl Default for CustomRulesDef {
+    fn default() -> Self {
+        Self {
+            rounds_to_win: None,
+            round_time_seconds: None,
+            one_hit_ko: false,
+            hp_scale: Fix::ONE,
+            damage_scale: Fix::ONE,
+            gravity_scale: Fix::ONE,
+            infinite_kairos: false,
+        }
+    }
+}
+
+impl CustomRulesDef {
+    pub fn to_match_rules(&self) -> MatchRules {
+        let mut r = MatchRules::standard_bo3();
+        if let Some(rounds) = self.rounds_to_win {
+            r.rounds_to_win = rounds.clamp(1, 5);
+        }
+        if let Some(secs) = self.round_time_seconds {
+            if secs == 0 {
+                r.infinite_time = true;
+            } else {
+                r.round_time_frames = secs.min(600).saturating_mul(60);
+            }
+        }
+        r.one_hit_ko = self.one_hit_ko;
+        r.hp_scale = self.hp_scale.clamp(Fix::lit("0.20"), Fix::lit("3.00"));
+        r.damage_scale = self.damage_scale.clamp(Fix::lit("0.20"), Fix::lit("5.00"));
+        r.gravity_scale = self.gravity_scale.clamp(Fix::lit("0.25"), Fix::lit("2.50"));
+        r.infinite_kairos = self.infinite_kairos;
+        r
+    }
 }
 
 /// Localized display text entry inside a mod's optional `locales/<lang>.toml`.
@@ -703,6 +755,8 @@ pub struct BaseModPack {
     pub manifest: ModManifest,
     pub stats: FighterStats,
     pub arena: ArenaDef,
+    pub arenas: BTreeMap<String, ArenaDef>,
+    pub custom_rules: Option<CustomRulesDef>,
     pub moves: Vec<MoveDef>,
     pub triggers: Vec<MoveTriggerDef>,
     pub fighters: BTreeMap<String, FighterPack>,
@@ -733,12 +787,42 @@ impl BaseModPack {
         let base_layer = vfs.base_layer();
         let manifest = base_layer.manifest.clone();
 
-        let arena: ArenaDef = vfs.read_merged_toml("arena.toml")?;
-        if arena.vertices.len() < 3 {
-            return Err(ModError::Validation(
-                "arena must have at least 3 vertices".into(),
-            ));
+        let mut arenas = BTreeMap::new();
+        for rel in vfs.list_files_in_dir("arenas", "toml")? {
+            let parsed: ArenaDef = vfs.read_merged_toml(&rel)?;
+            if parsed.vertices.len() < 3 {
+                return Err(ModError::Validation(format!(
+                    "arena '{}' must have at least 3 vertices",
+                    parsed.id
+                )));
+            }
+            arenas.insert(parsed.id.clone(), parsed);
         }
+        let arena = if vfs.resolve_path("arena.toml").is_some() {
+            let root_arena: ArenaDef = vfs.read_merged_toml("arena.toml")?;
+            if root_arena.vertices.len() < 3 {
+                return Err(ModError::Validation(
+                    "arena must have at least 3 vertices".into(),
+                ));
+            }
+            arenas
+                .entry(root_arena.id.clone())
+                .or_insert_with(|| root_arena.clone());
+            root_arena
+        } else {
+            arenas
+                .get("octagon_dojo")
+                .or_else(|| arenas.values().next())
+                .cloned()
+                .ok_or_else(|| {
+                    ModError::Validation("mod must define arena.toml or arenas/*.toml".into())
+                })?
+        };
+        let custom_rules = if vfs.resolve_path("rules.toml").is_some() {
+            Some(vfs.read_merged_toml::<CustomRulesDef>("rules.toml")?)
+        } else {
+            None
+        };
 
         let mut fighters = BTreeMap::new();
         let fighter_subdirs = vfs.list_subdirs("fighters")?;
@@ -808,6 +892,8 @@ impl BaseModPack {
             manifest,
             stats: primary.stats,
             arena,
+            arenas,
+            custom_rules,
             moves: primary.moves,
             triggers: primary.triggers,
             fighters,
@@ -865,6 +951,32 @@ impl BaseModPack {
         self.fighters.keys().map(String::as_str).collect()
     }
 
+    pub fn arena_ids(&self) -> Vec<&str> {
+        self.arenas.keys().map(String::as_str).collect()
+    }
+
+    pub fn arena_def(&self, arena_id: &str) -> Option<&ArenaDef> {
+        self.arenas.get(arena_id)
+    }
+
+    pub fn arena_display_name_for<'a>(&'a self, arena_id: &'a str, locale: &str) -> &'a str {
+        let fallback = self
+            .arenas
+            .get(arena_id)
+            .map(|a| a.name.as_str())
+            .unwrap_or(arena_id);
+        self.resolve_entry(locale, |f| f.arenas.get(arena_id))
+            .and_then(|e| e.name.as_deref())
+            .unwrap_or(fallback)
+    }
+
+    pub fn effective_match_rules(&self) -> MatchRules {
+        self.custom_rules
+            .as_ref()
+            .map(CustomRulesDef::to_match_rules)
+            .unwrap_or_else(MatchRules::standard_bo3)
+    }
+
     pub fn fighter_pack(&self, fighter_id: &str) -> Option<&FighterPack> {
         self.fighters.get(fighter_id)
     }
@@ -897,18 +1009,28 @@ impl BaseModPack {
         self.to_sim_config_for(id, id)
     }
 
-    /// Converts an explicit `(p1_id, p2_id)` matchup + arena into a deterministic [`SimConfig`].
+    /// Converts an explicit `(p1_id, p2_id)` matchup + default arena into a deterministic [`SimConfig`].
     pub fn to_sim_config_for(&self, p1_id: &str, p2_id: &str) -> Result<SimConfig, ArenaError> {
-        let verts: Vec<(Vec2Fix, EdgeProp)> = self
-            .arena
+        self.to_sim_config_with_arena(p1_id, p2_id, &self.arena.id)
+    }
+
+    /// Converts an explicit `(p1_id, p2_id, arena_id)` selection into a deterministic [`SimConfig`].
+    pub fn to_sim_config_with_arena(
+        &self,
+        p1_id: &str,
+        p2_id: &str,
+        arena_id: &str,
+    ) -> Result<SimConfig, ArenaError> {
+        let arena_src = self.arenas.get(arena_id).unwrap_or(&self.arena);
+        let verts: Vec<(Vec2Fix, EdgeProp)> = arena_src
             .vertices
             .iter()
             .map(|v| (Vec2Fix::new(v.x, v.z), v.edge_prop))
             .collect();
         let arena = Arena2D::from_vertices(
             &verts,
-            Vec2Fix::new(self.arena.p1_spawn_x, self.arena.p1_spawn_z),
-            Vec2Fix::new(self.arena.p2_spawn_x, self.arena.p2_spawn_z),
+            Vec2Fix::new(arena_src.p1_spawn_x, arena_src.p1_spawn_z),
+            Vec2Fix::new(arena_src.p2_spawn_x, arena_src.p2_spawn_z),
         )?;
 
         let fallback = self
@@ -1537,9 +1659,15 @@ mod tests {
         assert_eq!(pack.manifest.id, "base");
         assert_eq!(pack.manifest.mod_type, ModType::Logic);
         assert_eq!(pack.stats.fighter_id, "kuro");
-        assert_eq!(pack.fighters.len(), 2);
+        assert_eq!(pack.fighters.len(), 4);
         assert!(pack.fighters.contains_key("kuro"));
         assert!(pack.fighters.contains_key("kaze"));
+        assert!(pack.fighters.contains_key("tetsuo"));
+        assert!(pack.fighters.contains_key("vex"));
+        assert_eq!(pack.arenas.len(), 3);
+        assert!(pack.arenas.contains_key("octagon_dojo"));
+        assert!(pack.arenas.contains_key("sky_platform"));
+        assert!(pack.arenas.contains_key("grand_hall"));
         assert_eq!(pack.moves[0].id, "jab");
         assert_eq!(pack.moves[1].id, "energy_blast");
 

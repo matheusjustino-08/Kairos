@@ -1,0 +1,28 @@
+[fighter]
+name = "Vex"
+title = "The Astral Weaver"
+bio = "Aerial Zoner with extended staff reach, floaty air drift, and high-velocity astral bolts to dictate arena spacing."
+
+[moves.jab]
+name = "Staff Poke"
+description = "Fast long-reach staff thrust built to check advancing opponents."
+
+[moves.arc_sweep]
+name = "Arc Sweep"
+description = "Sweeping arcane staff arc with generous horizontal spacing."
+
+[moves.void_lance]
+name = "Void Lance"
+description = "Long-range piercing lance thrust delivering heavy guard-gauge pressure."
+
+[moves.astral_bolt]
+name = "Astral Bolt"
+description = "High-velocity energy projectile usable both on the ground and mid-air."
+
+[moves.blink_thrust]
+name = "Blink Thrust"
+description = "Swift Snap-Step lunging stab to punish whiffed pokes."
+
+[moves.sky_barrage]
+name = "Sky Barrage"
+description = "Airborne arcane volley preserving aerial momentum while zoning from above."

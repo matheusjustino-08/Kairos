@@ -17,6 +17,9 @@ export interface ModCatalogEntry {
   slug: string;
   name: string;
   version: string;
+  previousVersion?: string;
+  changelog?: string;
+  dependencies?: string[];
   modApi: number;
   category: ModCategory;
   modType: "logic" | "cosmetic";

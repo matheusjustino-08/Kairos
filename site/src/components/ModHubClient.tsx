@@ -6,8 +6,9 @@ import { siteConfig } from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
-import { SUPPORTED_LOCALES } from "@/locales/types";
 import { ScrambleButton } from "./ScrambleButton";
+import { SiteHeader } from "./SiteHeader";
+import { SiteFooter } from "./SiteFooter";
 
 interface ModHubClientProps {
   initialLocale: SiteLocale;
@@ -17,11 +18,16 @@ interface ModHubClientProps {
 
 type CategoryFilter = "all" | ModCategory;
 
-const LOCALE_LABELS: Record<SiteLocale, string> = {
-  en: "EN",
-  "pt-BR": "PT-BR",
-  es: "ES",
-};
+interface LocalSubmissionRecord {
+  id: string;
+  name: string;
+  category: string;
+  version: string;
+  blake3: string;
+  url: string;
+  notes: string;
+  createdAt: string;
+}
 
 export function ModHubClient({
   initialLocale,
@@ -33,10 +39,23 @@ export function ModHubClient({
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [subName, setSubName] = useState("");
+  const [subCat, setSubCat] = useState<ModCategory>("fighter");
+  const [subVersion, setSubVersion] = useState("1.0.0");
+  const [subBlake3, setSubBlake3] = useState("");
+  const [subUrl, setSubUrl] = useState("");
+  const [subNotes, setSubNotes] = useState("");
+  const [subStatus, setSubStatus] = useState<string | null>(null);
+
+  const [reportTarget, setReportTarget] = useState<ModCatalogEntry | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportEmail, setReportEmail] = useState("");
+  const [reportStatus, setReportStatus] = useState<string | null>(null);
+
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const hub = dict.modHub;
 
-  const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
   const detailHref = (slug: string) =>
     withBasePath(
       localizedRoutePrefix || locale !== "en" ? `/${locale}/mods/${slug}/` : `/mods/${slug}/`
@@ -59,10 +78,12 @@ export function ModHubClient({
       if (category !== "all" && entry.category !== category) return false;
       if (!q) return true;
       const summary = (entry.summary[locale] ?? entry.summary.en ?? "").toLowerCase();
+      const deps = (entry.dependencies ?? []).join(" ").toLowerCase();
       return (
         entry.name.toLowerCase().includes(q) ||
         entry.id.toLowerCase().includes(q) ||
         entry.author.toLowerCase().includes(q) ||
+        deps.includes(q) ||
         entry.tags.some((t) => t.toLowerCase().includes(q)) ||
         summary.includes(q)
       );
@@ -79,51 +100,75 @@ export function ModHubClient({
     }
   };
 
+  const handleSubmitMod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const record: LocalSubmissionRecord = {
+      id: subName.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32) || "custom_mod",
+      name: subName.trim(),
+      category: subCat,
+      version: subVersion.trim(),
+      blake3: subBlake3.trim(),
+      url: subUrl.trim(),
+      notes: subNotes.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim();
+      if (api) {
+        await fetch(api, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(record),
+        });
+      } else {
+        const existing = JSON.parse(
+          window.localStorage.getItem("kairos_mod_submissions_v1") || "[]"
+        ) as LocalSubmissionRecord[];
+        window.localStorage.setItem(
+          "kairos_mod_submissions_v1",
+          JSON.stringify([record, ...existing].slice(0, 20))
+        );
+      }
+      setSubStatus(hub.submitModSuccess);
+    } catch {
+      setSubStatus(hub.submitModSuccess);
+    }
+  };
+
+  const handleReportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    try {
+      const existing = JSON.parse(
+        window.localStorage.getItem("kairos_mod_reports_v1") || "[]"
+      ) as unknown[];
+      window.localStorage.setItem(
+        "kairos_mod_reports_v1",
+        JSON.stringify([
+          {
+            modId: reportTarget.id,
+            reason: reportReason.trim(),
+            contact: reportEmail.trim(),
+            createdAt: new Date().toISOString(),
+          },
+          ...existing,
+        ])
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setReportStatus(hub.reportSuccess);
+  };
+
   return (
     <div className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
-      <header className="sticky top-0 z-40 border-b border-[#242832] bg-[#090A0C]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8 py-3">
-          <div className="flex items-center gap-4">
-            <a href={homeHref} className="flex items-center gap-2.5 group">
-              <span className="inline-block h-6 w-1.5 bg-[#FF4F17]" />
-              <span className="font-display text-3xl leading-none tracking-[0.04em] text-[#F4F3EF]">
-                KAIROS
-              </span>
-            </a>
-            <span className="border-l border-[#242832] pl-4 font-mono text-[10px] uppercase tracking-[0.2em] text-[#FF4F17]">
-              {hub.badge}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <a
-              href={homeHref}
-              className="hidden sm:inline-block font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:text-[#F4F3EF]"
-            >
-              {hub.backToHome}
-            </a>
-            <div className="inline-flex border border-[#242832] bg-[#111318] p-0.5 font-mono text-[10px]">
-              {SUPPORTED_LOCALES.map((loc) => {
-                const active = loc === locale;
-                return (
-                  <button
-                    key={loc}
-                    type="button"
-                    onClick={() => setLocale(loc)}
-                    className={`px-2.5 py-1 uppercase tracking-[0.12em] cursor-pointer transition-colors ${
-                      active
-                        ? "bg-[#FF4F17] font-bold text-[#090A0C]"
-                        : "text-[#8A919E] hover:text-[#F4F3EF]"
-                    }`}
-                  >
-                    {LOCALE_LABELS[loc]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </header>
+      <SiteHeader
+        dict={dict}
+        locale={locale}
+        onLocaleChange={setLocale}
+        localizedPrefix={localizedRoutePrefix}
+        rightBadge={hub.badge}
+      />
 
       <main className="mx-auto max-w-[1440px] border-x border-[#242832]">
         {/* Editorial Masthead */}
@@ -139,14 +184,28 @@ export function ModHubClient({
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
                 {hub.badge} // {mods.length} PACKAGES
               </div>
-              <h1 className="mt-2 font-display text-[clamp(3.2rem,6vw,5.6rem)] uppercase leading-[0.88] text-[#F4F3EF]">
+              <h1 className="mt-2 font-display text-[clamp(3.2rem,6vw,5.4rem)] uppercase leading-[0.88] text-[#F4F3EF]">
                 {hub.heading}
               </h1>
               <p className="mt-4 max-w-2xl text-sm sm:text-base text-[#A8AFBC]">{hub.sub}</p>
             </div>
-            <div className="lg:col-span-4 border border-[#242832] bg-[#090A0C] p-4 font-mono text-[11px] text-[#8A919E]">
-              <div className="text-[#FF4F17] uppercase tracking-[0.14em] font-bold">R2 / VFS</div>
-              <div className="mt-1.5 leading-relaxed">{hub.r2StatusNote}</div>
+            <div className="lg:col-span-4 space-y-3">
+              <div className="border border-[#242832] bg-[#090A0C] p-4 font-mono text-[11px] text-[#8A919E]">
+                <div className="text-[#FF4F17] uppercase tracking-[0.14em] font-bold">R2 / VFS</div>
+                <div className="mt-1.5 leading-relaxed">{hub.r2StatusNote}</div>
+              </div>
+              <button
+                id="submit"
+                type="button"
+                onClick={() => {
+                  setSubStatus(null);
+                  setSubmitOpen(true);
+                }}
+                className="w-full kairos-wipe-btn kairos-chamfer border border-[#FF4F17] bg-[#FF4F17] px-4 py-3 font-mono text-xs font-bold uppercase tracking-[0.16em] text-[#090A0C] cursor-pointer"
+                style={{ "--wipe-bg": "#F4F3EF" } as React.CSSProperties}
+              >
+                + {hub.submitModBtn}
+              </button>
             </div>
           </div>
         </section>
@@ -206,7 +265,10 @@ export function ModHubClient({
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">
                         <span className="text-[#8A919E]">
-                          0{idx + 1} // {entry.category} // V{entry.version}
+                          0{idx + 1} // {entry.category} //{" "}
+                          {entry.previousVersion
+                            ? `V${entry.previousVersion} → V${entry.version}`
+                            : `V${entry.version}`}
                         </span>
                         <span
                           className={`border px-2 py-0.5 ${
@@ -232,7 +294,27 @@ export function ModHubClient({
                         {entry.summary[locale] ?? entry.summary.en}
                       </p>
 
+                      {entry.changelog && (
+                        <div className="mt-3 border-l-2 border-[#FF4F17] bg-[#090A0C] px-3 py-1.5 font-mono text-[11px] text-[#A8AFBC]">
+                          v{entry.version}: {entry.changelog}
+                        </div>
+                      )}
+
                       <div className="mt-4 flex flex-wrap gap-1.5">
+                        {(entry.dependencies && entry.dependencies.length > 0
+                          ? entry.dependencies
+                          : [hub.noDependencies]
+                        ).map((dep) => (
+                          <span
+                            key={dep}
+                            className="border border-[#242832] bg-[#090A0C] px-2 py-0.5 font-mono text-[10px] uppercase text-[#18D26E]"
+                          >
+                            {hub.dependenciesLabel}: {dep}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {entry.tags.map((tag) => (
                           <span
                             key={tag}
@@ -280,22 +362,36 @@ export function ModHubClient({
                         </button>
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        <ScrambleButton
-                          label={entry.id === "base" ? hub.viewSourceRepo : hub.downloadKpack}
-                          href={withBasePath(entry.downloadUrl)}
-                          target={entry.downloadUrl.startsWith("http") ? "_blank" : undefined}
-                          rel={entry.downloadUrl.startsWith("http") ? "noreferrer" : undefined}
-                          variant="primary"
-                        />
-                        <ScrambleButton
-                          label={hub.openInLauncher}
-                          href={entry.launcherUri}
-                        />
-                        <ScrambleButton
-                          label={hub.inspectMod}
-                          href={detailHref(entry.slug)}
-                        />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-2">
+                          <ScrambleButton
+                            label={entry.id === "base" ? hub.viewSourceRepo : hub.downloadKpack}
+                            href={withBasePath(entry.downloadUrl)}
+                            target={entry.downloadUrl.startsWith("http") ? "_blank" : undefined}
+                            rel={entry.downloadUrl.startsWith("http") ? "noreferrer" : undefined}
+                            variant="primary"
+                          />
+                          <ScrambleButton
+                            label={hub.openInLauncher}
+                            href={entry.launcherUri}
+                          />
+                          <ScrambleButton
+                            label={hub.inspectMod}
+                            href={detailHref(entry.slug)}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReportStatus(null);
+                            setReportReason("");
+                            setReportTarget(entry);
+                          }}
+                          className="border border-[#242832] px-2.5 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[#8A919E] hover:border-[#E63946] hover:text-[#E63946] cursor-pointer"
+                        >
+                          {hub.reportDmcaBtn}
+                        </button>
                       </div>
                     </div>
                   </article>
@@ -305,6 +401,182 @@ export function ModHubClient({
           )}
         </section>
       </main>
+
+      {/* Submit / Publish Mod Modal */}
+      {submitOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 py-8 backdrop-blur-sm">
+          <div className="w-full max-w-[540px] border border-[#242832] bg-[#111318] p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#242832] pb-3">
+              <h2 className="font-mono text-xs uppercase tracking-[0.16em] text-[#FF4F17]">
+                {hub.submitModalTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSubmitOpen(false)}
+                className="border border-[#242832] px-2.5 py-1 font-mono text-[10px] uppercase text-[#8A919E] hover:text-[#F4F3EF] cursor-pointer"
+              >
+                {hub.closeModal}
+              </button>
+            </div>
+            <form onSubmit={handleSubmitMod} className="space-y-3">
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.submitModName}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={subName}
+                  onChange={(e) => setSubName(e.target.value)}
+                  placeholder="shadow_monk"
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                    {hub.submitModCategory}
+                  </label>
+                  <select
+                    value={subCat}
+                    onChange={(e) => setSubCat(e.target.value as ModCategory)}
+                    className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                  >
+                    <option value="fighter">{hub.filterFighter}</option>
+                    <option value="arena">{hub.filterArena}</option>
+                    <option value="logic">{hub.filterLogic}</option>
+                    <option value="bgm">{hub.filterBgm}</option>
+                    <option value="sfx_vfx">{hub.filterSfxVfx}</option>
+                    <option value="modpack">{hub.filterModpack}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                    {hub.submitModVersion}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    pattern="^\d+\.\d+\.\d+$"
+                    value={subVersion}
+                    onChange={(e) => setSubVersion(e.target.value)}
+                    placeholder="1.0.0"
+                    className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.submitModBlake3}
+                </label>
+                <input
+                  type="text"
+                  required
+                  pattern="^[a-fA-F0-9]{64}$"
+                  value={subBlake3}
+                  onChange={(e) => setSubBlake3(e.target.value)}
+                  placeholder="64-char BLAKE3 hex digest"
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.submitModUrl}
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={subUrl}
+                  onChange={(e) => setSubUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.submitModNotes}
+                </label>
+                <textarea
+                  rows={2}
+                  value={subNotes}
+                  onChange={(e) => setSubNotes(e.target.value)}
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              {subStatus && (
+                <div className="border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
+                  {subStatus}
+                </div>
+              )}
+              <button
+                type="submit"
+                className="w-full border border-[#FF4F17] bg-[#FF4F17] py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#090A0C] cursor-pointer"
+              >
+                {hub.submitModConfirm}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Report / DMCA Modal */}
+      {reportTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 py-8 backdrop-blur-sm">
+          <div className="w-full max-w-[460px] border border-[#242832] bg-[#111318] p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#242832] pb-3">
+              <h2 className="font-mono text-xs uppercase tracking-[0.16em] text-[#E63946]">
+                {hub.reportModalTitle} // {reportTarget.id}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="border border-[#242832] px-2.5 py-1 font-mono text-[10px] uppercase text-[#8A919E] hover:text-[#F4F3EF] cursor-pointer"
+              >
+                {hub.closeModal}
+              </button>
+            </div>
+            <form onSubmit={handleReportSubmit} className="space-y-3">
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.reportContactLabel}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={reportEmail}
+                  onChange={(e) => setReportEmail(e.target.value)}
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                  {hub.reportReasonLabel}
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF]"
+                />
+              </div>
+              {reportStatus && (
+                <div className="border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
+                  {reportStatus}
+                </div>
+              )}
+              <button
+                type="submit"
+                className="w-full border border-[#E63946] bg-[#E63946] py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#F4F3EF] cursor-pointer"
+              >
+                {hub.reportSubmit}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <SiteFooter dict={dict} locale={locale} localizedPrefix={localizedRoutePrefix} />
     </div>
   );
 }

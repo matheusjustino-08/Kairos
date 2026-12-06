@@ -1,14 +1,77 @@
 use kairos_mod::BaseModPack;
+use kairos_sim::MatchRules;
 
 use crate::i18n::{I18n, Locale};
 
-/// Localized character selection UI (`F10`) allowing players to switch P1 and P2 fighters
-/// from the loaded modpack in Local and Training modes.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum RulesPreset {
+    #[default]
+    Standard,
+    OneHitKo,
+    LowGravity,
+    InfiniteKairos,
+    ModRules,
+}
+
+impl RulesPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Standard,
+        Self::OneHitKo,
+        Self::LowGravity,
+        Self::InfiniteKairos,
+        Self::ModRules,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::OneHitKo,
+            Self::OneHitKo => Self::LowGravity,
+            Self::LowGravity => Self::InfiniteKairos,
+            Self::InfiniteKairos => Self::ModRules,
+            Self::ModRules => Self::Standard,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Standard => Self::ModRules,
+            Self::OneHitKo => Self::Standard,
+            Self::LowGravity => Self::OneHitKo,
+            Self::InfiniteKairos => Self::LowGravity,
+            Self::ModRules => Self::InfiniteKairos,
+        }
+    }
+
+    pub fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Standard => "char_select.rules_standard",
+            Self::OneHitKo => "char_select.rules_one_hit",
+            Self::LowGravity => "char_select.rules_low_grav",
+            Self::InfiniteKairos => "char_select.rules_inf_kairos",
+            Self::ModRules => "char_select.rules_mod",
+        }
+    }
+
+    pub fn to_match_rules(self, pack: &BaseModPack) -> MatchRules {
+        match self {
+            Self::Standard => MatchRules::standard_bo3(),
+            Self::OneHitKo => MatchRules::one_hit_ko(),
+            Self::LowGravity => MatchRules::low_gravity(),
+            Self::InfiniteKairos => MatchRules::infinite_kairos(),
+            Self::ModRules => pack.effective_match_rules(),
+        }
+    }
+}
+
+/// Localized character, arena, and rules selection UI (`F10`) allowing players to switch
+/// fighters, stages, and custom rulesets from the loaded modpack in Local and Training modes.
 #[derive(Debug)]
 pub struct FighterSelectUi {
     pub open: bool,
     pub p1_id: String,
     pub p2_id: String,
+    pub arena_id: String,
+    pub rules_preset: RulesPreset,
     pub status_msg: Option<String>,
 }
 
@@ -29,10 +92,23 @@ impl FighterSelectUi {
             .or_else(|| ids.get(1).copied())
             .unwrap_or(p1.as_str())
             .to_owned();
+        let arena_id = pack
+            .arena_ids()
+            .into_iter()
+            .next()
+            .unwrap_or("octagon_dojo")
+            .to_owned();
+        let rules_preset = if pack.custom_rules.is_some() {
+            RulesPreset::ModRules
+        } else {
+            RulesPreset::Standard
+        };
         Self {
             open: false,
             p1_id: p1,
             p2_id: p2,
+            arena_id,
+            rules_preset,
             status_msg: None,
         }
     }
@@ -53,7 +129,7 @@ impl FighterSelectUi {
         let title = i18n.get(locale, "fighter_select.title").to_owned();
 
         egui::Window::new(title)
-            .default_width(380.0)
+            .default_width(430.0)
             .show(ctx, |ui| {
                 if online_locked {
                     ui.colored_label(
@@ -109,6 +185,29 @@ impl FighterSelectUi {
                                 ("dash", &fp.stats.dash_speed.to_string()),
                             ],
                         ));
+                    }
+                });
+
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(i18n.get(locale, "char_select.arena_label"));
+                    for aid in pack.arena_ids() {
+                        let aname = pack.arena_display_name_for(aid, lang);
+                        if ui.selectable_label(self.arena_id == aid, aname).clicked() {
+                            self.arena_id = aid.to_owned();
+                        }
+                    }
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(i18n.get(locale, "char_select.rules_label"));
+                    for preset in RulesPreset::ALL {
+                        if ui
+                            .selectable_label(self.rules_preset == preset, i18n.get(locale, preset.i18n_key()))
+                            .clicked()
+                        {
+                            self.rules_preset = preset;
+                        }
                     }
                 });
 

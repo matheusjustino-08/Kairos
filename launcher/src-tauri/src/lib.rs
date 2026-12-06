@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use kairos_mod::package::pack_dir_to_kpack_bytes;
 use kairos_mod::{
     KairosUri, ModProfile, ModType, compute_profile_logic_blake3, default_profiles_dir,
     download_and_install_mod, list_profiles as load_profiles_in_dir, sanitize_profile_name,
@@ -29,6 +30,48 @@ pub struct UpdateStatus {
     pub notes: String,
     pub download_url: Option<String>,
     pub offline: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StudioExportRequest {
+    pub mode: String,
+    pub mod_id: String,
+    pub mod_name: String,
+    pub author: String,
+    pub glb_path: String,
+    pub archetype: String,
+    pub max_hp: i32,
+    pub run_speed: String,
+    pub jump_velocity: String,
+    pub gravity: String,
+    pub move_name: String,
+    pub startup: u16,
+    pub active: u16,
+    pub recovery: u16,
+    pub damage: i32,
+    pub reach: String,
+    pub radius: String,
+    pub sfx_path: String,
+    pub bgm_path: String,
+    pub vfx_primary: String,
+    pub vfx_secondary: String,
+    pub arena_radius: String,
+    pub arena_shape: String,
+    pub rules_preset: String,
+    pub one_hit_ko: bool,
+    pub infinite_kairos: bool,
+    pub hp_scale: String,
+    pub damage_scale: String,
+    pub gravity_scale: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioExportResult {
+    pub mod_dir: String,
+    pub kpack_path: String,
+    pub logic_blake3: String,
+    pub package_blake3: String,
+    pub max_glb_triangles: usize,
 }
 
 fn workspace_root() -> PathBuf {
@@ -233,13 +276,24 @@ fn list_installed_mods() -> Vec<LocalModInfo> {
 }
 
 #[tauri::command]
-fn launch_game(profile: String, lang: String, uri: Option<String>) -> Result<String, String> {
+fn launch_game(
+    profile: String,
+    lang: String,
+    uri: Option<String>,
+    user: Option<String>,
+) -> Result<String, String> {
     let exe = find_companion_binary("kairos-app")
         .ok_or_else(|| "kairos-app binary not found beside launcher or in target/".to_owned())?;
     let mut cmd = Command::new(&exe);
     cmd.current_dir(workspace_root());
     cmd.arg("--profile").arg(&profile);
     cmd.arg("--lang").arg(&lang);
+    if let Some(ref raw_user) = user {
+        let trimmed = raw_user.trim();
+        if !trimmed.is_empty() {
+            cmd.arg("--user").arg(trimmed);
+        }
+    }
     if let Some(ref raw_uri) = uri {
         let trimmed = raw_uri.trim();
         if !trimmed.is_empty() {
@@ -248,6 +302,260 @@ fn launch_game(profile: String, lang: String, uri: Option<String>) -> Result<Str
     }
     cmd.spawn().map_err(|e| format!("failed launching {}: {e}", exe.display()))?;
     Ok(format!("LAUNCHED {} (--profile {profile} --lang {lang})", exe.display()))
+}
+
+fn sanitize_studio_mod_id(raw: &str) -> Result<String, String> {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    if cleaned.is_empty()
+        || cleaned == "base"
+        || cleaned.starts_with('.')
+        || cleaned.contains("..")
+    {
+        return Err(format!("invalid mod_id '{raw}'"));
+    }
+    Ok(cleaned)
+}
+
+fn toml_escape(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Creates a validated mod directory and exports a `.kpack` package under `root`.
+pub fn studio_create_and_export_in_root(
+    root: &Path,
+    req: &StudioExportRequest,
+) -> Result<StudioExportResult, String> {
+    let mod_id = sanitize_studio_mod_id(&req.mod_id)?;
+    let mod_name = if req.mod_name.trim().is_empty() {
+        mod_id.clone()
+    } else {
+        req.mod_name.trim().to_owned()
+    };
+    let author = if req.author.trim().is_empty() {
+        "KAIROS Creator".to_owned()
+    } else {
+        req.author.trim().to_owned()
+    };
+
+    let mod_dir = root.join("mods").join(&mod_id);
+    if mod_dir.exists() {
+        fs::remove_dir_all(&mod_dir).map_err(|e| format!("reset mod dir failed: {e}"))?;
+    }
+    fs::create_dir_all(&mod_dir).map_err(|e| format!("create mod dir failed: {e}"))?;
+
+    let manifest_toml = format!(
+        "# author = \"{}\"\nid = \"{}\"\nname = \"{}\"\nversion = \"1.0.0\"\nmod_api = 1\npriority = 10\ntype = \"logic\"\ndependencies = []\n",
+        toml_escape(&author),
+        toml_escape(&mod_id),
+        toml_escape(&mod_name),
+    );
+    fs::write(mod_dir.join("manifest.toml"), manifest_toml)
+        .map_err(|e| format!("write manifest.toml failed: {e}"))?;
+
+    match req.mode.as_str() {
+        "arena" => {
+            let arenas_dir = mod_dir.join("arenas");
+            fs::create_dir_all(&arenas_dir).map_err(|e| format!("create arenas dir: {e}"))?;
+            let r: f64 = req
+                .arena_radius
+                .trim()
+                .parse::<f64>()
+                .unwrap_or(6.5)
+                .clamp(3.0, 20.0);
+            let vertices = if req.arena_shape.eq_ignore_ascii_case("square") {
+                format!(
+                    "[[vertices]]\nx = \"{r:.2}\"\nz = \"{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{r:.2}\"\nz = \"{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{r:.2}\"\nz = \"-{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"{r:.2}\"\nz = \"-{r:.2}\"\nedge_prop = \"wall_splat\"\n"
+                )
+            } else {
+                let d = r * 0.42;
+                format!(
+                    "[[vertices]]\nx = \"{r:.2}\"\nz = \"{d:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"{d:.2}\"\nz = \"{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{d:.2}\"\nz = \"{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{r:.2}\"\nz = \"{d:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{r:.2}\"\nz = \"-{d:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"-{d:.2}\"\nz = \"-{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"{d:.2}\"\nz = \"-{r:.2}\"\nedge_prop = \"wall_splat\"\n\n\
+                     [[vertices]]\nx = \"{r:.2}\"\nz = \"-{d:.2}\"\nedge_prop = \"wall_splat\"\n"
+                )
+            };
+            let arena_toml = format!(
+                "id = \"{}\"\nname = \"{}\"\np1_spawn_x = \"-1.50\"\np1_spawn_z = \"0.0\"\np2_spawn_x = \"1.50\"\np2_spawn_z = \"0.0\"\n\n{}",
+                toml_escape(&mod_id),
+                toml_escape(&mod_name),
+                vertices
+            );
+            fs::write(arenas_dir.join(format!("{mod_id}.toml")), arena_toml)
+                .map_err(|e| format!("write arena.toml failed: {e}"))?;
+        }
+        "rules" => {
+            let (one_hit_ko, infinite_kairos, hp_scale, dmg_scale, grav_scale) =
+                match req.rules_preset.as_str() {
+                    "one_hit_ko" => (true, req.infinite_kairos, "1.0", "1.0", "1.0"),
+                    "low_gravity" => (req.one_hit_ko, req.infinite_kairos, "1.0", "1.0", "0.55"),
+                    "infinite_kairos" => (req.one_hit_ko, true, "1.0", "1.0", "1.0"),
+                    _ => (
+                        req.one_hit_ko,
+                        req.infinite_kairos,
+                        req.hp_scale.trim(),
+                        req.damage_scale.trim(),
+                        req.gravity_scale.trim(),
+                    ),
+                };
+            let rules_toml = format!(
+                "one_hit_ko = {one_hit_ko}\nhp_scale = \"{}\"\ndamage_scale = \"{}\"\ngravity_scale = \"{}\"\ninfinite_kairos = {infinite_kairos}\n",
+                if hp_scale.is_empty() { "1.0" } else { hp_scale },
+                if dmg_scale.is_empty() { "1.0" } else { dmg_scale },
+                if grav_scale.is_empty() { "1.0" } else { grav_scale },
+            );
+            fs::write(mod_dir.join("rules.toml"), rules_toml)
+                .map_err(|e| format!("write rules.toml failed: {e}"))?;
+        }
+        _ => {
+            let fighter_dir = mod_dir.join("fighters").join(&mod_id);
+            let moves_dir = fighter_dir.join("moves");
+            let locales_dir = fighter_dir.join("locales");
+            fs::create_dir_all(&moves_dir).map_err(|e| format!("create moves dir: {e}"))?;
+            fs::create_dir_all(&locales_dir).map_err(|e| format!("create locales dir: {e}"))?;
+
+            let run_spd = if req.run_speed.trim().is_empty() { "0.10" } else { req.run_speed.trim() };
+            let jump_vel = if req.jump_velocity.trim().is_empty() { "0.22" } else { req.jump_velocity.trim() };
+            let grav = if req.gravity.trim().is_empty() { "0.016" } else { req.gravity.trim() };
+            let stats_toml = format!(
+                "fighter_id = \"{}\"\ndisplay_name = \"{}\"\nmax_hp = {}\nmax_stamina = 1000\nstamina_regen_per_frame = 4\nmax_guard_gauge = 600\nguard_regen_per_frame = 3\nguard_break_stun_frames = 38\nrun_speed = \"{}\"\njump_velocity = \"{}\"\ngravity = \"{}\"\nair_drift_accel = \"0.010\"\nmax_air_horizontal_speed = \"0.095\"\ndash_speed = \"0.24\"\ndash_duration_frames = 14\ndash_cancel_frame = 4\ndash_stamina_cost = 150\ndodge_duration_frames = 18\ndodge_invuln_frames = 8\ndodge_speed = \"0.14\"\ndodge_stamina_cost = 120\nsubstitution_stamina_cost = 450\npushbox_radius = \"0.36\"\npushbox_height = \"1.80\"\nhurtbox_radius = \"0.30\"\nhurtbox_bottom_y = \"0.10\"\nhurtbox_top_y = \"1.78\"\n",
+                toml_escape(&mod_id),
+                toml_escape(&mod_name),
+                req.max_hp.clamp(200, 5000),
+                toml_escape(run_spd),
+                toml_escape(jump_vel),
+                toml_escape(grav),
+            );
+            fs::write(fighter_dir.join("stats.toml"), stats_toml)
+                .map_err(|e| format!("write stats.toml failed: {e}"))?;
+
+            let reach = if req.reach.trim().is_empty() { "1.15" } else { req.reach.trim() };
+            let radius = if req.radius.trim().is_empty() { "0.24" } else { req.radius.trim() };
+            let jab_toml = format!(
+                "id = \"jab\"\nkind = \"Melee\"\nair_ok = true\ntracking_frames = 5\ncancel_into_dash_on_hit = true\nstartup_frames = {}\nactive_frames = {}\nrecovery_frames = {}\ndamage = {}\nchip_damage = 8\nguard_damage = 140\nstamina_cost = 0\nhitstop_frames = 4\nhitstun_frames = 16\nblockstun_frames = 10\npushback_on_hit = \"0.35\"\npushback_on_block = \"0.28\"\nlaunch_vel_y = \"0.00\"\nhitbox_radius = \"{}\"\nprojectile_speed = \"0.00\"\nprojectile_radius = \"0.00\"\nprojectile_lifetime_frames = 0\n\n[hitbox_a]\nx = \"0.20\"\ny = \"1.18\"\nz = \"0.05\"\n\n[hitbox_b]\nx = \"{}\"\ny = \"1.25\"\nz = \"0.00\"\n\n[projectile_spawn_offset]\nx = \"0.00\"\ny = \"0.00\"\nz = \"0.00\"\n",
+                req.startup.clamp(1, 60),
+                req.active.clamp(1, 30),
+                req.recovery.clamp(1, 90),
+                req.damage.clamp(1, 9999),
+                toml_escape(radius),
+                toml_escape(reach),
+            );
+            fs::write(moves_dir.join("jab.toml"), jab_toml)
+                .map_err(|e| format!("write jab.toml failed: {e}"))?;
+
+            let triggers_toml = "[[triggers]]\nbutton = \"Light\"\ncontext = \"Ground\"\nmove_id = \"jab\"\npriority = 10\n";
+            fs::write(fighter_dir.join("triggers.toml"), triggers_toml)
+                .map_err(|e| format!("write triggers.toml failed: {e}"))?;
+
+            let move_label = if req.move_name.trim().is_empty() {
+                "Signature Strike"
+            } else {
+                req.move_name.trim()
+            };
+            let archetype = if req.archetype.trim().is_empty() {
+                "all_rounder"
+            } else {
+                req.archetype.trim()
+            };
+            for loc in ["en", "pt-BR", "es"] {
+                let loc_toml = format!(
+                    "display_name = \"{}\"\narchetype = \"{}\"\n\n[moves]\njab = \"{}\"\n",
+                    toml_escape(&mod_name),
+                    toml_escape(archetype),
+                    toml_escape(move_label),
+                );
+                fs::write(locales_dir.join(format!("{loc}.toml")), loc_toml)
+                    .map_err(|e| format!("write locale {loc}.toml failed: {e}"))?;
+            }
+
+            let glb_src = req.glb_path.trim();
+            if !glb_src.is_empty() && Path::new(glb_src).is_file() {
+                fs::copy(glb_src, fighter_dir.join("model.glb"))
+                    .map_err(|e| format!("copy .glb failed: {e}"))?;
+            }
+        }
+    }
+
+    let vfx_primary = if req.vfx_primary.trim().is_empty() { "#FF4F17" } else { req.vfx_primary.trim() };
+    let vfx_secondary = if req.vfx_secondary.trim().is_empty() { "#00F0FF" } else { req.vfx_secondary.trim() };
+    fs::write(
+        mod_dir.join("vfx.toml"),
+        format!(
+            "hit_spark_color = \"{}\"\nparry_flash_color = \"{}\"\n",
+            toml_escape(vfx_primary),
+            toml_escape(vfx_secondary),
+        ),
+    )
+    .map_err(|e| format!("write vfx.toml failed: {e}"))?;
+
+    let sfx_src = req.sfx_path.trim();
+    if !sfx_src.is_empty() && Path::new(sfx_src).is_file() {
+        let audio_sfx_dir = mod_dir.join("audio").join("sfx");
+        fs::create_dir_all(&audio_sfx_dir).map_err(|e| format!("create audio/sfx dir: {e}"))?;
+        let ext = Path::new(sfx_src)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("wav");
+        let dest_name = format!("studio_hit.{ext}");
+        fs::copy(sfx_src, audio_sfx_dir.join(&dest_name))
+            .map_err(|e| format!("copy sfx failed: {e}"))?;
+        fs::write(
+            mod_dir.join("audio").join("sfx.toml"),
+            format!("hit_light = \"audio/sfx/{dest_name}\"\n"),
+        )
+        .map_err(|e| format!("write audio/sfx.toml failed: {e}"))?;
+    }
+
+    let bgm_src = req.bgm_path.trim();
+    if !bgm_src.is_empty() && Path::new(bgm_src).is_file() {
+        let audio_bgm_dir = mod_dir.join("audio").join("bgm");
+        fs::create_dir_all(&audio_bgm_dir).map_err(|e| format!("create audio/bgm dir: {e}"))?;
+        let ext = Path::new(bgm_src)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("ogg");
+        let dest_name = format!("studio_theme.{ext}");
+        fs::copy(bgm_src, audio_bgm_dir.join(&dest_name))
+            .map_err(|e| format!("copy bgm failed: {e}"))?;
+        fs::write(
+            mod_dir.join("audio").join("soundtrack.toml"),
+            format!("battle = \"audio/bgm/{dest_name}\"\nbattle_playlist = [\"audio/bgm/{dest_name}\"]\n"),
+        )
+        .map_err(|e| format!("write audio/soundtrack.toml failed: {e}"))?;
+    }
+
+    let report = validate_mod_dir(&mod_dir).map_err(|e| format!("validate mod failed: {e}"))?;
+    let kpack_bytes = pack_dir_to_kpack_bytes(&mod_dir).map_err(|e| format!("pack kpack failed: {e}"))?;
+    let exports_dir = root.join("exports");
+    fs::create_dir_all(&exports_dir).map_err(|e| format!("create exports dir: {e}"))?;
+    let kpack_path = exports_dir.join(format!("{mod_id}.kpack"));
+    fs::write(&kpack_path, &kpack_bytes).map_err(|e| format!("write kpack failed: {e}"))?;
+    let package_blake3 = blake3::hash(&kpack_bytes).to_hex().to_string();
+
+    Ok(StudioExportResult {
+        mod_dir: mod_dir.display().to_string(),
+        kpack_path: kpack_path.display().to_string(),
+        logic_blake3: report.logic_blake3,
+        package_blake3,
+        max_glb_triangles: report.max_glb_triangles,
+    })
+}
+
+#[tauri::command]
+fn studio_create_and_export_mod(req: StudioExportRequest) -> Result<StudioExportResult, String> {
+    studio_create_and_export_in_root(&workspace_root(), &req)
 }
 
 #[tauri::command]
@@ -376,6 +684,7 @@ pub fn run() {
             compute_profile_hash,
             list_installed_mods,
             launch_game,
+            studio_create_and_export_mod,
             run_import_fighter,
             fetch_mod_hub,
             install_mod_from_hub,
@@ -447,5 +756,63 @@ mod tests {
         assert!(parsed.update_available);
         assert_eq!(parsed.latest_version.as_deref(), Some("1.2.0"));
         assert!(!parsed.offline);
+    }
+
+    #[test]
+    fn studio_exports_valid_fighter_and_rules_kpacks_with_blake3() {
+        let tmp = std::env::temp_dir().join(format!("kairos_studio_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let fighter_req = StudioExportRequest {
+            mode: "fighter".into(),
+            mod_id: "ronin_studio".into(),
+            mod_name: "Ronin Studio".into(),
+            author: "KAIROS QA".into(),
+            glb_path: String::new(),
+            archetype: "rushdown".into(),
+            max_hp: 980,
+            run_speed: "0.11".into(),
+            jump_velocity: "0.23".into(),
+            gravity: "0.016".into(),
+            move_name: "Quick Slash".into(),
+            startup: 6,
+            active: 4,
+            recovery: 11,
+            damage: 85,
+            reach: "1.20".into(),
+            radius: "0.25".into(),
+            sfx_path: String::new(),
+            bgm_path: String::new(),
+            vfx_primary: "#FF4F17".into(),
+            vfx_secondary: "#00F0FF".into(),
+            arena_radius: "6.5".into(),
+            arena_shape: "octagon".into(),
+            rules_preset: "standard".into(),
+            one_hit_ko: false,
+            infinite_kairos: false,
+            hp_scale: "1.0".into(),
+            damage_scale: "1.0".into(),
+            gravity_scale: "1.0".into(),
+        };
+        let res = studio_create_and_export_in_root(&tmp, &fighter_req).expect("fighter export");
+        assert_eq!(res.logic_blake3.len(), 64);
+        assert_eq!(res.package_blake3.len(), 64);
+        assert!(Path::new(&res.kpack_path).exists());
+
+        let rules_req = StudioExportRequest {
+            mode: "rules".into(),
+            mod_id: "turbo_one_hit".into(),
+            mod_name: "1-Hit KO Studio".into(),
+            rules_preset: "one_hit_ko".into(),
+            one_hit_ko: true,
+            ..fighter_req
+        };
+        let rres = studio_create_and_export_in_root(&tmp, &rules_req).expect("rules export");
+        assert_eq!(rres.logic_blake3.len(), 64);
+        assert!(Path::new(&rres.kpack_path).exists());
+        assert_ne!(res.logic_blake3, rres.logic_blake3);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

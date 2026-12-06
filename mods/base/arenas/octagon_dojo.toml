@@ -1,0 +1,46 @@
+id = "octagon_dojo"
+name = "Octagon Dojo"
+p1_spawn_x = "-1.25"
+p1_spawn_z = "0.0"
+p2_spawn_x = "1.25"
+p2_spawn_z = "0.0"
+
+[[vertices]]
+x = "6.0"
+z = "2.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "2.5"
+z = "6.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-2.5"
+z = "6.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-6.0"
+z = "2.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-6.0"
+z = "-2.5"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "-2.5"
+z = "-6.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "2.5"
+z = "-6.0"
+edge_prop = "wall_splat"
+
+[[vertices]]
+x = "6.0"
+z = "-2.5"
+edge_prop = "wall_splat"

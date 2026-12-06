@@ -1,9 +1,14 @@
-use kairos_sim::{Fighter, FighterState, GameState, RawInput, SimConfig};
+use std::collections::VecDeque;
+
+use kairos_render::DebugRenderFlags;
+use kairos_sim::{Fighter, FighterState, GameState, RawInput, SimConfig, SimEvent, SimEventKind};
 
 use crate::i18n::{I18n, Locale};
 
 pub const DUMMY_SLOT_COUNT: usize = 5;
 pub const MAX_DUMMY_RECORD_FRAMES: usize = 600;
+pub const TIMELINE_WINDOW_FRAMES: usize = 60;
+pub const INPUT_HISTORY_CAP: usize = 15;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum DummyMode {
@@ -20,6 +25,36 @@ pub enum DummyMode {
         active_slot: usize,
         cursor: usize,
     },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TimelinePhase {
+    Neutral,
+    Startup,
+    Active,
+    Recovery,
+    Stun,
+    HitstopOrInvuln,
+}
+
+impl TimelinePhase {
+    pub fn color(self) -> egui::Color32 {
+        match self {
+            Self::Neutral => egui::Color32::from_rgb(38, 44, 56),
+            Self::Startup => egui::Color32::from_rgb(46, 204, 113), // Green
+            Self::Active => egui::Color32::from_rgb(255, 79, 23),   // Red/Vermilion
+            Self::Recovery => egui::Color32::from_rgb(56, 152, 255), // Blue
+            Self::Stun => egui::Color32::from_rgb(241, 196, 15),    // Yellow
+            Self::HitstopOrInvuln => egui::Color32::from_rgb(244, 243, 239), // White
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputHistoryEntry {
+    pub bits: u32,
+    pub label: String,
+    pub frames: u16,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -40,12 +75,19 @@ impl SplitMix64 {
     }
 }
 
-/// Training Mode state: 1-button Save/Load State (`F5`/`F6`), real-time Frame Data HUD
-/// (HP, Stamina, Guard Gauge, State, Advantage), and 5-slot Recordable P2 Dummy (`F7`/`F8`).
+/// Training Mode & Debug Pro state: Save/Load State (`F8`/`F9`), Frame-Step (`F5`/`F6`),
+/// Slow-Mo (`F7`), Debug Pro Suite (`F3`: individual 3D wireframe layers, 60-frame live
+/// timeline bar, 15-entry P1 Input History tape, Damage/Proration/Hitstun Decay),
+/// and 5-slot Recordable P2 Dummy.
 #[derive(Debug)]
 pub struct TrainingState {
     pub open: bool,
+    pub debug_pro_open: bool,
+    pub debug_flags: DebugRenderFlags,
     pub show_frame_data: bool,
+    pub frame_step_paused: bool,
+    pub frame_step_one: bool,
+    pub slow_mo_scale: f32,
     pub saved_state: Option<GameState>,
     pub slots: [Vec<RawInput>; DUMMY_SLOT_COUNT],
     pub selected_slot: usize,
@@ -53,6 +95,12 @@ pub struct TrainingState {
     pub mode: DummyMode,
     rng: SplitMix64,
     pub last_frame_advantage_p1: i32,
+    pub last_hit_damage: i32,
+    pub last_proration_pct: u16,
+    pub last_hitstun_decay: u16,
+    pub timeline_p1: VecDeque<TimelinePhase>,
+    pub timeline_p2: VecDeque<TimelinePhase>,
+    pub input_history: VecDeque<InputHistoryEntry>,
     pub status_msg: Option<String>,
 }
 
@@ -66,7 +114,12 @@ impl TrainingState {
     pub fn new() -> Self {
         Self {
             open: false,
+            debug_pro_open: false,
+            debug_flags: DebugRenderFlags::all(),
             show_frame_data: false,
+            frame_step_paused: false,
+            frame_step_one: false,
+            slow_mo_scale: 1.0,
             saved_state: None,
             slots: std::array::from_fn(|_| Vec::new()),
             selected_slot: 0,
@@ -74,8 +127,25 @@ impl TrainingState {
             mode: DummyMode::Manual,
             rng: SplitMix64(0x9E37_79B9_7F4A_7C15),
             last_frame_advantage_p1: 0,
+            last_hit_damage: 0,
+            last_proration_pct: 100,
+            last_hitstun_decay: 0,
+            timeline_p1: VecDeque::with_capacity(TIMELINE_WINDOW_FRAMES),
+            timeline_p2: VecDeque::with_capacity(TIMELINE_WINDOW_FRAMES),
+            input_history: VecDeque::with_capacity(INPUT_HISTORY_CAP),
             status_msg: None,
         }
+    }
+
+    pub fn cycle_slow_mo(&mut self) -> f32 {
+        self.slow_mo_scale = if (self.slow_mo_scale - 1.0).abs() < 0.05 {
+            0.5
+        } else if (self.slow_mo_scale - 0.5).abs() < 0.05 {
+            0.25
+        } else {
+            1.0
+        };
+        self.slow_mo_scale
     }
 
     pub fn save_state(&mut self, state: &GameState, locale: Locale, i18n: &I18n) {
@@ -117,7 +187,54 @@ impl TrainingState {
         }
     }
 
+    pub fn record_p1_input(&mut self, raw: RawInput) {
+        let bits = raw.0 & 0x0FFF;
+        if bits == 0 {
+            return;
+        }
+        if let Some(front) = self.input_history.front_mut()
+            && front.bits == bits
+        {
+            front.frames = front.frames.saturating_add(1);
+            return;
+        }
+        let label = format_input_bits(bits);
+        if self.input_history.len() >= INPUT_HISTORY_CAP {
+            self.input_history.pop_back();
+        }
+        self.input_history.push_front(InputHistoryEntry {
+            bits,
+            label,
+            frames: 1,
+        });
+    }
+
+    pub fn observe_events(&mut self, events: &[SimEvent], state: &GameState) {
+        for evt in events {
+            if let SimEventKind::AttackHit {
+                attacker: 0,
+                damage,
+                ..
+            } = evt.kind
+            {
+                self.last_hit_damage = damage;
+                let hits = state.fighters[1].combo_hits_taken.max(1);
+                let proration = 100u16.saturating_sub(hits.saturating_sub(1).saturating_mul(10)).max(20);
+                self.last_proration_pct = proration;
+                self.last_hitstun_decay =
+                    ((state.fighters[1].combo_decay_accum.to_bits() as f32) / 65536.0 * 100.0)
+                        .round()
+                        .max(0.0) as u16;
+            }
+        }
+    }
+
     pub fn observe_frame(&mut self, state: &GameState, cfg: &SimConfig) {
+        let p0_phase = classify_timeline_phase(&state.fighters[0], cfg, 0, state.hitstop_remaining);
+        let p1_phase = classify_timeline_phase(&state.fighters[1], cfg, 1, state.hitstop_remaining);
+        push_timeline(&mut self.timeline_p1, p0_phase);
+        push_timeline(&mut self.timeline_p2, p1_phase);
+
         if state.hitstop_remaining > 0 {
             return;
         }
@@ -272,71 +389,11 @@ impl TrainingState {
     ) -> TrainingUiAction {
         let mut action = TrainingUiAction::None;
 
-        if in_match && self.show_frame_data && !online_locked {
+        if in_match && self.show_frame_data && !online_locked && !self.debug_pro_open {
             let hud_title = i18n.get(locale, "training.frame_data_title").to_owned();
             let draw_readout = |ui: &mut egui::Ui| {
-                for p in 0..2 {
-                    let f = &state.fighters[p];
-                    let stats = &cfg.fighters[p];
-                    let p_lbl = i18n.get(
-                        locale,
-                        if p == 0 { "training.p1_label" } else { "training.p2_label" },
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label(format!(
-                            "{p_lbl} {}: {}/{}",
-                            i18n.get(locale, "training.hp_label"),
-                            f.hp,
-                            stats.max_hp
-                        ));
-                        ui.separator();
-                        ui.label(format!(
-                            "{}: {}/{}",
-                            i18n.get(locale, "training.stamina_label"),
-                            f.stamina,
-                            stats.max_stamina
-                        ));
-                        ui.separator();
-                        ui.label(format!(
-                            "{}: {}/{}",
-                            i18n.get(locale, "training.guard_label"),
-                            f.guard_gauge,
-                            stats.max_guard_gauge
-                        ));
-                    });
-                    ui.label(format!(
-                        "{p_lbl} {}: {}",
-                        i18n.get(locale, "training.state_label"),
-                        format_fighter_state(f.state, locale, i18n)
-                    ));
-                }
-
-                ui.horizontal(|ui| {
-                    ui.label(i18n.get(locale, "training.advantage_label"));
-                    let adv = self.last_frame_advantage_p1;
-                    let color = if adv > 0 {
-                        egui::Color32::from_rgb(90, 220, 120)
-                    } else if adv < 0 {
-                        egui::Color32::from_rgb(240, 100, 100)
-                    } else {
-                        egui::Color32::LIGHT_GRAY
-                    };
-                    ui.colored_label(color, format!("{adv:+}"));
-                });
-
-                if let Some(mv) = cfg.fighter_move(0, 0) {
-                    ui.label(i18n.format(
-                        locale,
-                        "training.move_startup_active_rec",
-                        &[
-                            ("s", &mv.startup_frames.to_string()),
-                            ("a", &mv.active_frames.to_string()),
-                            ("r", &mv.recovery_frames.to_string()),
-                        ],
-                    ));
-                }
+                self.draw_compact_readout(ui, locale, i18n, state, cfg);
             };
-
             if self.open {
                 egui::Window::new(hud_title)
                     .default_pos([24.0, 128.0])
@@ -360,6 +417,10 @@ impl TrainingState {
             }
         }
 
+        if self.debug_pro_open && !online_locked {
+            self.draw_debug_pro_suite(ctx, locale, i18n, state, cfg, &mut action);
+        }
+
         if !self.open || online_locked {
             return action;
         }
@@ -380,6 +441,10 @@ impl TrainingState {
                 ui.checkbox(
                     &mut self.show_frame_data,
                     i18n.get(locale, "training.frame_data_overlay"),
+                );
+                ui.checkbox(
+                    &mut self.debug_pro_open,
+                    i18n.get(locale, "debug_pro.toggle_label"),
                 );
 
                 ui.separator();
@@ -456,6 +521,223 @@ impl TrainingState {
 
         action
     }
+
+    fn draw_compact_readout(
+        &self,
+        ui: &mut egui::Ui,
+        locale: Locale,
+        i18n: &I18n,
+        state: &GameState,
+        cfg: &SimConfig,
+    ) {
+        for p in 0..2 {
+            let f = &state.fighters[p];
+            let stats = &cfg.fighters[p];
+            let p_lbl = i18n.get(
+                locale,
+                if p == 0 {
+                    "training.p1_label"
+                } else {
+                    "training.p2_label"
+                },
+            );
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{p_lbl} {}: {}/{}",
+                    i18n.get(locale, "training.hp_label"),
+                    f.hp,
+                    stats.max_hp
+                ));
+                ui.separator();
+                ui.label(format!(
+                    "{}: {}/{}",
+                    i18n.get(locale, "training.stamina_label"),
+                    f.stamina,
+                    stats.max_stamina
+                ));
+                ui.separator();
+                ui.label(format!(
+                    "{}: {}/{}",
+                    i18n.get(locale, "training.guard_label"),
+                    f.guard_gauge,
+                    stats.max_guard_gauge
+                ));
+            });
+            ui.label(format!(
+                "{p_lbl} {}: {}",
+                i18n.get(locale, "training.state_label"),
+                format_fighter_state(f.state, locale, i18n)
+            ));
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(i18n.get(locale, "training.advantage_label"));
+            let adv = self.last_frame_advantage_p1;
+            let color = if adv > 0 {
+                egui::Color32::from_rgb(90, 220, 120)
+            } else if adv < 0 {
+                egui::Color32::from_rgb(240, 100, 100)
+            } else {
+                egui::Color32::LIGHT_GRAY
+            };
+            ui.colored_label(color, format!("{adv:+}"));
+        });
+
+        let active_move = match state.fighters[0].state {
+            FighterState::Attack { move_id, .. } => cfg.fighter_move(0, move_id),
+            _ => cfg.fighter_move(0, 0),
+        };
+        if let Some(mv) = active_move {
+            ui.label(i18n.format(
+                locale,
+                "training.move_startup_active_rec",
+                &[
+                    ("s", &mv.startup_frames.to_string()),
+                    ("a", &mv.active_frames.to_string()),
+                    ("r", &mv.recovery_frames.to_string()),
+                ],
+            ));
+        }
+    }
+
+    fn draw_debug_pro_suite(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        state: &GameState,
+        cfg: &SimConfig,
+        action: &mut TrainingUiAction,
+    ) {
+        // 1. Live Frame Data + 3D Collision Layers + Frame-Step Control Panel (Bottom-Center)
+        let title = i18n.get(locale, "debug_pro.title").to_owned();
+        egui::Window::new(title)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(640.0);
+                // 3D Collision Toggles
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(
+                        &mut self.debug_flags.hurtboxes,
+                        i18n.get(locale, "debug_pro.hurtboxes"),
+                    );
+                    ui.checkbox(
+                        &mut self.debug_flags.hitboxes,
+                        i18n.get(locale, "debug_pro.hitboxes"),
+                    );
+                    ui.checkbox(
+                        &mut self.debug_flags.pushboxes,
+                        i18n.get(locale, "debug_pro.pushboxes"),
+                    );
+                    ui.checkbox(
+                        &mut self.debug_flags.projectiles,
+                        i18n.get(locale, "debug_pro.projectiles"),
+                    );
+                    ui.checkbox(
+                        &mut self.debug_flags.velocity_and_facing,
+                        i18n.get(locale, "debug_pro.velocity"),
+                    );
+                });
+
+                ui.separator();
+
+                // 60-Frame Timeline Strip (Green=Startup, Red=Active, Blue=Recovery, Yellow=Stun, White=Hitstop/Invuln)
+                ui.label(i18n.get(locale, "debug_pro.timeline_title"));
+                for (label, queue) in [("P1", &self.timeline_p1), ("P2", &self.timeline_p2)] {
+                    ui.horizontal(|ui| {
+                        ui.monospace(label);
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(60.0 * 7.0, 14.0),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+                        painter.rect_filled(
+                            rect,
+                            0.0,
+                            egui::Color32::from_rgb(16, 18, 24),
+                        );
+                        for i in 0..TIMELINE_WINDOW_FRAMES {
+                            let phase = queue.get(i).copied().unwrap_or(TimelinePhase::Neutral);
+                            let bar = egui::Rect::from_min_size(
+                                egui::pos2(rect.min.x + (i as f32) * 7.0, rect.min.y + 1.0),
+                                egui::vec2(5.5, 12.0),
+                            );
+                            painter.rect_filled(bar, 0.0, phase.color());
+                        }
+                    });
+                }
+
+                ui.separator();
+                self.draw_compact_readout(ui, locale, i18n, state, cfg);
+                ui.monospace(i18n.format(
+                    locale,
+                    "debug_pro.damage_metrics",
+                    &[
+                        ("dmg", &self.last_hit_damage.to_string()),
+                        ("pror", &self.last_proration_pct.to_string()),
+                        ("decay", &self.last_hitstun_decay.to_string()),
+                    ],
+                ));
+
+                ui.separator();
+                // Frame-Step (F5/F6/F7) + Save/Load (F8/F9)
+                ui.horizontal(|ui| {
+                    let freeze_lbl = if self.frame_step_paused {
+                        i18n.get(locale, "debug_pro.resume_btn")
+                    } else {
+                        i18n.get(locale, "debug_pro.freeze_btn")
+                    };
+                    if ui.button(freeze_lbl).clicked() {
+                        self.frame_step_paused = !self.frame_step_paused;
+                    }
+                    if ui.button(i18n.get(locale, "debug_pro.step_btn")).clicked() {
+                        self.frame_step_paused = true;
+                        self.frame_step_one = true;
+                    }
+                    if ui
+                        .button(i18n.format(
+                            locale,
+                            "debug_pro.speed_btn",
+                            &[("spd", &format!("{:.2}x", self.slow_mo_scale))],
+                        ))
+                        .clicked()
+                    {
+                        self.cycle_slow_mo();
+                    }
+                    if ui.button(i18n.get(locale, "debug_pro.save_f8")).clicked() {
+                        *action = TrainingUiAction::SaveState;
+                    }
+                    if ui.button(i18n.get(locale, "debug_pro.load_f9")).clicked() {
+                        *action = TrainingUiAction::LoadState;
+                    }
+                });
+            });
+
+        // 2. Side Tape: Last 15 P1 Commands + Hold Frames
+        let tape_title = i18n.get(locale, "debug_pro.input_history_title").to_owned();
+        egui::Area::new(egui::Id::unique("kairos_debug_input_tape"))
+            .anchor(egui::Align2::LEFT_CENTER, egui::vec2(16.0, 0.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgba_unmultiplied(11, 12, 16, 224))
+                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 79, 23)))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(175.0);
+                        ui.strong(tape_title);
+                        ui.separator();
+                        if self.input_history.is_empty() {
+                            ui.monospace("--");
+                        } else {
+                            for item in &self.input_history {
+                                ui.monospace(format!("{:<12} {:>3}f", item.label, item.frames));
+                            }
+                        }
+                    });
+            });
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -463,6 +745,95 @@ pub enum TrainingUiAction {
     None,
     SaveState,
     LoadState,
+}
+
+fn push_timeline(queue: &mut VecDeque<TimelinePhase>, phase: TimelinePhase) {
+    if queue.len() >= TIMELINE_WINDOW_FRAMES {
+        queue.pop_front();
+    }
+    queue.push_back(phase);
+}
+
+fn classify_timeline_phase(
+    f: &Fighter,
+    cfg: &SimConfig,
+    player_idx: usize,
+    hitstop: u16,
+) -> TimelinePhase {
+    if hitstop > 0 || f.wakeup_invuln_frames > 0 {
+        return TimelinePhase::HitstopOrInvuln;
+    }
+    match f.state {
+        FighterState::Idle | FighterState::Run | FighterState::Jump | FighterState::Guard => {
+            TimelinePhase::Neutral
+        }
+        FighterState::Dodge { .. } => TimelinePhase::HitstopOrInvuln,
+        FighterState::Dash { .. } => TimelinePhase::Startup,
+        FighterState::Attack {
+            move_id, elapsed, ..
+        } => {
+            if let Some(mv) = cfg.fighter_move(player_idx, move_id) {
+                if elapsed < mv.startup_frames {
+                    TimelinePhase::Startup
+                } else if elapsed < mv.startup_frames + mv.active_frames {
+                    TimelinePhase::Active
+                } else {
+                    TimelinePhase::Recovery
+                }
+            } else {
+                TimelinePhase::Startup
+            }
+        }
+        FighterState::Hitstun { .. }
+        | FighterState::Blockstun { .. }
+        | FighterState::GuardBreak { .. }
+        | FighterState::Knockdown { .. } => TimelinePhase::Stun,
+    }
+}
+
+fn format_input_bits(bits: u32) -> String {
+    let mut parts: Vec<&'static str> = Vec::new();
+    if bits & RawInput::MOVE_FORWARD != 0 {
+        parts.push("W");
+    }
+    if bits & RawInput::MOVE_LEFT != 0 {
+        parts.push("A");
+    }
+    if bits & RawInput::MOVE_BACK != 0 {
+        parts.push("S");
+    }
+    if bits & RawInput::MOVE_RIGHT != 0 {
+        parts.push("D");
+    }
+    if bits & RawInput::ATTACK_LIGHT != 0 {
+        parts.push("LMB");
+    }
+    if bits & RawInput::GUARD != 0 {
+        parts.push("RMB");
+    }
+    if bits & RawInput::ATTACK_GUARD_BREAK != 0 {
+        parts.push("BRK");
+    }
+    if bits & RawInput::ATTACK_PROJECTILE != 0 {
+        parts.push("SPL");
+    }
+    if bits & RawInput::DASH != 0 {
+        parts.push("DSH");
+    }
+    if bits & RawInput::JUMP != 0 {
+        parts.push("JMP");
+    }
+    if bits & RawInput::KAIROS_CANCEL != 0 {
+        parts.push("KRC");
+    }
+    if bits & RawInput::DODGE != 0 {
+        parts.push("DDG");
+    }
+    if parts.is_empty() {
+        "-".to_owned()
+    } else {
+        parts.join("+")
+    }
 }
 
 fn format_fighter_state(fs: FighterState, locale: Locale, i18n: &I18n) -> String {
@@ -530,7 +901,10 @@ mod tests {
         training.save_state(&state, Locale::En, &i18n);
 
         for _ in 0..20 {
-            state.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::MOVE_BACK)]);
+            state.advance_frame(
+                &cfg,
+                [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::MOVE_BACK)],
+            );
         }
         assert_ne!(state.blake3_hash(), saved_hash);
 
@@ -542,6 +916,34 @@ mod tests {
     }
 
     #[test]
+    fn debug_pro_timeline_60f_input_history_15_and_slow_mo_cycle() {
+        let pack = BaseModPack::load_default().expect("mods/base must load");
+        let cfg = pack.to_sim_config().expect("valid config");
+        let mut state = GameState::new(&cfg);
+        let mut training = TrainingState::new();
+
+        for i in 0..70u32 {
+            let inp = match i % 3 {
+                0 => RawInput(RawInput::MOVE_FORWARD),
+                1 => RawInput(RawInput::ATTACK_LIGHT),
+                _ => RawInput(RawInput::DASH),
+            };
+            training.record_p1_input(inp);
+            state.advance_frame(&cfg, [inp, RawInput::NONE]);
+            let evs: Vec<_> = state.events.iter().copied().collect();
+            training.observe_events(&evs, &state);
+            training.observe_frame(&state, &cfg);
+        }
+
+        assert_eq!(training.timeline_p1.len(), TIMELINE_WINDOW_FRAMES);
+        assert_eq!(training.timeline_p2.len(), TIMELINE_WINDOW_FRAMES);
+        assert_eq!(training.input_history.len(), INPUT_HISTORY_CAP);
+        assert_eq!(training.cycle_slow_mo(), 0.5);
+        assert_eq!(training.cycle_slow_mo(), 0.25);
+        assert_eq!(training.cycle_slow_mo(), 1.0);
+    }
+
+    #[test]
     fn frame_advantage_tracks_positive_on_hit_and_negative_on_block() {
         let pack = BaseModPack::load_default().expect("mods/base must load");
         let cfg = pack.to_sim_config().expect("valid config");
@@ -549,7 +951,10 @@ mod tests {
         let mut hit_state = GameState::new(&cfg);
         let mut hit_training = TrainingState::new();
         for _ in 0..15 {
-            hit_state.advance_frame(&cfg, [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)]);
+            hit_state.advance_frame(
+                &cfg,
+                [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)],
+            );
         }
         for f in 0..25 {
             let p1 = if f == 0 {
@@ -569,7 +974,10 @@ mod tests {
         let mut blk_state = GameState::new(&cfg);
         let mut blk_training = TrainingState::new();
         for _ in 0..15 {
-            blk_state.advance_frame(&cfg, [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)]);
+            blk_state.advance_frame(
+                &cfg,
+                [RawInput(RawInput::MOVE_FORWARD), RawInput(RawInput::MOVE_FORWARD)],
+            );
         }
         for f in 0..25 {
             let p1 = if f == 0 {

@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::NetError;
 use crate::handshake::LogicModEntry;
 
-const REPLAY_MAGIC: &[u8; 4] = b"KREP";
+const REPLAY_MAGIC_V1: &[u8; 4] = b"KREP";
+const REPLAY_MAGIC_V2: &[u8; 4] = b"KRP2";
 const CHECKPOINT_INTERVAL: u32 = 60;
 
-/// Serializable deterministic match recording (`.krep` with `postcard`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReplayFile {
+struct ReplayFileV1 {
     pub engine_version: String,
     pub mod_api_version: u16,
     pub seed: u64,
@@ -20,9 +20,60 @@ pub struct ReplayFile {
     pub inputs: Vec<[u32; 2]>,
 }
 
+/// Serializable deterministic match recording (`.krep` v2 `KRP2` with backward-compatible
+/// `KREP` v1 reader) using `postcard`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayFile {
+    pub engine_version: String,
+    pub mod_api_version: u16,
+    pub seed: u64,
+    pub logic_mods: Vec<LogicModEntry>,
+    pub inputs: Vec<[u32; 2]>,
+    #[serde(default)]
+    pub recorded_unix_secs: u64,
+    #[serde(default)]
+    pub p1_fighter_id: String,
+    #[serde(default)]
+    pub p2_fighter_id: String,
+    #[serde(default)]
+    pub arena_id: String,
+    #[serde(default)]
+    pub winner: u8,
+    #[serde(default)]
+    pub p1_rounds: u8,
+    #[serde(default)]
+    pub p2_rounds: u8,
+    #[serde(default)]
+    pub round_start_frames: Vec<u32>,
+}
+
 impl ReplayFile {
+    pub fn basic(
+        engine_version: String,
+        mod_api_version: u16,
+        seed: u64,
+        logic_mods: Vec<LogicModEntry>,
+        inputs: Vec<[u32; 2]>,
+    ) -> Self {
+        Self {
+            engine_version,
+            mod_api_version,
+            seed,
+            logic_mods,
+            inputs,
+            recorded_unix_secs: 0,
+            p1_fighter_id: "kuro".to_owned(),
+            p2_fighter_id: "kaze".to_owned(),
+            arena_id: "octagon_dojo".to_owned(),
+            winner: 255,
+            p1_rounds: 0,
+            p2_rounds: 0,
+            round_start_frames: vec![0],
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, NetError> {
-        let mut out = REPLAY_MAGIC.to_vec();
+        let mut out = REPLAY_MAGIC_V2.to_vec();
         let body =
             postcard::to_allocvec(self).map_err(|e| NetError::Serialization(e.to_string()))?;
         out.extend_from_slice(&body);
@@ -30,10 +81,38 @@ impl ReplayFile {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, NetError> {
-        if bytes.len() < 4 || &bytes[..4] != REPLAY_MAGIC {
+        if bytes.len() < 4 {
             return Err(NetError::Serialization("invalid .krep magic header".into()));
         }
-        postcard::from_bytes(&bytes[4..]).map_err(|e| NetError::Serialization(e.to_string()))
+        let magic = &bytes[..4];
+        if magic == REPLAY_MAGIC_V2 {
+            let mut decoded: Self = postcard::from_bytes(&bytes[4..])
+                .map_err(|e| NetError::Serialization(e.to_string()))?;
+            if decoded.round_start_frames.is_empty() {
+                decoded.round_start_frames.push(0);
+            }
+            return Ok(decoded);
+        }
+        if magic == REPLAY_MAGIC_V1 {
+            let v1: ReplayFileV1 = postcard::from_bytes(&bytes[4..])
+                .map_err(|e| NetError::Serialization(e.to_string()))?;
+            return Ok(Self {
+                engine_version: v1.engine_version,
+                mod_api_version: v1.mod_api_version,
+                seed: v1.seed,
+                logic_mods: v1.logic_mods,
+                inputs: v1.inputs,
+                recorded_unix_secs: 0,
+                p1_fighter_id: String::new(),
+                p2_fighter_id: String::new(),
+                arena_id: String::new(),
+                winner: 255,
+                p1_rounds: 0,
+                p2_rounds: 0,
+                round_start_frames: vec![0],
+            });
+        }
+        Err(NetError::Serialization("invalid .krep magic header".into()))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), NetError> {
@@ -63,7 +142,17 @@ impl ReplayFile {
             path: replays_dir.to_path_buf(),
             msg: e.to_string(),
         })?;
-        let filename = format!("match_{:016x}_{}f.krep", self.seed, self.inputs.len());
+        let filename = if !self.p1_fighter_id.is_empty() && !self.p2_fighter_id.is_empty() {
+            format!(
+                "match_{}_vs_{}_{:08x}_{}f.krep",
+                self.p1_fighter_id,
+                self.p2_fighter_id,
+                (self.seed & 0xFFFF_FFFF) as u32,
+                self.inputs.len()
+            )
+        } else {
+            format!("match_{:016x}_{}f.krep", self.seed, self.inputs.len())
+        };
         let path = replays_dir.join(filename);
         self.save_to_path(&path)?;
         Ok(path)
@@ -77,8 +166,8 @@ pub struct TakeoverSession {
     pub anchor_state: GameState,
 }
 
-/// Deterministic `.krep` replay playback engine with periodic checkpoint scrubbing
-/// and 1-button Replay Takeover.
+/// Deterministic `.krep` replay playback engine with periodic checkpoint scrubbing,
+/// round jumping, and 1-button Replay Takeover.
 #[derive(Clone, Debug)]
 pub struct ReplayPlayer {
     pub replay: ReplayFile,
@@ -133,6 +222,43 @@ impl ReplayPlayer {
         }
 
         self.current_state = st;
+    }
+
+    pub fn jump_next_round(&mut self) -> bool {
+        let cur = self.current_frame();
+        if let Some(&target) = self
+            .replay
+            .round_start_frames
+            .iter()
+            .find(|&&f| f > cur && f <= self.total_frames())
+        {
+            self.paused = true;
+            self.seek_to_frame(target);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn jump_prev_round(&mut self) -> bool {
+        let cur = self.current_frame();
+        if let Some(&target) = self
+            .replay
+            .round_start_frames
+            .iter()
+            .rev()
+            .find(|&&f| f < cur.saturating_sub(2))
+        {
+            self.paused = true;
+            self.seek_to_frame(target);
+            true
+        } else if cur > 0 {
+            self.paused = true;
+            self.seek_to_frame(0);
+            true
+        } else {
+            false
+        }
     }
 
     /// Advances 1 frame if playing and not in takeover. Returns `true` if a frame stepped.
@@ -248,27 +374,62 @@ mod tests {
         }
         let expected_hash = live_state.blake3_hash();
 
-        let replay = ReplayFile {
-            engine_version: crate::ENGINE_PROTOCOL_VERSION.to_owned(),
-            mod_api_version: pack.manifest.mod_api as u16,
+        let mut replay = ReplayFile::basic(
+            crate::ENGINE_PROTOCOL_VERSION.to_owned(),
+            pack.manifest.mod_api as u16,
             seed,
-            logic_mods: vec![LogicModEntry {
+            vec![LogicModEntry {
                 id: pack.manifest.id.clone(),
                 version: pack.manifest.version.clone(),
                 priority: pack.manifest.priority,
                 blake3_hash: [0x42; 32],
             }],
             inputs,
-        };
+        );
+        replay.recorded_unix_secs = 1_764_600_000;
+        replay.p1_fighter_id = "tetsuo".to_owned();
+        replay.p2_fighter_id = "vex".to_owned();
+        replay.arena_id = "sky_platform".to_owned();
+        replay.winner = 0;
+        replay.p1_rounds = 2;
+        replay.p2_rounds = 1;
+        replay.round_start_frames = vec![0, 180, 360];
 
         let encoded = replay.to_bytes().expect("encode .krep");
+        assert_eq!(&encoded[..4], b"KRP2");
         let decoded = ReplayFile::from_bytes(&encoded).expect("decode .krep");
         assert_eq!(replay, decoded);
 
         let mut player = ReplayPlayer::new(decoded, cfg);
+        assert!(player.jump_next_round());
+        assert_eq!(player.current_frame(), 180);
+        assert!(player.jump_next_round());
+        assert_eq!(player.current_frame(), 360);
+        assert!(player.jump_prev_round());
+        assert_eq!(player.current_frame(), 180);
+
+        player.seek_to_frame(0);
+        player.paused = false;
         while player.step_playback() {}
         assert_eq!(player.current_frame(), 600);
         assert_eq!(player.current_state.blake3_hash(), expected_hash);
+    }
+
+    #[test]
+    fn replay_v1_krep_backward_compatibility_decodes_cleanly() {
+        let v1 = ReplayFileV1 {
+            engine_version: crate::ENGINE_PROTOCOL_VERSION.to_owned(),
+            mod_api_version: 1,
+            seed: 42,
+            logic_mods: Vec::new(),
+            inputs: vec![[RawInput::MOVE_FORWARD, 0]; 30],
+        };
+        let mut legacy_bytes = REPLAY_MAGIC_V1.to_vec();
+        legacy_bytes.extend_from_slice(&postcard::to_allocvec(&v1).expect("encode v1"));
+        let decoded = ReplayFile::from_bytes(&legacy_bytes).expect("decode legacy KREP");
+        assert_eq!(decoded.seed, 42);
+        assert_eq!(decoded.inputs.len(), 30);
+        assert_eq!(decoded.round_start_frames, vec![0]);
     }
 
     #[test]
@@ -284,13 +445,13 @@ mod tests {
             })
             .collect();
 
-        let replay = ReplayFile {
-            engine_version: crate::ENGINE_PROTOCOL_VERSION.to_owned(),
-            mod_api_version: 1,
+        let replay = ReplayFile::basic(
+            crate::ENGINE_PROTOCOL_VERSION.to_owned(),
+            1,
             seed,
-            logic_mods: Vec::new(),
+            Vec::new(),
             inputs,
-        };
+        );
 
         let mut player = ReplayPlayer::new(replay, cfg);
         player.seek_to_frame(240);

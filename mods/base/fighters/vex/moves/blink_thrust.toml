@@ -1,0 +1,37 @@
+id = "blink_thrust"
+kind = "Melee"
+air_ok = false
+tracking_frames = 6
+cancel_into_dash_on_hit = true
+startup_frames = 6
+active_frames = 4
+recovery_frames = 12
+damage = 90
+chip_damage = 12
+guard_damage = 170
+stamina_cost = 40
+hitstop_frames = 4
+hitstun_frames = 18
+blockstun_frames = 11
+pushback_on_hit = "0.48"
+pushback_on_block = "0.35"
+launch_vel_y = "0.04"
+hitbox_radius = "0.24"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.30"
+y = "1.15"
+z = "0.00"
+
+[hitbox_b]
+x = "1.45"
+y = "1.35"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

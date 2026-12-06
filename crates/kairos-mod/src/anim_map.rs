@@ -321,6 +321,32 @@ pub fn resolve_anim_inventory(
             .insert(custom_canon.clone(), src.clone());
     }
 
+    if let Some(cfg) = custom_map {
+        for (src_key, target_val) in cfg
+            .aliases
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .chain(cfg.extra.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.as_str(), s))))
+        {
+            let target_canon = target_val.trim().to_ascii_lowercase();
+            if target_canon.is_empty() || report.resolved_sources.contains_key(&target_canon) {
+                continue;
+            }
+            let src_norm = normalize_token(src_key);
+            if let Some(matched_raw) = raw_tracks
+                .iter()
+                .find(|r| r.as_str() == src_key || normalize_token(r) == src_norm)
+            {
+                report
+                    .alias_mapped
+                    .push((matched_raw.clone(), target_canon.clone()));
+                report
+                    .resolved_sources
+                    .insert(target_canon, matched_raw.clone());
+            }
+        }
+    }
+
     for &expected in &EXPECTED_KAIROS_ANIMS {
         if report.resolved_sources.contains_key(expected) {
             continue;

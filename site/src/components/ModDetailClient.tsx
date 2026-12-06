@@ -5,20 +5,15 @@ import type { ModCatalogEntry } from "@/lib/modsCatalog";
 import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
-import { SUPPORTED_LOCALES } from "@/locales/types";
 import { ScrambleButton } from "./ScrambleButton";
+import { SiteHeader } from "./SiteHeader";
+import { SiteFooter } from "./SiteFooter";
 
 interface ModDetailClientProps {
   initialLocale: SiteLocale;
   mod: ModCatalogEntry;
   localizedRoutePrefix?: boolean;
 }
-
-const LOCALE_LABELS: Record<SiteLocale, string> = {
-  en: "EN",
-  "pt-BR": "PT-BR",
-  es: "ES",
-};
 
 export function ModDetailClient({
   initialLocale,
@@ -33,7 +28,6 @@ export function ModDetailClient({
   const hubHref = withBasePath(
     localizedRoutePrefix || locale !== "en" ? `/${locale}/mods/` : "/mods/"
   );
-  const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
   const isLogic = mod.modType === "logic";
 
   const copyValue = async (field: string, value: string) => {
@@ -48,53 +42,25 @@ export function ModDetailClient({
 
   return (
     <div className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
-      <header className="sticky top-0 z-40 border-b border-[#242832] bg-[#090A0C]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-5 sm:px-8 py-3">
-          <div className="flex items-center gap-4">
-            <a href={homeHref} className="flex items-center gap-2.5">
-              <span className="inline-block h-6 w-1.5 bg-[#FF4F17]" />
-              <span className="font-display text-3xl leading-none tracking-[0.04em] text-[#F4F3EF]">
-                KAIROS
-              </span>
-            </a>
+      <SiteHeader
+        dict={dict}
+        locale={locale}
+        onLocaleChange={setLocale}
+        localizedPrefix={localizedRoutePrefix}
+        rightBadge={`${mod.id} // V${mod.version}`}
+      />
+
+      <main className="mx-auto max-w-[1440px] border-x border-[#242832]">
+        <section className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-12">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <a
               href={hubHref}
-              className="border-l border-[#242832] pl-4 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E] hover:text-[#FF4F17]"
+              className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#8A919E] hover:text-[#FF4F17]"
             >
               ← {hub.backToHub}
             </a>
-          </div>
-
-          <div className="inline-flex border border-[#242832] bg-[#111318] p-0.5 font-mono text-[10px]">
-            {SUPPORTED_LOCALES.map((loc) => {
-              const active = loc === locale;
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setLocale(loc)}
-                  className={`px-2.5 py-1 uppercase tracking-[0.12em] cursor-pointer transition-colors ${
-                    active
-                      ? "bg-[#FF4F17] font-bold text-[#090A0C]"
-                      : "text-[#8A919E] hover:text-[#F4F3EF]"
-                  }`}
-                >
-                  {LOCALE_LABELS[loc]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1280px] border-x border-[#242832]">
-        <section className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-12">
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.16em]">
-            <span className="text-[#8A919E]">
-              {mod.id} // V{mod.version} // {mod.category}
-            </span>
             <span
-              className={`border px-2.5 py-0.5 ${
+              className={`border px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.16em] ${
                 isLogic
                   ? "border-[#FF4F17] bg-[#FF4F17]/12 text-[#FF4F17]"
                   : "border-[#18D26E] bg-[#18D26E]/10 text-[#18D26E]"
@@ -104,7 +70,14 @@ export function ModDetailClient({
             </span>
           </div>
 
-          <h1 className="mt-4 font-display text-[clamp(3.2rem,6vw,5.4rem)] uppercase leading-[0.88] text-[#F4F3EF]">
+          <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#8A919E]">
+            {mod.id} // {mod.category} //{" "}
+            {mod.previousVersion
+              ? `V${mod.previousVersion} → V${mod.version}`
+              : `V${mod.version}`}
+          </div>
+
+          <h1 className="mt-3 font-display text-[clamp(3.2rem,6vw,5.4rem)] uppercase leading-[0.88] text-[#F4F3EF]">
             {mod.name}
           </h1>
 
@@ -157,8 +130,18 @@ export function ModDetailClient({
         <section className="grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#242832]">
           <div className="p-6 sm:p-8 space-y-4">
             <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#FF4F17]">
-              BLAKE3 VERIFICATION
+              BLAKE3 VERIFICATION & VERSIONING
             </div>
+
+            {mod.previousVersion && (
+              <div className="border border-[#242832] bg-[#111318] p-4 font-mono text-xs">
+                <div className="text-[#8A919E] text-[10px] uppercase mb-1">{hub.versionLabel}</div>
+                <div className="text-[#F4F3EF]">
+                  v{mod.previousVersion} → <strong className="text-[#18D26E]">v{mod.version}</strong>
+                </div>
+                {mod.changelog && <p className="mt-1 text-[#A8AFBC]">{mod.changelog}</p>}
+              </div>
+            )}
 
             <div className="border border-[#242832] bg-[#111318] p-4 space-y-2 font-mono text-xs">
               <div className="flex items-center justify-between gap-2">
@@ -197,6 +180,26 @@ export function ModDetailClient({
 {`kairos-app --mod-pack ${mod.id}.kpack
 ${mod.launcherUri}`}
             </pre>
+
+            <div className="border border-[#242832] bg-[#111318] p-4 font-mono text-xs">
+              <div className="text-[#8A919E] text-[10px] uppercase mb-2">
+                {hub.dependenciesLabel}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(mod.dependencies && mod.dependencies.length > 0
+                  ? mod.dependencies
+                  : [hub.noDependencies]
+                ).map((dep) => (
+                  <span
+                    key={dep}
+                    className="border border-[#242832] bg-[#090A0C] px-2.5 py-1 text-[10px] uppercase text-[#18D26E]"
+                  >
+                    {dep}
+                  </span>
+                ))}
+              </div>
+            </div>
+
             <div className="flex flex-wrap gap-1.5">
               {mod.tags.map((tag) => (
                 <span
@@ -210,6 +213,8 @@ ${mod.launcherUri}`}
           </div>
         </section>
       </main>
+
+      <SiteFooter dict={dict} locale={locale} localizedPrefix={localizedRoutePrefix} />
     </div>
   );
 }

@@ -1,0 +1,37 @@
+id = "void_lance"
+kind = "Melee"
+air_ok = false
+tracking_frames = 12
+cancel_into_dash_on_hit = false
+startup_frames = 13
+active_frames = 4
+recovery_frames = 18
+damage = 118
+chip_damage = 22
+guard_damage = 310
+stamina_cost = 125
+hitstop_frames = 6
+hitstun_frames = 24
+blockstun_frames = 13
+pushback_on_hit = "0.72"
+pushback_on_block = "0.52"
+launch_vel_y = "0.10"
+hitbox_radius = "0.26"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.40"
+y = "1.15"
+z = "0.00"
+
+[hitbox_b]
+x = "1.56"
+y = "1.35"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

@@ -2277,7 +2277,9 @@ dependencies = [
  "lewton",
  "notify",
  "serde",
+ "serde_json",
  "toml",
+ "ureq",
  "winit",
 ]
 

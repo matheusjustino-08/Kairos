@@ -26,6 +26,55 @@ impl LineVertex {
     };
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct DebugRenderFlags {
+    pub hurtboxes: bool,
+    pub hitboxes: bool,
+    pub pushboxes: bool,
+    pub projectiles: bool,
+    pub velocity_and_facing: bool,
+    pub arena_grid: bool,
+}
+
+impl Default for DebugRenderFlags {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl DebugRenderFlags {
+    pub const fn all() -> Self {
+        Self {
+            hurtboxes: true,
+            hitboxes: true,
+            pushboxes: true,
+            projectiles: true,
+            velocity_and_facing: true,
+            arena_grid: true,
+        }
+    }
+
+    pub const fn off() -> Self {
+        Self {
+            hurtboxes: false,
+            hitboxes: false,
+            pushboxes: false,
+            projectiles: true,
+            velocity_and_facing: false,
+            arena_grid: false,
+        }
+    }
+
+    #[inline]
+    pub const fn any_debug_enabled(self) -> bool {
+        self.hurtboxes
+            || self.hitboxes
+            || self.pushboxes
+            || self.velocity_and_facing
+            || self.arena_grid
+    }
+}
+
 /// Generates all 3D wireframe line segments for the ground grid, arena bounds,
 /// and optionally P1/P2 capsules (pushbox, hurtbox, active/preview hitbox).
 pub fn build_scene_lines(
@@ -47,45 +96,62 @@ pub fn build_scene_lines_into(
     preview_hitbox: Option<Capsule3D>,
     verts: &mut Vec<LineVertex>,
 ) {
+    let flags = if show_capsules {
+        DebugRenderFlags::all()
+    } else {
+        DebugRenderFlags::off()
+    };
+    build_scene_lines_with_flags_into(state, cfg, flags, preview_hitbox, verts);
+}
+
+/// Fine-grained zero-allocation wireframe builder driven by [`DebugRenderFlags`].
+pub fn build_scene_lines_with_flags_into(
+    state: &GameState,
+    cfg: &SimConfig,
+    flags: DebugRenderFlags,
+    preview_hitbox: Option<Capsule3D>,
+    verts: &mut Vec<LineVertex>,
+) {
     verts.clear();
 
-    if show_capsules {
+    if flags.arena_grid {
         push_ground_grid(verts, 8, 1.0);
         push_arena_bounds(verts, cfg);
     }
 
-    if show_capsules {
-        for p in 0..2 {
-            let active_moves = cfg.fighter_moves(p);
-            let fighter = &state.fighters[p];
-            let stats = &cfg.fighters[p];
+    for p in 0..2 {
+        let active_moves = cfg.fighter_moves(p);
+        let fighter = &state.fighters[p];
+        let stats = &cfg.fighters[p];
 
-            let pushbox_color = if p == 0 {
-                [0.15, 0.85, 0.95, 1.0]
-            } else {
-                [0.45, 0.55, 1.00, 1.0]
-            };
+        if flags.pushboxes {
+            let pushbox_color = [0.98, 0.86, 0.16, 1.0];
             push_capsule(verts, fighter.pushbox_capsule(stats), pushbox_color, 16);
+        }
 
+        if flags.hurtboxes {
             let hurtbox_color = match fighter.state {
                 FighterState::Hitstun { .. } => [1.00, 0.45, 0.15, 1.0],
-                FighterState::GuardBreak { .. } => [1.00, 0.15, 0.35, 1.0],
+                FighterState::GuardBreak { .. } | FighterState::Knockdown { .. } => {
+                    [1.00, 0.15, 0.35, 1.0]
+                }
                 FighterState::Blockstun { .. } | FighterState::Guard => [1.00, 0.82, 0.15, 1.0],
-                FighterState::Dodge { .. } => [0.35, 0.95, 0.95, 1.0],
-                FighterState::Dash { .. } => [0.55, 0.75, 1.00, 1.0],
-                FighterState::Attack { .. } => [0.85, 0.95, 0.25, 1.0],
-                _ => [0.20, 0.92, 0.42, 1.0],
+                FighterState::Dodge { .. } => [0.55, 1.00, 1.00, 1.0],
+                _ => [0.12, 0.92, 0.98, 1.0],
             };
             push_capsule(verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);
+        }
 
-            if let Some(hitbox) = fighter.active_hitbox_capsule(active_moves) {
-                push_capsule(verts, hitbox, [1.0, 0.12, 0.12, 1.0], 16);
-            }
+        if flags.hitboxes
+            && let Some(hitbox) = fighter.active_hitbox_capsule(active_moves)
+        {
+            push_capsule(verts, hitbox, [1.0, 0.14, 0.08, 1.0], 16);
+        }
 
-            // Facing direction marker on the ground plane
-            let pos = vec3_fix_to_glam(fighter.pos) + Vec3::new(0.0, 0.03, 0.0);
+        if flags.velocity_and_facing {
+            let pos = vec3_fix_to_glam(fighter.pos) + Vec3::new(0.0, 0.04, 0.0);
             let facing = vec3_fix_to_glam(fighter.facing);
-            let tip = pos + facing * 0.75;
+            let tip = pos + facing * 0.78;
             let side = Vec3::new(-facing.z, 0.0, facing.x) * 0.15;
             let arrow_color = if fighter.tracking_locked {
                 [1.0, 0.35, 0.25, 1.0]
@@ -95,22 +161,37 @@ pub fn build_scene_lines_into(
             push_line(verts, pos, tip, arrow_color);
             push_line(verts, tip, tip - facing * 0.2 + side, arrow_color);
             push_line(verts, tip, tip - facing * 0.2 - side, arrow_color);
+
+            // Live velocity vector arrow (scaled from per-frame fixed units so direction/speed pop clearly)
+            let vel = vec3_fix_to_glam(fighter.vel) * 8.0;
+            if vel.length_squared() > 0.0025 {
+                let vpos = pos + Vec3::Y * 0.85;
+                let vtip = vpos + vel;
+                let vdir = vel.normalize_or(Vec3::X);
+                let vside = Vec3::new(-vdir.z, 0.0, vdir.x) * 0.12;
+                let vel_color = [0.18, 0.96, 0.56, 1.0];
+                push_line(verts, vpos, vtip, vel_color);
+                push_line(verts, vtip, vtip - vdir * 0.16 + vside, vel_color);
+                push_line(verts, vtip, vtip - vdir * 0.16 - vside, vel_color);
+            }
         }
     }
 
     // Active 3D projectiles render visibly even when debug hurtboxes are disabled.
-    for proj in state.projectiles.iter().filter(|p| p.active) {
-        let color = if proj.owner == 0 {
-            [0.30, 0.92, 1.00, 1.0]
-        } else {
-            [1.00, 0.45, 0.20, 1.0]
-        };
-        push_capsule(
-            verts,
-            Capsule3D::new(proj.pos, proj.pos, proj.radius),
-            color,
-            14,
-        );
+    if flags.projectiles {
+        for proj in state.projectiles.iter().filter(|p| p.active) {
+            let color = if proj.owner == 0 {
+                [0.30, 0.92, 1.00, 1.0]
+            } else {
+                [1.00, 0.45, 0.20, 1.0]
+            };
+            push_capsule(
+                verts,
+                Capsule3D::new(proj.pos, proj.pos, proj.radius),
+                color,
+                14,
+            );
+        }
     }
 
     if let Some(preview) = preview_hitbox {

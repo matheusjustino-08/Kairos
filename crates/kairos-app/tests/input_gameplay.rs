@@ -617,11 +617,13 @@ fn full_combat_kit_and_gpu_skin_model_matrix_translation() {
     assert!(saw_hitstop, "jab connection must inflict Hitstop");
     assert!(saw_hitstun, "jab connection must inflict Hitstun on P2");
 
-    // Verify F12 Diagnostics overlay formats non-empty telemetry lines without panic
-    let sc = router.handle_key_with_mode(KeyCode::F12, ElementState::Pressed, false, false);
-    assert_eq!(sc, Some(GlobalShortcut::ToggleDiagnostics));
-    session.handle_shortcut(GlobalShortcut::ToggleDiagnostics, Locale::En, &i18n);
-    assert!(session.diagnostics_open);
+    // Verify F3 Debug Pro & F12 CycleLocale shortcuts and telemetry diagnostics lines
+    let sc_dbg = router.handle_key_with_mode(KeyCode::F3, ElementState::Pressed, false, false);
+    assert_eq!(sc_dbg, Some(GlobalShortcut::ToggleDebugPro));
+    session.handle_shortcut(GlobalShortcut::ToggleDebugPro, Locale::En, &i18n);
+    assert!(session.training.debug_pro_open);
+    let sc_lang = router.handle_key_with_mode(KeyCode::F12, ElementState::Pressed, false, false);
+    assert_eq!(sc_lang, Some(GlobalShortcut::CycleLocale));
     let track = fallback_anim_track_name(&session.render_state().fighters[0], &session.runner.cfg, 0);
     let diag = DiagnosticsOverlayData {
         session_mode: SessionMode::Local,

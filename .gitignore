@@ -17,3 +17,6 @@
 /launcher/src-tauri/target/
 /mods/downloaded/
 /mods/profiles/
+/exports/
+/logs/
+/crates/*/target/

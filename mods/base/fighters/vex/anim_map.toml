@@ -1,0 +1,24 @@
+target_height = 1.72
+yaw_offset_deg = 90.0
+attachments = ["Mage_Hat", "Mage_Cape", "2H_Staff", "Spellbook_open"]
+
+[aliases]
+Idle = "idle"
+Interact = "intro"
+Cheer = "victory"
+Running_A = "run"
+Jump_Idle = "jump"
+Dodge_Forward = "dash"
+Blocking = "guard"
+Dodge_Right = "dodge"
+Hit_A = "hitstun"
+Block_Hit = "blockstun"
+Death_A = "guard_break"
+1H_Melee_Attack_Stab = "jab"
+2H_Melee_Attack_Slice = "arc_sweep"
+2H_Melee_Attack_Stab = "void_lance"
+Dodge_Left = "blink_thrust"
+Jump_Full_Long = "sky_barrage"
+Spellcast_Shoot = "astral_bolt"
+Spellcast_Long = "energy_orb"
+Throw = "wind_kunai"

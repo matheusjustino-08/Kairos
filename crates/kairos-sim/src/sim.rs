@@ -70,8 +70,8 @@ impl GameState {
             match_stats: [FighterMatchStats::default(); 2],
             idle_regen_ticks: [0, 0],
             fighters: [
-                Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]),
-                Fighter::new(p2_pos, p2_facing, &cfg.fighters[1]),
+                init_fighter_for_rules(p1_pos, p1_facing, &cfg.fighters[0], &rules),
+                init_fighter_for_rules(p2_pos, p2_facing, &cfg.fighters[1], &rules),
             ],
             projectiles: [Projectile::default(); MAX_PROJECTILES],
             next_projectile_id: 1,
@@ -108,17 +108,18 @@ impl GameState {
         let frame = self.frame;
         let active_tick = self.active_tick;
 
+        let grav_scale = self.rules.gravity_scale;
         match self.round_phase {
             RoundPhase::MatchOver { .. } => {
                 for p in 0..2 {
-                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p], grav_scale);
                 }
                 self.frame += 1;
                 return;
             }
             RoundPhase::Intro { remaining_frames } => {
                 for p in 0..2 {
-                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p], grav_scale);
                 }
                 let next_rem = remaining_frames.saturating_sub(1);
                 if next_rem == 0 {
@@ -147,7 +148,7 @@ impl GameState {
                 for p in 0..2 {
                     self.fighters[p].vel.x = Fix::ZERO;
                     self.fighters[p].vel.z = Fix::ZERO;
-                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p]);
+                    step_air_gravity_only(&mut self.fighters[p], &cfg.fighters[p], grav_scale);
                 }
                 let next_rem = remaining_frames.saturating_sub(1);
                 if next_rem == 0 {
@@ -302,9 +303,13 @@ impl GameState {
             }
         }
 
-        // 8. Per-fighter stateless OnTick hook.
+        // 8. Per-fighter stateless OnTick hook + infinite Kairós rule enforcement.
         for p in 0..2 {
             host.on_hook(p, SimHook::OnTick, self, cfg);
+        }
+        if self.rules.infinite_kairos {
+            self.fighters[0].kairos_meter = MAX_KAIROS_METER;
+            self.fighters[1].kairos_meter = MAX_KAIROS_METER;
         }
 
         // 9. Round end / timer / Training regeneration.
@@ -321,13 +326,17 @@ impl GameState {
         let p1_facing = (p2_pos - p1_pos).normalize_or(Vec3Fix::RIGHT_X);
         let p2_facing = (p1_pos - p2_pos).normalize_or(-Vec3Fix::RIGHT_X);
 
-        let kairos_carry = [
-            (self.fighters[0].kairos_meter / 4).min(MAX_KAIROS_METER),
-            (self.fighters[1].kairos_meter / 4).min(MAX_KAIROS_METER),
-        ];
+        let kairos_carry = if self.rules.infinite_kairos {
+            [MAX_KAIROS_METER, MAX_KAIROS_METER]
+        } else {
+            [
+                (self.fighters[0].kairos_meter / 4).min(MAX_KAIROS_METER),
+                (self.fighters[1].kairos_meter / 4).min(MAX_KAIROS_METER),
+            ]
+        };
 
-        self.fighters[0] = Fighter::new(p1_pos, p1_facing, &cfg.fighters[0]);
-        self.fighters[1] = Fighter::new(p2_pos, p2_facing, &cfg.fighters[1]);
+        self.fighters[0] = init_fighter_for_rules(p1_pos, p1_facing, &cfg.fighters[0], &self.rules);
+        self.fighters[1] = init_fighter_for_rules(p2_pos, p2_facing, &cfg.fighters[1], &self.rules);
         self.fighters[0].kairos_meter = kairos_carry[0];
         self.fighters[1].kairos_meter = kairos_carry[1];
         self.projectiles = [Projectile::default(); MAX_PROJECTILES];
@@ -607,6 +616,7 @@ impl GameState {
         frame: u32,
         active_tick: u32,
     ) {
+        let rule_grav = self.rules.gravity_scale;
         let stats = cfg.fighters[p];
         let moveset = &cfg.movesets[p];
         let moves = moveset.moves.as_slice();
@@ -614,7 +624,10 @@ impl GameState {
 
         if self.try_process_kairos_cancel(p, cfg, lock_dir, frame, active_tick, false) {
             let f = &mut self.fighters[p];
-            step_air_gravity_only(f, &stats);
+            step_air_gravity_only(f, &stats, rule_grav);
+            if self.rules.infinite_kairos {
+                f.kairos_meter = MAX_KAIROS_METER;
+            }
             return;
         }
 
@@ -735,7 +748,7 @@ impl GameState {
                         if mv.kind == MoveKind::Projectile && next_elapsed == mv.startup_frames {
                             spawn_req = Some((move_id, f.pos, f.facing));
                         }
-                        step_air_gravity_only(f, &stats);
+                        step_air_gravity_only(f, &stats, rule_grav);
                         if let Some((mid, pos, facing)) = spawn_req {
                             self.spawn_projectile_from_move(p, cfg, mid, pos, facing, opp_snap.0, frame);
                         }
@@ -774,7 +787,7 @@ impl GameState {
                             },
                             f.pos,
                         );
-                        step_air_gravity_only(f, &stats);
+                        step_air_gravity_only(f, &stats, rule_grav);
                         return;
                     }
 
@@ -789,7 +802,7 @@ impl GameState {
                         f.state = FighterState::Hitstun {
                             remaining: remaining - 1,
                         };
-                        step_air_gravity_only(f, &stats);
+                        step_air_gravity_only(f, &stats, rule_grav);
                         return;
                     }
                 }
@@ -816,7 +829,7 @@ impl GameState {
                         f.state = FighterState::GuardBreak {
                             remaining: remaining - 1,
                         };
-                        step_air_gravity_only(f, &stats);
+                        step_air_gravity_only(f, &stats, rule_grav);
                         return;
                     }
                 }
@@ -824,7 +837,7 @@ impl GameState {
                     if f.grounded {
                         decay_ground_slide(f, stats.run_speed * Fix::lit("0.45"));
                     }
-                    step_air_gravity_only(f, &stats);
+                    step_air_gravity_only(f, &stats, rule_grav);
                     if remaining == 0 && f.grounded {
                         f.state = FighterState::Idle;
                         f.wakeup_invuln_frames = WAKEUP_INVULN_FRAMES;
@@ -857,7 +870,7 @@ impl GameState {
                             dir,
                             elapsed: elapsed + 1,
                         };
-                        step_air_gravity_only(f, &stats);
+                        step_air_gravity_only(f, &stats, rule_grav);
                         return;
                     }
                 }
@@ -898,7 +911,7 @@ impl GameState {
                             f.vel.z = dir.z * stats.max_air_horizontal_speed;
                             f.grounded = false;
                             f.state = FighterState::Jump;
-                            step_air_physics(f, &stats, wish);
+                            step_air_physics(f, &stats, wish, rule_grav);
                             return;
                         }
                         if f.stamina >= stats.dodge_stamina_cost
@@ -935,7 +948,7 @@ impl GameState {
                         }
                         f.dash_cooldown_frames = 12;
                         if !f.grounded {
-                            step_air_gravity_only(f, &stats);
+                            step_air_gravity_only(f, &stats, rule_grav);
                         }
                         f.state = if f.grounded {
                             FighterState::Idle
@@ -964,7 +977,7 @@ impl GameState {
                                 f.vel.y = Fix::ZERO;
                             }
                             if elapsed < 5 {
-                                f.vel.y = (f.vel.y - stats.gravity * Fix::lit("0.20"))
+                                f.vel.y = (f.vel.y - stats.gravity * Fix::lit("0.20") * rule_grav)
                                     .max(-stats.jump_velocity);
                                 f.pos.y += f.vel.y;
                                 if f.pos.y <= Fix::ZERO {
@@ -974,7 +987,7 @@ impl GameState {
                                     f.air_dashes_used = 0;
                                 }
                             } else {
-                                step_air_gravity_only(f, &stats);
+                                step_air_gravity_only(f, &stats, rule_grav);
                             }
                         }
                         f.state = FighterState::Dash {
@@ -1084,7 +1097,7 @@ impl GameState {
                     },
                     f.pos,
                 );
-                step_air_gravity_only(f, &stats);
+                step_air_gravity_only(f, &stats, rule_grav);
                 return;
             }
 
@@ -1113,7 +1126,7 @@ impl GameState {
                 f.vel = Vec3Fix::new(jump_vx, stats.jump_velocity, jump_vz);
                 f.grounded = false;
                 f.state = FighterState::Jump;
-                step_air_physics(f, &stats, wish);
+                step_air_physics(f, &stats, wish, rule_grav);
                 return;
             }
 
@@ -1123,13 +1136,13 @@ impl GameState {
                 if wish != Vec3Fix::ZERO {
                     f.facing = wish;
                 }
-                step_air_physics(f, &stats, wish);
+                step_air_physics(f, &stats, wish, rule_grav);
             } else {
                 step_ground_360_movement(f, &stats, wish, lock_dir);
             }
         } else {
             let f = &mut self.fighters[p];
-            step_air_gravity_only(f, &stats);
+            step_air_gravity_only(f, &stats, rule_grav);
         }
     }
 
@@ -1799,11 +1812,19 @@ impl GameState {
                 let dmg_scale = (Fix::ONE - Fix::lit("0.10") * Fix::from_num(decay_steps))
                     .max(Fix::lit("0.20"));
                 let min_dmg = (strike.damage / 5).max(1);
-                let prorated_damage = if strike.damage > 0 {
+                let mut prorated_damage = if strike.damage > 0 {
                     ((Fix::from_num(strike.damage) * dmg_scale).to_num::<i32>()).max(min_dmg)
                 } else {
                     0
                 };
+                if self.rules.damage_scale != Fix::ONE && prorated_damage > 0 {
+                    prorated_damage = (Fix::from_num(prorated_damage) * self.rules.damage_scale)
+                        .to_num::<i32>()
+                        .max(1);
+                }
+                if self.rules.one_hit_ko && strike.damage > 0 {
+                    prorated_damage = def.hp.max(1);
+                }
 
                 let stun_scale = (Fix::ONE - Fix::lit("0.08") * Fix::from_num(decay_steps))
                     .max(Fix::lit("0.35"));
@@ -2072,7 +2093,27 @@ fn decay_ground_slide(f: &mut Fighter, decel: Fix) {
     f.pos.z += f.vel.z;
 }
 
-fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix) {
+fn init_fighter_for_rules(
+    pos: Vec3Fix,
+    facing: Vec3Fix,
+    stats: &FighterSimStats,
+    rules: &MatchRules,
+) -> Fighter {
+    let mut f = Fighter::new(pos, facing, stats);
+    if rules.one_hit_ko {
+        f.hp = 1;
+    } else if rules.hp_scale != Fix::ONE {
+        f.hp = (Fix::from_num(stats.max_hp) * rules.hp_scale)
+            .to_num::<i32>()
+            .max(1);
+    }
+    if rules.infinite_kairos {
+        f.kairos_meter = MAX_KAIROS_METER;
+    }
+    f
+}
+
+fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix, rule_grav: Fix) {
     if wish != Vec3Fix::ZERO {
         f.vel.x += wish.x * stats.air_drift_accel;
         f.vel.z += wish.z * stats.air_drift_accel;
@@ -2084,18 +2125,23 @@ fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix) {
             f.vel.z = clamped.z;
         }
     }
-    step_air_gravity_only(f, stats);
+    step_air_gravity_only(f, stats, rule_grav);
 }
 
-fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats) {
+fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fix) {
     if f.grounded && f.vel.y <= Fix::ZERO {
         return;
     }
     let was_grounded = f.grounded;
-    let grav_scale = if f.combo_hits_taken >= 2 {
+    let combo_grav = if f.combo_hits_taken >= 2 {
         Fix::ONE + Fix::lit("0.15") * Fix::from_num((f.combo_hits_taken - 1).min(10) as i32)
     } else {
         Fix::ONE
+    };
+    let grav_scale = if rule_grav == Fix::ONE {
+        combo_grav
+    } else {
+        combo_grav * rule_grav
     };
     f.vel.y -= stats.gravity * grav_scale;
     f.pos += f.vel;

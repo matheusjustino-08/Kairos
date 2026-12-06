@@ -1,0 +1,78 @@
+[[triggers]]
+button = "Light"
+context = "Combo"
+move_id = "arc_sweep"
+from_move = "jab"
+priority = 30
+
+[[triggers]]
+button = "GuardBreak"
+context = "Combo"
+move_id = "void_lance"
+from_move = "jab"
+priority = 29
+
+[[triggers]]
+button = "GuardBreak"
+context = "Combo"
+move_id = "void_lance"
+from_move = "arc_sweep"
+priority = 29
+
+[[triggers]]
+button = "Light"
+context = "Combo"
+move_id = "void_lance"
+from_move = "arc_sweep"
+priority = 28
+
+[[triggers]]
+button = "Projectile"
+context = "Combo"
+move_id = "astral_bolt"
+from_move = "jab"
+priority = 27
+
+[[triggers]]
+button = "Projectile"
+context = "Combo"
+move_id = "astral_bolt"
+from_move = "arc_sweep"
+priority = 27
+
+[[triggers]]
+button = "Projectile"
+context = "Combo"
+move_id = "astral_bolt"
+from_move = "void_lance"
+priority = 27
+
+[[triggers]]
+button = "Light"
+context = "Dash"
+move_id = "blink_thrust"
+priority = 25
+
+[[triggers]]
+button = "Light"
+context = "Air"
+move_id = "sky_barrage"
+priority = 20
+
+[[triggers]]
+button = "GuardBreak"
+context = "Ground"
+move_id = "void_lance"
+priority = 15
+
+[[triggers]]
+button = "Light"
+context = "Ground"
+move_id = "jab"
+priority = 10
+
+[[triggers]]
+button = "Projectile"
+context = "Any"
+move_id = "astral_bolt"
+priority = 10

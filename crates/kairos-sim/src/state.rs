@@ -855,7 +855,8 @@ impl RoundPhase {
     }
 }
 
-/// Deterministic match ruleset (rounds, timer, intro/KO durations, training infinite flags).
+/// Deterministic match ruleset (rounds, timer, intro/KO durations, training infinite flags,
+/// and optional `rules.toml` / preset modifiers in fixed-point `I48F16`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct MatchRules {
     pub rounds_to_win: u8,
@@ -864,6 +865,11 @@ pub struct MatchRules {
     pub ko_frames: u16,
     pub infinite_time: bool,
     pub auto_regenerate: bool,
+    pub one_hit_ko: bool,
+    pub hp_scale: Fix,
+    pub damage_scale: Fix,
+    pub gravity_scale: Fix,
+    pub infinite_kairos: bool,
 }
 
 impl MatchRules {
@@ -876,6 +882,11 @@ impl MatchRules {
             ko_frames: 120,
             infinite_time: true,
             auto_regenerate: false,
+            one_hit_ko: false,
+            hp_scale: Fix::ONE,
+            damage_scale: Fix::ONE,
+            gravity_scale: Fix::ONE,
+            infinite_kairos: false,
         }
     }
 
@@ -888,6 +899,11 @@ impl MatchRules {
             ko_frames: 120,
             infinite_time: false,
             auto_regenerate: false,
+            one_hit_ko: false,
+            hp_scale: Fix::ONE,
+            damage_scale: Fix::ONE,
+            gravity_scale: Fix::ONE,
+            infinite_kairos: false,
         }
     }
 
@@ -900,14 +916,52 @@ impl MatchRules {
             ko_frames: 45,
             infinite_time: true,
             auto_regenerate: true,
+            one_hit_ko: false,
+            hp_scale: Fix::ONE,
+            damage_scale: Fix::ONE,
+            gravity_scale: Fix::ONE,
+            infinite_kairos: false,
+        }
+    }
+
+    /// Instant-KO Best-of-3 rules preset (`hp = 1`, any clean hit ends the round).
+    pub const fn one_hit_ko() -> Self {
+        Self {
+            one_hit_ko: true,
+            ..Self::standard_bo3()
+        }
+    }
+
+    /// Low-gravity Best-of-3 rules preset (`gravity_scale = 0.55`).
+    pub const fn low_gravity() -> Self {
+        Self {
+            gravity_scale: Fix::lit("0.55"),
+            ..Self::standard_bo3()
+        }
+    }
+
+    /// Infinite Kairós meter Best-of-3 rules preset (`kairos_meter` pinned at 100).
+    pub const fn infinite_kairos() -> Self {
+        Self {
+            infinite_kairos: true,
+            ..Self::standard_bo3()
         }
     }
 
     fn hash_into(self, hasher: &mut blake3::Hasher) {
-        hasher.update(&[self.rounds_to_win, self.infinite_time as u8, self.auto_regenerate as u8]);
+        hasher.update(&[
+            self.rounds_to_win,
+            self.infinite_time as u8,
+            self.auto_regenerate as u8,
+            self.one_hit_ko as u8,
+            self.infinite_kairos as u8,
+        ]);
         hasher.update(&self.round_time_frames.to_le_bytes());
         hasher.update(&self.intro_frames.to_le_bytes());
         hasher.update(&self.ko_frames.to_le_bytes());
+        hasher.update(&self.hp_scale.to_bits().to_le_bytes());
+        hasher.update(&self.damage_scale.to_bits().to_le_bytes());
+        hasher.update(&self.gravity_scale.to_bits().to_le_bytes());
     }
 }
 

@@ -4,6 +4,8 @@ attachments = ["Knight_Helmet", "Knight_Cape", "1H_Sword", "Badge_Shield"]
 
 [aliases]
 Idle = "idle"
+Interact = "intro"
+Cheer = "victory"
 Running_A = "run"
 Jump_Idle = "jump"
 Dodge_Forward = "dash"

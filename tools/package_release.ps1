@@ -43,6 +43,9 @@ try {
     if (Test-Path (Join-Path $Root "assets")) {
         Copy-Item -Recurse -Force (Join-Path $Root "assets") (Join-Path $BundleDir "assets")
     }
+    if (Test-Path (Join-Path $Root "design")) {
+        Copy-Item -Recurse -Force (Join-Path $Root "design") (Join-Path $BundleDir "design")
+    }
     Copy-Item -Recurse -Force (Join-Path $Root "deploy") (Join-Path $BundleDir "deploy")
     Copy-Item (Join-Path $Root "README.md") (Join-Path $BundleDir "README.md")
     Copy-Item (Join-Path $Root "README_PLAY.txt") (Join-Path $BundleDir "README_PLAY.txt")

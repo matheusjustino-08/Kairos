@@ -1,0 +1,8 @@
+archetype = "zoner"
+accent_color = "#38BDF8"
+
+[ratings]
+speed = 4
+range = 5
+damage = 3
+defense = 2

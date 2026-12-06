@@ -29,9 +29,7 @@ async fn spectator_300_frame_input_relay_matches_players_blake3_hash() {
     let created = signal
         .create_lobby(CreateLobbyRequest {
             max_players: 8,
-            required_logic_hash: String::new(),
-            required_mods: Vec::new(),
-            max_win_streak: None,
+            ..Default::default()
         })
         .await;
 

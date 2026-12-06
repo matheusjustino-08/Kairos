@@ -4,23 +4,30 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::http::{Method, Request, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures::{SinkExt, StreamExt};
 pub use lobby::{
-    ArcadeLobbySnapshot, CreateLobbyRequest, CreateLobbyResponse, LobbyClientMsg, LobbyMemberInfo,
-    LobbyServerMsg, MAX_LOBBY_PLAYERS, MIN_LOBBY_PLAYERS, RequiredModDescriptor,
-    SpectatorFrameBatch,
+    ArcadeLobbySnapshot, CreateLobbyRequest, CreateLobbyResponse, LeaderboardEntry, LobbyClientMsg,
+    LobbyMemberInfo, LobbyServerMsg, MAX_LOBBY_PLAYERS, MIN_LOBBY_PLAYERS, MatchRecord,
+    PublicLobbySummary, QuickPlayJoinRequest, QuickPlayTicketResponse, ReportMatchRequest,
+    RequiredModDescriptor, SpectatorFrameBatch,
 };
 use lobby::{ArcadeLobby, LobbyPeer};
 use matchbox_protocol::{JsonPeerEvent, JsonPeerRequest, PeerEvent, PeerId, PeerRequest};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{RwLock, mpsc};
 use uuid::Uuid;
+
+const QUICKPLAY_TTL_SECS: u64 = 60;
+const INITIAL_ELO: i32 = 1200;
+const MAX_HISTORY_RECORDS: usize = 100;
 
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -43,10 +50,23 @@ struct Room {
     peers: BTreeMap<PeerId, mpsc::UnboundedSender<JsonPeerEvent>>,
 }
 
+#[derive(Clone, Debug)]
+struct QuickPlayTicket {
+    ticket_id: String,
+    display_name: String,
+    logic_blake3: String,
+    region: String,
+    created_at: std::time::Instant,
+    matched: Option<QuickPlayTicketResponse>,
+}
+
 #[derive(Clone, Default)]
 pub struct SignalState {
     rooms: Arc<RwLock<HashMap<String, Room>>>,
     lobbies: Arc<RwLock<HashMap<String, ArcadeLobby>>>,
+    quickplay: Arc<RwLock<Vec<QuickPlayTicket>>>,
+    leaderboard: Arc<RwLock<BTreeMap<String, LeaderboardEntry>>>,
+    history: Arc<RwLock<Vec<MatchRecord>>>,
     seq: Arc<AtomicU64>,
 }
 
@@ -166,6 +186,237 @@ impl SignalState {
     pub async fn get_lobby_snapshot(&self, raw_code: &str) -> Option<ArcadeLobbySnapshot> {
         let code = normalize_room_code(raw_code)?;
         self.lobbies.read().await.get(&code).map(ArcadeLobby::snapshot)
+    }
+
+    pub async fn list_public_lobbies(&self) -> Vec<PublicLobbySummary> {
+        let lobbies = self.lobbies.read().await;
+        let mut out: Vec<PublicLobbySummary> = lobbies
+            .values()
+            .filter(|l| l.is_public)
+            .map(ArcadeLobby::public_summary)
+            .collect();
+        out.sort_by(|a, b| b.player_count.cmp(&a.player_count).then_with(|| a.room_code.cmp(&b.room_code)));
+        out
+    }
+
+    pub async fn join_quickplay(&self, req: QuickPlayJoinRequest) -> QuickPlayTicketResponse {
+        let clean_name: String = req.display_name.trim().chars().take(24).collect();
+        let display_name = if clean_name.is_empty() {
+            "Fighter".to_owned()
+        } else {
+            clean_name
+        };
+        let logic_norm = req.logic_blake3.trim().to_ascii_lowercase();
+        let region_norm = if req.region.trim().is_empty() {
+            "americas".to_owned()
+        } else {
+            req.region.trim().to_ascii_lowercase()
+        };
+
+        let mut qp = self.quickplay.write().await;
+        let now = std::time::Instant::now();
+        qp.retain(|t| {
+            let age = now.saturating_duration_since(t.created_at).as_secs();
+            age <= QUICKPLAY_TTL_SECS * 2
+        });
+
+        // Match first waiting ticket with identical `logic_blake3`, preferring identical region
+        let match_idx = qp
+            .iter()
+            .position(|t| {
+                t.matched.is_none()
+                    && t.logic_blake3 == logic_norm
+                    && t.region == region_norm
+                    && now.saturating_duration_since(t.created_at).as_secs() <= QUICKPLAY_TTL_SECS
+            })
+            .or_else(|| {
+                qp.iter().position(|t| {
+                    t.matched.is_none()
+                        && t.logic_blake3 == logic_norm
+                        && now.saturating_duration_since(t.created_at).as_secs()
+                            <= QUICKPLAY_TTL_SECS
+                })
+            });
+        if let Some(idx) = match_idx {
+            let opponent_name = qp[idx].display_name.clone();
+            let opponent_ticket_id = qp[idx].ticket_id.clone();
+            let room_code = self.create_room().await;
+            let seed = self.seq.fetch_add(1, Ordering::Relaxed) ^ 0x4B41_4952_4F53_5150;
+            qp[idx].matched = Some(QuickPlayTicketResponse::Matched {
+                ticket_id: opponent_ticket_id,
+                room_code: room_code.clone(),
+                seed,
+                player_side: 0,
+                opponent_name: display_name.clone(),
+            });
+            let my_id = format!("qp_{}", Uuid::new_v4().simple());
+            let my_resp = QuickPlayTicketResponse::Matched {
+                ticket_id: my_id.clone(),
+                room_code,
+                seed,
+                player_side: 1,
+                opponent_name,
+            };
+            qp.push(QuickPlayTicket {
+                ticket_id: my_id,
+                display_name,
+                logic_blake3: logic_norm,
+                region: region_norm,
+                created_at: now,
+                matched: Some(my_resp.clone()),
+            });
+            return my_resp;
+        }
+
+        let ticket_id = format!("qp_{}", Uuid::new_v4().simple());
+        qp.push(QuickPlayTicket {
+            ticket_id: ticket_id.clone(),
+            display_name,
+            logic_blake3: logic_norm,
+            region: region_norm,
+            created_at: now,
+            matched: None,
+        });
+        let queue_depth = qp.iter().filter(|t| t.matched.is_none()).count();
+        QuickPlayTicketResponse::Queued {
+            ticket_id,
+            queue_depth,
+        }
+    }
+
+    pub async fn get_quickplay_ticket(&self, ticket_id: &str) -> QuickPlayTicketResponse {
+        let qp = self.quickplay.read().await;
+        let Some(entry) = qp.iter().find(|t| t.ticket_id == ticket_id) else {
+            return QuickPlayTicketResponse::Expired;
+        };
+        if let Some(ref matched) = entry.matched {
+            return matched.clone();
+        }
+        let age = std::time::Instant::now()
+            .saturating_duration_since(entry.created_at)
+            .as_secs();
+        if age > QUICKPLAY_TTL_SECS {
+            return QuickPlayTicketResponse::Expired;
+        }
+        let queue_depth = qp.iter().filter(|t| t.matched.is_none()).count();
+        QuickPlayTicketResponse::Queued {
+            ticket_id: entry.ticket_id.clone(),
+            queue_depth,
+        }
+    }
+
+    pub async fn cancel_quickplay_ticket(&self, ticket_id: &str) -> bool {
+        let mut qp = self.quickplay.write().await;
+        let before = qp.len();
+        qp.retain(|t| t.ticket_id != ticket_id);
+        qp.len() != before
+    }
+
+    pub async fn record_match_result(&self, req: ReportMatchRequest) -> MatchRecord {
+        let p1_name = normalize_player_name(&req.p1_name, "P1");
+        let p2_name = normalize_player_name(&req.p2_name, "P2");
+        let p1_key = p1_name.to_ascii_lowercase();
+        let p2_key = p2_name.to_ascii_lowercase();
+
+        let mut elo_delta_p1 = 0i32;
+        {
+            let mut lb = self.leaderboard.write().await;
+            let p1_elo = lb
+                .entry(p1_key.clone())
+                .or_insert_with(|| LeaderboardEntry {
+                    player_name: p1_name.clone(),
+                    elo: INITIAL_ELO,
+                    wins: 0,
+                    losses: 0,
+                    wo_losses: 0,
+                })
+                .elo;
+            let p2_elo = lb
+                .entry(p2_key.clone())
+                .or_insert_with(|| LeaderboardEntry {
+                    player_name: p2_name.clone(),
+                    elo: INITIAL_ELO,
+                    wins: 0,
+                    losses: 0,
+                    wo_losses: 0,
+                })
+                .elo;
+
+            match req.winner_side {
+                Some(0) => {
+                    let delta = compute_elo_delta(p1_elo, p2_elo);
+                    elo_delta_p1 = delta;
+                    if let Some(e1) = lb.get_mut(&p1_key) {
+                        e1.elo += delta;
+                        e1.wins += 1;
+                    }
+                    if let Some(e2) = lb.get_mut(&p2_key) {
+                        e2.elo = (e2.elo - delta).max(100);
+                        e2.losses += 1;
+                        if req.is_wo {
+                            e2.wo_losses += 1;
+                        }
+                    }
+                }
+                Some(1) => {
+                    let delta = compute_elo_delta(p2_elo, p1_elo);
+                    elo_delta_p1 = -delta;
+                    if let Some(e2) = lb.get_mut(&p2_key) {
+                        e2.elo += delta;
+                        e2.wins += 1;
+                    }
+                    if let Some(e1) = lb.get_mut(&p1_key) {
+                        e1.elo = (e1.elo - delta).max(100);
+                        e1.losses += 1;
+                        if req.is_wo {
+                            e1.wo_losses += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let timestamp_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let record = MatchRecord {
+            id,
+            p1_name,
+            p2_name,
+            p1_fighter: req.p1_fighter,
+            p2_fighter: req.p2_fighter,
+            winner_side: req.winner_side,
+            p1_rounds: req.p1_rounds,
+            p2_rounds: req.p2_rounds,
+            elo_delta_p1,
+            is_wo: req.is_wo,
+            timestamp_unix,
+        };
+        let mut hist = self.history.write().await;
+        hist.insert(0, record.clone());
+        if hist.len() > MAX_HISTORY_RECORDS {
+            hist.truncate(MAX_HISTORY_RECORDS);
+        }
+        record
+    }
+
+    pub async fn get_leaderboard(&self) -> Vec<LeaderboardEntry> {
+        let lb = self.leaderboard.read().await;
+        let mut out: Vec<LeaderboardEntry> = lb.values().cloned().collect();
+        out.sort_by(|a, b| {
+            b.elo
+                .cmp(&a.elo)
+                .then_with(|| b.wins.cmp(&a.wins))
+                .then_with(|| a.player_name.cmp(&b.player_name))
+        });
+        out
+    }
+
+    pub async fn get_history(&self) -> Vec<MatchRecord> {
+        self.history.read().await.clone()
     }
 
     pub async fn lobby_count(&self) -> usize {
@@ -418,17 +669,70 @@ impl SignalState {
     }
 
     pub async fn leave_lobby(&self, code: &str, peer_id: PeerId) {
-        let mut lobbies = self.lobbies.write().await;
-        let Some(lobby) = lobbies.get_mut(code) else {
-            return;
-        };
-        lobby.remove_peer(peer_id);
-        if lobby.members.is_empty() {
-            lobbies.remove(code);
-        } else {
-            let _ = lobby.try_fill_match_slots();
-            lobby.broadcast_state_sync();
+        let mut wo_report: Option<ReportMatchRequest> = None;
+        {
+            let mut lobbies = self.lobbies.write().await;
+            let Some(lobby) = lobbies.get_mut(code) else {
+                return;
+            };
+            let forfeit = lobby.remove_peer(peer_id);
+            if lobby.members.is_empty() {
+                lobbies.remove(code);
+            } else {
+                if let Some(ref f) = forfeit {
+                    lobby.broadcast(&LobbyServerMsg::MatchForfeit {
+                        winner: f.winner,
+                        disconnected: peer_id,
+                        disconnected_name: f.disconnected_name.clone(),
+                        win_streak: f.win_streak,
+                        rotated_winner: f.rotated_winner,
+                    });
+                    wo_report = Some(ReportMatchRequest {
+                        p1_name: f.winner_name.clone(),
+                        p2_name: f.disconnected_name.clone(),
+                        p1_fighter: "arcade".to_owned(),
+                        p2_fighter: "arcade".to_owned(),
+                        winner_side: Some(0),
+                        p1_rounds: 2,
+                        p2_rounds: 0,
+                        is_wo: true,
+                    });
+                }
+                let next_pair = lobby.try_fill_match_slots();
+                lobby.broadcast_state_sync();
+                if forfeit.is_some()
+                    && let Some([np1, np2]) = next_pair
+                {
+                    let match_room_code = self.generate_room_code();
+                    let seed = self.seq.fetch_add(1, Ordering::Relaxed) ^ 0x4B41_4952_4F53_4000;
+                    lobby.broadcast(&LobbyServerMsg::MatchStart {
+                        p1: np1,
+                        p2: np2,
+                        match_room_code,
+                        seed,
+                    });
+                }
+            }
         }
+        if let Some(report) = wo_report {
+            let _ = self.record_match_result(report).await;
+        }
+    }
+}
+
+pub fn compute_elo_delta(winner_elo: i32, loser_elo: i32) -> i32 {
+    let diff = (loser_elo - winner_elo).clamp(-400, 400);
+    // Deterministic integer expected score percentage in [10..=90]
+    let expected_winner_pct = (50 - (diff * 40) / 400).clamp(10, 90);
+    ((32 * (100 - expected_winner_pct)) / 100).max(4)
+}
+
+fn normalize_player_name(raw: &str, fallback: &str) -> String {
+    let clean: String = raw.trim().chars().take(24).collect();
+    if clean.is_empty() {
+        fallback.to_owned()
+    } else {
+        clean
     }
 }
 
@@ -441,16 +745,97 @@ pub fn normalize_room_code(raw: &str) -> Option<String> {
     }
 }
 
+async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
+    if req.method() == Method::OPTIONS {
+        return Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                "GET, POST, DELETE, OPTIONS",
+            )
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type")
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::NO_CONTENT.into_response());
+    }
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        "GET, POST, DELETE, OPTIONS".parse().unwrap(),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        "Content-Type".parse().unwrap(),
+    );
+    resp
+}
+
 pub fn build_router(state: SignalState) -> Router {
     Router::new()
         .route("/rooms", post(handle_create_room))
         .route("/ws/{room_code}", get(handle_ws_upgrade))
         .route("/lobbies", post(handle_create_lobby))
+        .route("/lobbies/public", get(handle_list_public_lobbies))
         .route("/lobbies/{room_code}", get(handle_get_lobby))
         .route("/ws/lobby/{room_code}", get(handle_lobby_ws_upgrade))
+        .route("/quickplay/join", post(handle_quickplay_join))
+        .route("/quickplay/ticket/{ticket_id}", get(handle_quickplay_status))
+        .route("/quickplay/ticket/{ticket_id}", delete(handle_quickplay_cancel))
+        .route("/leaderboard", get(handle_leaderboard))
+        .route("/history", get(handle_history))
+        .route("/matches/report", post(handle_report_match))
         .route("/health", get(|| async { "ok" }))
         .route("/healthz", get(|| async { "ok" }))
+        .layer(middleware::from_fn(cors_middleware))
         .with_state(state)
+}
+
+async fn handle_list_public_lobbies(
+    State(state): State<SignalState>,
+) -> Json<Vec<PublicLobbySummary>> {
+    Json(state.list_public_lobbies().await)
+}
+
+async fn handle_quickplay_join(
+    State(state): State<SignalState>,
+    Json(req): Json<QuickPlayJoinRequest>,
+) -> Json<QuickPlayTicketResponse> {
+    Json(state.join_quickplay(req).await)
+}
+
+async fn handle_quickplay_status(
+    Path(ticket_id): Path<String>,
+    State(state): State<SignalState>,
+) -> Json<QuickPlayTicketResponse> {
+    Json(state.get_quickplay_ticket(&ticket_id).await)
+}
+
+async fn handle_quickplay_cancel(
+    Path(ticket_id): Path<String>,
+    State(state): State<SignalState>,
+) -> StatusCode {
+    if state.cancel_quickplay_ticket(&ticket_id).await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
+async fn handle_leaderboard(State(state): State<SignalState>) -> Json<Vec<LeaderboardEntry>> {
+    Json(state.get_leaderboard().await)
+}
+
+async fn handle_history(State(state): State<SignalState>) -> Json<Vec<MatchRecord>> {
+    Json(state.get_history().await)
+}
+
+async fn handle_report_match(
+    State(state): State<SignalState>,
+    Json(req): Json<ReportMatchRequest>,
+) -> Json<MatchRecord> {
+    Json(state.record_match_result(req).await)
 }
 
 async fn handle_create_room(State(state): State<SignalState>) -> Json<CreateRoomResponse> {
@@ -653,6 +1038,10 @@ mod tests {
                 is_logic: true,
             }],
             max_win_streak: Some(2),
+            lobby_name: "Tokyo Dojo 16p".into(),
+            is_public: true,
+            region: "apac".into(),
+            host_ping_ms: 42,
         };
         let created = state.create_lobby(req).await;
         assert_eq!(created.max_players, 8);
@@ -740,5 +1129,126 @@ mod tests {
             state.leave_lobby(&created.room_code, pid).await;
         }
         assert_eq!(state.lobby_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn public_lobbies_quickplay_anti_ragequit_wo_and_elo_work() {
+        let state = SignalState::new();
+        let hash_a = "aaaa111122223333444455556666777788889999aaaabbbbccccddddeeeeffff".to_owned();
+        let hash_b = "bbbb111122223333444455556666777788889999aaaabbbbccccddddeeeeffff".to_owned();
+
+        // 1. Public vs private lobby listing
+        let pub_lobby = state
+            .create_lobby(CreateLobbyRequest {
+                lobby_name: "Open Ranked Room".into(),
+                is_public: true,
+                required_logic_hash: hash_a.clone(),
+                max_players: 8,
+                ..Default::default()
+            })
+            .await;
+        let _priv_lobby = state
+            .create_lobby(CreateLobbyRequest {
+                lobby_name: "Secret Lab".into(),
+                is_public: false,
+                required_logic_hash: hash_a.clone(),
+                ..Default::default()
+            })
+            .await;
+        let public = state.list_public_lobbies().await;
+        assert_eq!(public.len(), 1);
+        assert_eq!(public[0].room_code, pub_lobby.room_code);
+
+        // 2. Quick Play only pairs matching logic_blake3 digests
+        let q1 = state
+            .join_quickplay(QuickPlayJoinRequest {
+                display_name: "KuroMain".into(),
+                logic_blake3: hash_a.clone(),
+                region: "br".into(),
+            })
+            .await;
+        let t1_id = match q1 {
+            QuickPlayTicketResponse::Queued { ticket_id, .. } => ticket_id,
+            other => panic!("expected Queued, got {other:?}"),
+        };
+        let q_mismatch = state
+            .join_quickplay(QuickPlayJoinRequest {
+                display_name: "OtherMod".into(),
+                logic_blake3: hash_b,
+                region: "br".into(),
+            })
+            .await;
+        assert!(matches!(q_mismatch, QuickPlayTicketResponse::Queued { .. }));
+
+        let q2 = state
+            .join_quickplay(QuickPlayJoinRequest {
+                display_name: "KazeRush".into(),
+                logic_blake3: hash_a.clone(),
+                region: "br".into(),
+            })
+            .await;
+        match q2 {
+            QuickPlayTicketResponse::Matched {
+                player_side,
+                opponent_name,
+                ..
+            } => {
+                assert_eq!(player_side, 1);
+                assert_eq!(opponent_name, "KuroMain");
+            }
+            other => panic!("expected Matched for P2, got {other:?}"),
+        }
+        assert!(matches!(
+            state.get_quickplay_ticket(&t1_id).await,
+            QuickPlayTicketResponse::Matched { player_side: 0, .. }
+        ));
+
+        // 3. Anti-Ragequit W.O. awards win, advances challenger queue, and updates ELO/history
+        let (_, p1_id, mut p1_rx) = state
+            .join_lobby(&pub_lobby.room_code, Some("Alpha"), false)
+            .await
+            .expect("p1");
+        let (_, p2_id, _p2_rx) = state
+            .join_lobby(&pub_lobby.room_code, Some("RageQuitter"), false)
+            .await
+            .expect("p2");
+        let (_, p3_id, mut p3_rx) = state
+            .join_lobby(&pub_lobby.room_code, Some("Challenger"), false)
+            .await
+            .expect("p3");
+
+        // Drain initial Welcome/Sync/MatchStart
+        while p1_rx.try_recv().is_ok() {}
+        while p3_rx.try_recv().is_ok() {}
+
+        // P2 disconnects mid-match!
+        state.leave_lobby(&pub_lobby.room_code, p2_id).await;
+
+        let mut saw_forfeit = false;
+        while let Ok(msg) = p1_rx.try_recv() {
+            if let LobbyServerMsg::MatchForfeit {
+                winner,
+                disconnected,
+                win_streak,
+                ..
+            } = msg
+            {
+                assert_eq!(winner, p1_id);
+                assert_eq!(disconnected, p2_id);
+                assert_eq!(win_streak, 1);
+                saw_forfeit = true;
+            }
+        }
+        assert!(saw_forfeit, "MatchForfeit must broadcast on mid-match disconnect");
+
+        let snap = state.get_lobby_snapshot(&pub_lobby.room_code).await.unwrap();
+        assert_eq!(snap.active_match, Some([p1_id, p3_id]));
+
+        let lb = state.get_leaderboard().await;
+        assert_eq!(lb[0].player_name, "Alpha");
+        assert!(lb[0].elo > INITIAL_ELO);
+        let rq = lb.iter().find(|e| e.player_name == "RageQuitter").unwrap();
+        assert_eq!(rq.wo_losses, 1);
+        assert_eq!(state.get_history().await[0].is_wo, true);
     }
 }

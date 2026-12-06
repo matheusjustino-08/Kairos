@@ -32,6 +32,14 @@ pub struct SpectatorFrameBatch {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArcadeLobbySnapshot {
     pub room_code: String,
+    #[serde(default)]
+    pub lobby_name: String,
+    #[serde(default = "default_true")]
+    pub is_public: bool,
+    #[serde(default = "default_region")]
+    pub region: String,
+    #[serde(default)]
+    pub host_ping_ms: u32,
     pub host_id: PeerId,
     pub max_players: usize,
     pub required_logic_hash: String,
@@ -44,6 +52,92 @@ pub struct ArcadeLobbySnapshot {
     pub win_streak: u32,
     pub max_win_streak: Option<u32>,
     pub active_scores: [u8; 2],
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_region() -> String {
+    "americas".to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicLobbySummary {
+    pub room_code: String,
+    pub lobby_name: String,
+    pub player_count: usize,
+    pub max_players: usize,
+    pub required_logic_hash: String,
+    #[serde(default)]
+    pub required_mods: Vec<RequiredModDescriptor>,
+    pub region: String,
+    pub host_ping_ms: u32,
+    pub in_match: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickPlayJoinRequest {
+    pub display_name: String,
+    pub logic_blake3: String,
+    #[serde(default = "default_region")]
+    pub region: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status")]
+pub enum QuickPlayTicketResponse {
+    Queued {
+        ticket_id: String,
+        queue_depth: usize,
+    },
+    Matched {
+        ticket_id: String,
+        room_code: String,
+        seed: u64,
+        player_side: u8,
+        opponent_name: String,
+    },
+    Expired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaderboardEntry {
+    pub player_name: String,
+    pub elo: i32,
+    pub wins: u32,
+    pub losses: u32,
+    pub wo_losses: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchRecord {
+    pub id: u64,
+    pub p1_name: String,
+    pub p2_name: String,
+    pub p1_fighter: String,
+    pub p2_fighter: String,
+    pub winner_side: Option<u8>,
+    pub p1_rounds: u8,
+    pub p2_rounds: u8,
+    pub elo_delta_p1: i32,
+    pub is_wo: bool,
+    pub timestamp_unix: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportMatchRequest {
+    pub p1_name: String,
+    pub p2_name: String,
+    #[serde(default)]
+    pub p1_fighter: String,
+    #[serde(default)]
+    pub p2_fighter: String,
+    pub winner_side: Option<u8>,
+    pub p1_rounds: u8,
+    pub p2_rounds: u8,
+    #[serde(default)]
+    pub is_wo: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +181,13 @@ pub enum LobbyServerMsg {
     },
     MatchResult {
         winner: PeerId,
+        win_streak: u32,
+        rotated_winner: bool,
+    },
+    MatchForfeit {
+        winner: PeerId,
+        disconnected: PeerId,
+        disconnected_name: String,
         win_streak: u32,
         rotated_winner: bool,
     },

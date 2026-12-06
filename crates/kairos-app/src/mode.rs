@@ -9,7 +9,7 @@ use kairos_net::{
 };
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
-use kairos_sim::{CpuController, CpuDifficulty, GameState, RawInput, SimConfig, SimEvent};
+use kairos_sim::{CpuController, CpuDifficulty, GameState, RawInput, SimConfig, SimEvent, SimEventKind};
 
 use crate::editor::EditorState;
 use crate::fighter_select::FighterSelectUi;
@@ -20,6 +20,7 @@ use crate::replay_ui::{ReplayUiState, auto_save_replay_file};
 use crate::session::SyncTestRunner;
 use crate::tournament::{ParticipantControl, TournamentState};
 use crate::training::{TrainingState, TrainingUiAction};
+use crate::tutorial::TutorialState;
 use crate::ui_screens::{
     AppScreen, PendingLaunchMode, SpectatorHudInfo, UiFlowState, UiScreenAction,
 };
@@ -61,6 +62,9 @@ pub struct SessionCoordinator {
     pub pending_reload: Option<(bool, bool, Instant)>,
     pub preview_hitbox: Option<Capsule3D>,
     pub saved_on_exit: bool,
+    pub tutorial: TutorialState,
+    pub round_start_frames: Vec<u32>,
+    pub match_replay_saved: bool,
 }
 
 impl SessionCoordinator {
@@ -97,6 +101,9 @@ impl SessionCoordinator {
             pending_reload: None,
             preview_hitbox: None,
             saved_on_exit: false,
+            tutorial: TutorialState::new(),
+            round_start_frames: vec![0],
+            match_replay_saved: false,
         })
     }
 
@@ -226,6 +233,7 @@ impl SessionCoordinator {
     pub fn technical_overlay_open(&self) -> bool {
         self.editor.open
             || self.training.open
+            || self.training.debug_pro_open
             || self.replay_ui.open
             || self.net_ui.open
             || self.fighter_select.open
@@ -330,17 +338,36 @@ impl SessionCoordinator {
                     let _ = self.runner.reset_state(restored);
                 }
             }
-            GlobalShortcut::ToggleDummyRecord if !online_locked => {
-                self.training.toggle_record();
+            GlobalShortcut::ToggleDebugPro if !online_locked => {
+                self.training.debug_pro_open = !self.training.debug_pro_open;
+                self.replay_ui.show_debug_overlay = self.training.debug_pro_open;
             }
-            GlobalShortcut::ToggleDummyPlayback if !online_locked => {
-                self.training.toggle_playback();
+            GlobalShortcut::ToggleFrameStepPause if !online_locked => {
+                if let Some(player) = &mut self.replay_ui.player {
+                    player.paused = !player.paused;
+                } else {
+                    self.training.frame_step_paused = !self.training.frame_step_paused;
+                }
+            }
+            GlobalShortcut::FrameStepOne if !online_locked => {
+                if let Some(player) = &mut self.replay_ui.player {
+                    player.step_forward_one();
+                } else {
+                    self.training.frame_step_paused = true;
+                    self.training.frame_step_one = true;
+                }
+            }
+            GlobalShortcut::CycleSlowMo if !online_locked => {
+                self.training.slow_mo_scale = if self.training.slow_mo_scale > 0.75 {
+                    0.5
+                } else if self.training.slow_mo_scale > 0.35 {
+                    0.25
+                } else {
+                    1.0
+                };
             }
             GlobalShortcut::CycleLocale => {
                 return ShortcutOutcome::CycleLocale;
-            }
-            GlobalShortcut::ToggleDiagnostics => {
-                self.diagnostics_open = !self.diagnostics_open;
             }
             _ => {}
         }
@@ -398,10 +425,17 @@ impl SessionCoordinator {
                 Vec::new()
             }
             SessionMode::Local => {
+                if !self.cpu_p1_enabled {
+                    self.training.record_p1_input(inputs[0]);
+                }
                 if self.cpu_p1_enabled {
                     inputs[0] = self.cpu_p1.decide_input(&self.runner.state, &self.runner.cfg);
                 }
-                if self.cpu_enabled {
+                if self.tutorial.active {
+                    inputs[1] = self.tutorial.dummy_input();
+                    self.tutorial
+                        .prepare_state_for_lesson(&mut self.runner.state, &self.runner.cfg);
+                } else if self.cpu_enabled {
                     inputs[1] = self.cpu_p2.decide_input(&self.runner.state, &self.runner.cfg);
                 } else if !self.cpu_p1_enabled {
                     inputs[1] = self.training.resolve_p2_input(inputs[1]);
@@ -412,8 +446,50 @@ impl SessionCoordinator {
                         i18n.format(locale, "errors.desync_detected", &[("err", &err.to_string())])
                     )
                 });
+                if self.tutorial.active {
+                    self.tutorial
+                        .observe_step(inputs[0], &self.runner.state, &events);
+                }
+                self.training.observe_events(&events, &self.runner.state);
                 self.training
                     .observe_frame(&self.runner.state, &self.runner.cfg);
+                for ev in &events {
+                    match ev.kind {
+                        SimEventKind::RoundStart { .. } => {
+                            if !self.round_start_frames.contains(&ev.frame) {
+                                self.round_start_frames.push(ev.frame);
+                            }
+                        }
+                        SimEventKind::MatchOver {
+                            winner,
+                            p1_rounds,
+                            p2_rounds,
+                        } => {
+                            if !self.match_replay_saved
+                                && !self.tutorial.active
+                                && !self.training.show_frame_data
+                                && auto_save_replay_file(
+                                    &self.replay_ui.replays_dir,
+                                    self.runner.state.seed,
+                                    self.online.logic_mods.clone(),
+                                    self.runner.recorded_inputs.clone(),
+                                    &self.fighter_select.p1_id,
+                                    &self.fighter_select.p2_id,
+                                    &self.fighter_select.arena_id,
+                                    winner.map(usize::from),
+                                    p1_rounds,
+                                    p2_rounds,
+                                    self.round_start_frames.clone(),
+                                )
+                                .is_some()
+                            {
+                                self.match_replay_saved = true;
+                                self.replay_ui.refresh_list();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 events
             }
         }
@@ -465,16 +541,19 @@ impl SessionCoordinator {
         if self.is_online_locked() {
             return;
         }
-        match self
-            .pack
-            .to_sim_config_for(&self.fighter_select.p1_id, &self.fighter_select.p2_id)
-        {
+        match self.pack.to_sim_config_with_arena(
+            &self.fighter_select.p1_id,
+            &self.fighter_select.p2_id,
+            &self.fighter_select.arena_id,
+        ) {
             Ok(cfg) => {
                 let seed = self.runner.state.seed;
                 let fresh = GameState::new_match(&cfg, seed, rules);
                 self.runner.cfg = cfg.clone();
                 let _ = self.runner.reset_state(fresh);
                 self.online.cfg = cfg;
+                self.round_start_frames = vec![0];
+                self.match_replay_saved = false;
                 if let Some(renderer) = renderer {
                     for (slot, fid) in [&self.fighter_select.p1_id, &self.fighter_select.p2_id]
                         .into_iter()
@@ -627,19 +706,24 @@ impl SessionCoordinator {
                 UiScreenAction::EnterMatch {
                     p1_id,
                     p2_id,
+                    arena_id,
+                    rules_preset,
                     launch_mode,
                     cpu_difficulty,
                 } => {
-                    let training = launch_mode == PendingLaunchMode::Training;
+                    let is_tutorial = launch_mode == PendingLaunchMode::Tutorial;
+                    let training = launch_mode == PendingLaunchMode::Training || is_tutorial;
                     let cpu_p1 = launch_mode == PendingLaunchMode::CpuVsCpu;
                     let cpu_p2 = matches!(
                         launch_mode,
                         PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
                     );
-                    let prefer_zoner_p1 = p1_id == "kuro";
-                    let prefer_zoner = p2_id == "kuro";
+                    let prefer_zoner_p1 = p1_id == "kuro" || p1_id == "vex";
+                    let prefer_zoner = p2_id == "kuro" || p2_id == "vex";
                     self.fighter_select.p1_id = p1_id;
                     self.fighter_select.p2_id = p2_id;
+                    self.fighter_select.arena_id = arena_id;
+                    self.fighter_select.rules_preset = rules_preset;
                     self.fighter_select.open = false;
                     self.editor.open = false;
                     self.replay_ui.open = false;
@@ -648,6 +732,11 @@ impl SessionCoordinator {
                     self.cpu_p1 = CpuController::new(0, cpu_difficulty, prefer_zoner_p1);
                     self.cpu_enabled = cpu_p2;
                     self.cpu_p2 = CpuController::new(1, cpu_difficulty, prefer_zoner);
+                    if is_tutorial {
+                        self.tutorial.start();
+                    } else {
+                        self.tutorial.stop();
+                    }
                     // Entering Training Mode drops straight into active arena combat with Frame Data HUD
                     // visible; `F2` toggles the interactive Dummy/Save-State configuration panel.
                     self.training.open = false;
@@ -655,7 +744,7 @@ impl SessionCoordinator {
                     let rules = if training {
                         kairos_sim::MatchRules::training()
                     } else {
-                        kairos_sim::MatchRules::standard_bo3()
+                        rules_preset.to_match_rules(&self.pack)
                     };
                     self.apply_fighter_matchup_with_rules(
                         renderer.as_deref_mut(),
@@ -767,6 +856,8 @@ impl SessionCoordinator {
                     let rules = self.runner.state.rules;
                     let fresh = GameState::new_match(&cfg, seed, rules);
                     let _ = self.runner.reset_state(fresh);
+                    self.round_start_frames = vec![0];
+                    self.match_replay_saved = false;
                     self.cpu_p1.reset();
                     self.cpu_p2.reset();
                     self.ui_flow.reset_match_hud();
@@ -817,6 +908,13 @@ impl SessionCoordinator {
             seed,
             self.online.logic_mods.clone(),
             inputs,
+            &self.fighter_select.p1_id,
+            &self.fighter_select.p2_id,
+            &self.fighter_select.arena_id,
+            None,
+            0,
+            0,
+            self.round_start_frames.clone(),
         ) {
             println!(
                 "{}",

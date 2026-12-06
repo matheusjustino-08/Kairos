@@ -1,0 +1,37 @@
+id = "meteor_drop"
+kind = "Melee"
+air_ok = true
+tracking_frames = 7
+cancel_into_dash_on_hit = false
+startup_frames = 8
+active_frames = 5
+recovery_frames = 13
+damage = 104
+chip_damage = 15
+guard_damage = 220
+stamina_cost = 35
+hitstop_frames = 5
+hitstun_frames = 18
+blockstun_frames = 12
+pushback_on_hit = "0.45"
+pushback_on_block = "0.35"
+launch_vel_y = "0.00"
+hitbox_radius = "0.30"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.25"
+y = "0.75"
+z = "0.00"
+
+[hitbox_b]
+x = "1.20"
+y = "1.20"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

@@ -1,6 +1,6 @@
 [mod]
 name = "KAIROS Base Pack"
-description = "Core competitive 3D Arena Fighter benchmark with 2 distinct fighters (Kuro & Kaze), 360 movement, dashes, guard gauge, and projectiles."
+description = "Core competitive 3D Arena Fighter benchmark with 4 distinct archetypes (Kuro, Kaze, Tetsuo & Vex), 3 arenas, 360 movement, dashes, guard gauge, and projectiles."
 
 [fighters.kuro]
 display_name = "Kuro"
@@ -11,12 +11,32 @@ description = "Balanced All-Rounder / Zoner with long-range kinetic blasts, soli
 [fighters.kaze]
 display_name = "Kaze"
 title = "The Crimson Gale"
-bio = "High-speed Rushdown specialist with 5-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
-description = "High-speed Rushdown specialist with 5-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
+bio = "High-speed Rushdown specialist with 4-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
+description = "High-speed Rushdown specialist with 4-frame startups, rapid dash cancels, upward combo launchers, and swift kunai pokes."
+
+[fighters.tetsuo]
+display_name = "Tetsuo"
+title = "The Iron Colossus"
+bio = "Heavy close-range Grappler with towering HP, fortified posture, and devastating axe cleaves built to shatter guards."
+description = "Heavy close-range Grappler with towering HP, fortified posture, and devastating axe cleaves built to shatter guards."
+
+[fighters.vex]
+display_name = "Vex"
+title = "The Astral Weaver"
+bio = "Aerial Zoner with extended staff reach, floaty air drift, and high-velocity astral bolts to dictate arena spacing."
+description = "Aerial Zoner with extended staff reach, floaty air drift, and high-velocity astral bolts to dictate arena spacing."
 
 [arenas.octagon_dojo]
 name = "Octagon Dojo"
-description = "Convex octagonal training arena with wall-splat boundaries."
+description = "Balanced convex octagonal training arena with wall-splat boundaries."
+
+[arenas.sky_platform]
+name = "Elevated Platform"
+description = "Compact hexagonal high-altitude ring with ring-out edges."
+
+[arenas.grand_hall]
+name = "Grand Colosseum"
+description = "Expansive combat hall combining wall-splat and wall-break borders."
 
 [moves.jab]
 name = "Arena Strike"
@@ -61,3 +81,43 @@ description = "Close-range palm strike specialized in shattering opponent guard 
 [moves.wind_kunai]
 name = "Wind Kunai"
 description = "Low-cost high-velocity projectile poke for closing space."
+
+[moves.titan_cleave]
+name = "Titan Cleave"
+description = "Wide vertical axe cleave with strong hitstop and dash-cancel extension."
+
+[moves.earth_shatter]
+name = "Earth Shatter"
+description = "Crushing two-handed slam designed to obliterate opponent guard gauges."
+
+[moves.bull_charge]
+name = "Bull Charge"
+description = "Explosive shoulder-and-axe rush fired out of a Snap-Step dash."
+
+[moves.seismic_shock]
+name = "Seismic Shock"
+description = "Ground-hugging shockwave projectile that controls midrange approaches."
+
+[moves.meteor_drop]
+name = "Meteor Drop"
+description = "Heavy aerial axe smash with wide downward hitbox coverage."
+
+[moves.arc_sweep]
+name = "Arc Sweep"
+description = "Sweeping arcane staff arc with generous horizontal spacing."
+
+[moves.void_lance]
+name = "Void Lance"
+description = "Long-range piercing lance thrust delivering heavy guard-gauge pressure."
+
+[moves.astral_bolt]
+name = "Astral Bolt"
+description = "High-velocity energy projectile usable both on the ground and mid-air."
+
+[moves.blink_thrust]
+name = "Blink Thrust"
+description = "Swift Snap-Step lunging stab to punish whiffed pokes."
+
+[moves.sky_barrage]
+name = "Sky Barrage"
+description = "Airborne arcane volley preserving aerial momentum while zoning from above."

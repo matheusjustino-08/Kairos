@@ -1,0 +1,28 @@
+[fighter]
+name = "Tetsuo"
+title = "El Coloso de Hierro"
+bio = "Grappler pesado de corto alcance con enorme vida, postura fortificada y tajos devastadores para destrozar defensas."
+
+[moves.jab]
+name = "Tajo de Hierro"
+description = "Golpe cercano contundente que enlaza hacia Corte Titánico o Rompetierra."
+
+[moves.titan_cleave]
+name = "Corte Titánico"
+description = "Amplio tajo vertical con fuerte hitstop y cancelación en dash."
+
+[moves.earth_shatter]
+name = "Rompetierra"
+description = "Impacto brutal a dos manos especializado en romper la guardia rival."
+
+[moves.bull_charge]
+name = "Embestida Toro"
+description = "Carga explosiva ejecutada directamente desde el Snap-Step."
+
+[moves.seismic_shock]
+name = "Onda Sísmica"
+description = "Proyectil raso que presiona la distancia media y la barra de guardia."
+
+[moves.meteor_drop]
+name = "Caída Meteórica"
+description = "Golpe aéreo pesado con amplia cobertura descendente."

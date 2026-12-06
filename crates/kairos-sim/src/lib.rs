@@ -1190,4 +1190,55 @@ pub(crate) mod tests {
         }
         assert!(matches!(land.fighters[0].state, FighterState::Attack { .. }));
     }
+
+    #[test]
+    fn custom_match_rules_one_hit_ko_low_gravity_and_infinite_kairos_are_deterministic() {
+        let cfg = fixture_config();
+
+        // 1. One-Hit KO ends round on first unblocked hit
+        let mut ko_rules = MatchRules::one_hit_ko();
+        ko_rules.intro_frames = 0;
+        let mut ko_st = GameState::new_match(&cfg, 77, ko_rules);
+        assert_eq!(ko_st.fighters[0].hp, 1);
+        assert_eq!(ko_st.fighters[1].hp, 1);
+        ko_st.fighters[0].pos.x = Fix::lit("-0.35");
+        ko_st.fighters[1].pos.x = Fix::lit("0.55");
+        ko_st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput::NONE]);
+        for _ in 0..25 {
+            ko_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(ko_st.fighters[1].hp, 0);
+        assert!(matches!(
+            ko_st.round_phase,
+            crate::state::RoundPhase::Ko { winner: Some(0), .. }
+        ));
+
+        // 2. Low Gravity keeps fighter airborne higher than default rules
+        let mut norm_rules = MatchRules::standard_bo3();
+        norm_rules.intro_frames = 0;
+        let mut low_rules = MatchRules::low_gravity();
+        low_rules.intro_frames = 0;
+        let mut st_norm = GameState::new_match(&cfg, 99, norm_rules);
+        let mut st_low = GameState::new_match(&cfg, 99, low_rules);
+        st_norm.advance_frame(&cfg, [RawInput(RawInput::JUMP), RawInput::NONE]);
+        st_low.advance_frame(&cfg, [RawInput(RawInput::JUMP), RawInput::NONE]);
+        for _ in 0..16 {
+            st_norm.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            st_low.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert!(st_low.fighters[0].pos.y > st_norm.fighters[0].pos.y);
+
+        // 3. Infinite Kairós keeps meter pinned at MAX_KAIROS_METER and hashes stay distinct/deterministic
+        let mut inf_rules = MatchRules::infinite_kairos();
+        inf_rules.intro_frames = 0;
+        let mut inf_a = GameState::new_match(&cfg, 123, inf_rules);
+        let mut inf_b = GameState::new_match(&cfg, 123, inf_rules);
+        assert_eq!(inf_a.fighters[0].kairos_meter, crate::state::MAX_KAIROS_METER);
+        inf_a.advance_frame(&cfg, [RawInput(RawInput::DASH), RawInput::NONE]);
+        inf_b.advance_frame(&cfg, [RawInput(RawInput::DASH), RawInput::NONE]);
+        inf_a.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL), RawInput::NONE]);
+        inf_b.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL), RawInput::NONE]);
+        assert_eq!(inf_a.fighters[0].kairos_meter, crate::state::MAX_KAIROS_METER);
+        assert_eq!(inf_a.blake3_hash(), inf_b.blake3_hash());
+    }
 }

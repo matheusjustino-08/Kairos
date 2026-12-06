@@ -1,6 +1,97 @@
 use std::path::Path;
+use std::sync::OnceLock;
 
 use egui::Color32;
+use serde::Deserialize;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TokenColor {
+    pub hex: String,
+    pub rgb: [u8; 3],
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenPalette {
+    pub bg_void: TokenColor,
+    pub bg_panel: TokenColor,
+    pub bg_elevated: TokenColor,
+    pub bg_bar_track: TokenColor,
+    pub hairline: TokenColor,
+    pub hairline_bright: TokenColor,
+    pub text_primary: TokenColor,
+    pub text_muted: TokenColor,
+    pub text_dark: TokenColor,
+    pub signal_accent: TokenColor,
+    pub status_ok: TokenColor,
+    pub status_warn: TokenColor,
+    pub status_danger: TokenColor,
+    pub hp_gold: TokenColor,
+    pub stamina_cyan: TokenColor,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TokenTypography {
+    pub display: String,
+    pub body: String,
+    pub mono: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenGeometry {
+    pub chamfer_sm_px: u32,
+    pub chamfer_md_px: u32,
+    pub chamfer_lg_px: u32,
+    pub hairline_px: u32,
+    pub rail_width_px: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenMotion {
+    pub ease_css: String,
+    pub wipe_duration_ms: u32,
+    pub reveal_duration_ms: u32,
+    pub approach_speed: f32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenLinks {
+    pub discord_url: String,
+    pub itch_url: String,
+    pub kofi_url: String,
+    pub github_sponsors_url: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DesignTokens {
+    pub name: String,
+    pub version: String,
+    pub palette: TokenPalette,
+    pub typography: TokenTypography,
+    pub geometry: TokenGeometry,
+    pub motion: TokenMotion,
+    pub links: TokenLinks,
+}
+
+const DESIGN_TOKENS_JSON: &str = include_str!("../../../design/tokens.json");
+static DESIGN_TOKENS: OnceLock<DesignTokens> = OnceLock::new();
+
+pub fn design_tokens() -> &'static DesignTokens {
+    DESIGN_TOKENS.get_or_init(|| {
+        serde_json::from_str(DESIGN_TOKENS_JSON).expect("valid design/tokens.json")
+    })
+}
+
+pub fn discord_url() -> String {
+    std::env::var("KAIROS_DISCORD_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| design_tokens().links.discord_url.clone())
+}
 
 /// Authorial Kinetic Poster palette tokens ("Precision Arena Instrument").
 pub const BG_VOID: Color32 = Color32::from_rgba_premultiplied(9, 10, 12, 244);
@@ -244,5 +335,20 @@ mod tests {
             "custom TTF glyphs must rasterize into egui font atlas"
         );
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn design_tokens_json_matches_rust_theme_constants() {
+        let t = design_tokens();
+        assert_eq!(color_from_rgb(t.palette.signal_accent.rgb), SIGNAL_ACCENT);
+        assert_eq!(color_from_rgb(t.palette.hairline.rgb), HAIRLINE);
+        assert_eq!(color_from_rgb(t.palette.text_primary.rgb), TEXT_PRIMARY);
+        assert_eq!(color_from_rgb(t.palette.text_muted.rgb), TEXT_MUTED);
+        assert_eq!(color_from_rgb(t.palette.hp_gold.rgb), HP_GOLD);
+        assert_eq!(color_from_rgb(t.palette.status_danger.rgb), DANGER_RED);
+        assert_eq!(t.typography.display, "Big Shoulders Display");
+        assert_eq!(t.typography.body, "Chakra Petch");
+        assert_eq!(t.typography.mono, "JetBrains Mono");
+        assert!(!discord_url().is_empty());
     }
 }

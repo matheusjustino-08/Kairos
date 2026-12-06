@@ -437,17 +437,40 @@ where
     Ok(out)
 }
 
+fn deserialize_gamepad_bindings_lenient<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<ControlAction, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: BTreeMap<String, String> = BTreeMap::deserialize(deserializer)?;
+    let mut out = BTreeMap::new();
+    for (k, v) in raw {
+        if let Some(act) = ControlAction::from_legacy_str(&k) {
+            out.insert(act, v);
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ControlsConfig {
     #[serde(default = "default_mouse_sens")]
     pub mouse_sensitivity: f32,
     #[serde(default)]
     pub invert_mouse_y: bool,
+    #[serde(default = "default_true")]
+    pub rumble_enabled: bool,
     #[serde(
         default = "default_bindings",
         deserialize_with = "deserialize_bindings_lenient"
     )]
     pub bindings: BTreeMap<ControlAction, InputBinding>,
+    #[serde(
+        default = "default_gamepad_bindings",
+        deserialize_with = "deserialize_gamepad_bindings_lenient"
+    )]
+    pub gamepad_bindings: BTreeMap<ControlAction, String>,
 }
 
 impl Default for ControlsConfig {
@@ -455,7 +478,9 @@ impl Default for ControlsConfig {
         Self {
             mouse_sensitivity: default_mouse_sens(),
             invert_mouse_y: false,
+            rumble_enabled: true,
             bindings: default_bindings(),
+            gamepad_bindings: default_gamepad_bindings(),
         }
     }
 }
@@ -469,6 +494,9 @@ impl ControlsConfig {
         parsed.mouse_sensitivity = parsed.mouse_sensitivity.clamp(0.1, 3.0);
         for (k, v) in default_bindings() {
             parsed.bindings.entry(k).or_insert(v);
+        }
+        for (k, v) in default_gamepad_bindings() {
+            parsed.gamepad_bindings.entry(k).or_insert(v);
         }
         parsed
     }
@@ -491,6 +519,31 @@ impl ControlsConfig {
     pub fn set_binding(&mut self, action: ControlAction, binding: InputBinding) {
         self.bindings.insert(action, binding);
     }
+
+    pub fn gamepad_binding_for(&self, action: ControlAction) -> Option<&str> {
+        self.gamepad_bindings.get(&action).map(String::as_str)
+    }
+
+    pub fn set_gamepad_binding(&mut self, action: ControlAction, btn_name: String) {
+        self.gamepad_bindings.insert(action, btn_name);
+    }
+}
+
+fn default_gamepad_bindings() -> BTreeMap<ControlAction, String> {
+    let mut m = BTreeMap::new();
+    m.insert(ControlAction::MoveForward, "DPadUp".into());
+    m.insert(ControlAction::MoveBack, "DPadDown".into());
+    m.insert(ControlAction::MoveLeft, "DPadLeft".into());
+    m.insert(ControlAction::MoveRight, "DPadRight".into());
+    m.insert(ControlAction::Jump, "South".into());
+    m.insert(ControlAction::Dash, "RightTrigger2".into());
+    m.insert(ControlAction::AttackLight, "West".into());
+    m.insert(ControlAction::Guard, "LeftTrigger2".into());
+    m.insert(ControlAction::SkillGuardBreak, "RightTrigger".into());
+    m.insert(ControlAction::SkillProjectile, "North".into());
+    m.insert(ControlAction::KairosCancel, "LeftTrigger".into());
+    m.insert(ControlAction::LockOnToggle, "RightThumb".into());
+    m
 }
 
 fn default_bindings() -> BTreeMap<ControlAction, InputBinding> {
@@ -671,17 +724,23 @@ mod tests {
         assert_eq!(loaded.audio.effective_gain(AudioChannel::Sfx, false), 0.0);
 
         let mut controls = ControlsConfig::default();
+        assert!(controls.rumble_enabled);
         assert_eq!(
             controls.binding_for(ControlAction::AttackLight),
             Some(&InputBinding::Mouse("Left".into()))
         );
+        assert_eq!(controls.gamepad_binding_for(ControlAction::Jump), Some("South"));
         controls.set_binding(ControlAction::SkillProjectile, InputBinding::Key("KeyR".into()));
+        controls.set_gamepad_binding(ControlAction::Jump, "North".into());
+        controls.rumble_enabled = false;
         controls.save_to_path(&controls_path).expect("save controls");
         let loaded_ctrl = ControlsConfig::load_or_default(&controls_path);
+        assert!(!loaded_ctrl.rumble_enabled);
         assert_eq!(
             loaded_ctrl.binding_for(ControlAction::SkillProjectile),
             Some(&InputBinding::Key("KeyR".into()))
         );
+        assert_eq!(loaded_ctrl.gamepad_binding_for(ControlAction::Jump), Some("North"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -5,22 +5,37 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { siteConfig } from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
+import { applyDesignTokenVars } from "@/lib/designTokens";
 import { getDictionary } from "@/locales";
 import type { DevlogPost, SiteLocale } from "@/locales/types";
-import { SUPPORTED_LOCALES } from "@/locales/types";
 import { ArenaTelemetryHero } from "./ArenaTelemetryHero";
 import { ScrambleButton } from "./ScrambleButton";
+import { SiteHeader } from "./SiteHeader";
+import { SiteFooter } from "./SiteFooter";
 
 interface KairosLandingClientProps {
   initialLocale: SiteLocale;
   devlogsByLocale: Record<SiteLocale, DevlogPost[]>;
 }
 
-const LOCALE_LABELS: Record<SiteLocale, string> = {
-  en: "EN",
-  "pt-BR": "PT-BR",
-  es: "ES",
-};
+interface PublicLobbySummary {
+  code: string;
+  name: string;
+  player_count: number;
+  max_players: number;
+  region: string;
+  logic_hash_short: string;
+  require_spectator_ready: boolean;
+}
+
+interface LeaderboardEntry {
+  player_name: string;
+  elo: number;
+  wins: number;
+  losses: number;
+  wo_wins: number;
+  wo_losses: number;
+}
 
 function localizedRoute(locale: SiteLocale, subPath: string): string {
   const cleanSub = subPath.startsWith("/") ? subPath : `/${subPath}`;
@@ -35,11 +50,17 @@ export function KairosLandingClient({
 }: KairosLandingClientProps) {
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
   const [activePillarIdx, setActivePillarIdx] = useState<number>(0);
+  const [activeFighterIdx, setActiveFighterIdx] = useState<number>(0);
   const [activePhaseId, setActivePhaseId] = useState<string>("phase-4");
   const [expandedSlug, setExpandedSlug] = useState<string | null>(
     devlogsByLocale[initialLocale]?.[0]?.slug ?? null
   );
   const [readProgress, setReadProgress] = useState<number>(0);
+
+  const [publicLobbies, setPublicLobbies] = useState<PublicLobbySummary[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [signalLoaded, setSignalLoaded] = useState<boolean>(false);
+
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const dict = useMemo(() => getDictionary(locale), [locale]);
@@ -55,12 +76,43 @@ export function KairosLandingClient({
     [dict.roadmap.phases, activePhaseId]
   );
 
+  const activeFighter =
+    dict.roster.fighters[activeFighterIdx] ?? dict.roster.fighters[0];
+
+  useEffect(() => {
+    applyDesignTokenVars(document.documentElement);
+  }, []);
+
   useEffect(() => {
     setExpandedSlug((prev) => {
       if (prev && devlogs.some((d) => d.slug === prev)) return prev;
       return devlogs[0]?.slug ?? null;
     });
   }, [devlogs]);
+
+  useEffect(() => {
+    let active = true;
+    const base = siteConfig.signalingHttpUrl.replace(/\/+$/, "");
+    Promise.allSettled([
+      fetch(`${base}/lobbies/public`).then((r) => (r.ok ? r.json() : [])),
+      fetch(`${base}/leaderboard`).then((r) => (r.ok ? r.json() : [])),
+    ])
+      .then(([lobbiesRes, rankRes]) => {
+        if (!active) return;
+        if (lobbiesRes.status === "fulfilled" && Array.isArray(lobbiesRes.value)) {
+          setPublicLobbies(lobbiesRes.value);
+        }
+        if (rankRes.status === "fulfilled" && Array.isArray(rankRes.value)) {
+          setLeaderboard(rankRes.value);
+        }
+      })
+      .finally(() => {
+        if (active) setSignalLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => {
@@ -104,96 +156,24 @@ export function KairosLandingClient({
 
   return (
     <div ref={rootRef} className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
-      {/* Sticky Brutalist Instrument Topbar */}
-      <header className="sticky top-0 z-50 border-b border-[#242832] bg-[#090A0C]/92 backdrop-blur-md">
+      <div className="sticky top-0 z-50">
         <div
           className="h-[2px] bg-[#FF4F17] transition-[width] duration-75"
           style={{ width: `${readProgress}%` }}
           aria-hidden="true"
         />
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8 py-3">
-          <div className="flex items-center gap-4">
-            <a
-              href="#hero"
-              className="flex items-center gap-2.5 group"
-            >
-              <span className="inline-block h-6 w-1.5 bg-[#FF4F17] transition-transform duration-200 group-hover:scale-y-125" />
-              <span className="font-display text-3xl leading-none tracking-[0.04em] text-[#F4F3EF]">
-                KAIROS
-              </span>
-            </a>
-            <span className="hidden xl:inline-block border-l border-[#242832] pl-4 font-mono text-[10px] uppercase tracking-[0.2em] text-[#8A919E]">
-              RUST // I48F16 // BLAKE3 // WEBRTC
-            </span>
-          </div>
+      </div>
 
-          <nav className="hidden lg:flex items-center gap-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E]">
-            <a href="#open-arena" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.openArena.index}
-            </a>
-            <a href="#manifesto" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.manifesto}
-            </a>
-            <a href="#architecture" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.architecture}
-            </a>
-            <a href="#roster" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.roster}
-            </a>
-            <a href="#roadmap" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.roadmap}
-            </a>
-            <a
-              href={localizedRoute(locale, "/mods")}
-              className="kairos-chamfer border border-[#FF4F17] bg-[#FF4F17]/10 px-3 py-1 text-[#FF4F17] hover:bg-[#FF4F17] hover:text-[#090A0C] transition-colors"
-            >
-              {dict.nav.modHub}
-            </a>
-            <a
-              href={siteConfig.windowsDownloadUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="kairos-chamfer border border-[#FF4F17] bg-[#FF4F17] px-3 py-1 font-bold text-[#090A0C] hover:bg-[#F4F3EF] hover:border-[#F4F3EF] transition-colors"
-            >
-              {dict.nav.download}
-            </a>
-            <a href="#devlog" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.devlog}
-            </a>
-            <a href="#infrastructure" className="hover:text-[#F4F3EF] transition-colors">
-              {dict.nav.infrastructure}
-            </a>
-          </nav>
-
-          <div
-            className="inline-flex border border-[#242832] bg-[#111318] p-0.5 font-mono text-[10px]"
-            aria-label={dict.nav.langSwitchAria}
-          >
-            {SUPPORTED_LOCALES.map((loc) => {
-              const active = loc === locale;
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setLocale(loc)}
-                  className={`px-2.5 py-1 uppercase tracking-[0.12em] transition-colors cursor-pointer ${
-                    active
-                      ? "bg-[#FF4F17] font-bold text-[#090A0C]"
-                      : "text-[#8A919E] hover:text-[#F4F3EF]"
-                  }`}
-                >
-                  {LOCALE_LABELS[loc]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </header>
+      <SiteHeader
+        dict={dict}
+        locale={locale}
+        onLocaleChange={setLocale}
+        rightBadge="KAIROS // 60HZ 3D ARENA"
+      />
 
       <main className="mx-auto max-w-[1440px] border-x border-[#242832]">
-        {/* 00 // POSTER HERO: GIANT DISPLAY WATERMARK + ASYMMETRIC TELEMETRY STAGE */}
+        {/* 00 // GAME-FIRST COMMERCIAL HERO */}
         <section id="hero" className="relative overflow-hidden border-b border-[#242832]">
-          {/* Structural Spec Ribbon */}
           <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[#242832] bg-[#111318]">
             {dict.hero.specs.map((spec, idx) => (
               <div
@@ -211,7 +191,6 @@ export function KairosLandingClient({
           </div>
 
           <div className="relative grid lg:grid-cols-12">
-            {/* Ghost architectural typography */}
             <div
               className="pointer-events-none select-none absolute -top-8 -right-6 font-display text-[clamp(8rem,22vw,20rem)] leading-none tracking-[-0.03em] text-[#111318]/90"
               aria-hidden="true"
@@ -226,7 +205,7 @@ export function KairosLandingClient({
                   <span>{dict.hero.phaseTag}</span>
                 </div>
 
-                <h1 className="mt-7 font-display text-[clamp(3.6rem,7.8vw,6.8rem)] uppercase leading-[0.88] tracking-[-0.015em] text-[#F4F3EF]">
+                <h1 className="mt-7 font-display text-[clamp(3.4rem,7.2vw,6.4rem)] uppercase leading-[0.88] tracking-[-0.015em] text-[#F4F3EF]">
                   {dict.hero.headline}
                 </h1>
 
@@ -238,27 +217,23 @@ export function KairosLandingClient({
               <div>
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <ScrambleButton
-                    label={dict.hero.ctaDownloadWin}
-                    href={siteConfig.windowsDownloadUrl}
-                    target="_blank"
-                    rel="noreferrer"
+                    label={dict.hero.ctaPlayNow}
+                    href={localizedRoute(locale, "/download")}
                     variant="primary"
                   />
                   <ScrambleButton
-                    label={dict.hero.ctaDownloadLinux}
-                    href={siteConfig.linuxDownloadUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  />
-                  <ScrambleButton
-                    label={dict.nav.modHub}
+                    label={dict.nav.mods}
                     href={localizedRoute(locale, "/mods")}
                   />
                   <ScrambleButton
-                    label={dict.hero.ctaGithub}
-                    href={siteConfig.githubUrl}
+                    label={dict.nav.discord}
+                    href={siteConfig.discordUrl}
                     target="_blank"
                     rel="noreferrer"
+                  />
+                  <ScrambleButton
+                    label={dict.hero.ctaInfrastructure}
+                    href={localizedRoute(locale, "/engine")}
                   />
                 </div>
                 <p className="mt-3 font-mono text-[11px] tracking-[0.06em] text-[#8A919E]">
@@ -267,21 +242,185 @@ export function KairosLandingClient({
               </div>
             </div>
 
-            <div className="relative z-10 lg:col-span-5 bg-[#090A0C] p-5 sm:p-8 flex flex-col justify-center">
+            <div className="relative z-10 lg:col-span-5 bg-[#090A0C] p-5 sm:p-8 flex flex-col justify-between gap-5">
+              {/* Interactive Frame-Data Arena Core */}
               <ArenaTelemetryHero labels={dict.arenaLab} />
+
+              {/* Trailer / Real Screenshot Showcase Slot */}
+              <div className="border border-[#242832] bg-[#111318] p-4">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                  <span>{dict.hero.mediaSlotTag}</span>
+                  <span className="text-[#18D26E]">4 ARCHETYPES // 3 ARENAS</span>
+                </div>
+                <div className="mt-2 font-display text-xl uppercase text-[#F4F3EF]">
+                  {dict.hero.mediaSlotTitle}
+                </div>
+                <p className="mt-1 font-mono text-[11px] leading-relaxed text-[#8A919E]">
+                  {dict.hero.mediaSlotBody}
+                </p>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* 01 // OPEN ARENA: INTERACTIVE GIANT TYPOGRAPHIC PILLARS + PERFORATED .KPACK STRIP */}
-        <section
-          id="open-arena"
-          className="kairos-reveal-section border-b border-[#242832]"
-        >
+        {/* 01 // INTERACTIVE 4-FIGHTER ROSTER & 3 ARENAS SHOWCASE */}
+        <section id="fighters" className="kairos-reveal-section border-b border-[#242832]">
+          <div className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-10 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
+                {dict.roster.index} //
+              </div>
+              <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.4rem)] uppercase leading-[0.9] text-[#F4F3EF]">
+                {dict.roster.heading}
+              </h2>
+            </div>
+            <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.roster.sub}</p>
+          </div>
+
+          {/* Interactive Fighter Selector Tabs + Spotlight Card */}
+          <div className="grid lg:grid-cols-12 border-b border-[#242832]">
+            <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#242832] divide-y divide-[#242832] bg-[#090A0C]">
+              {dict.roster.fighters.map((f, idx) => {
+                const selected = idx === activeFighterIdx;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setActiveFighterIdx(idx)}
+                    className={`w-full text-left px-6 py-5 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                      selected ? "bg-[#111318]" : "hover:bg-[#0D0F14]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <span
+                        className="inline-block h-10 w-1.5"
+                        style={{ backgroundColor: selected ? f.accentHex : "#242832" }}
+                      />
+                      <div>
+                        <div className="font-display text-3xl uppercase leading-none text-[#F4F3EF]">
+                          {f.name}
+                        </div>
+                        <div className="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
+                          {f.archetype}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className="font-mono text-xs uppercase"
+                      style={{ color: selected ? f.accentHex : "#8A919E" }}
+                    >
+                      0{idx + 1}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeFighter && (
+              <div className="lg:col-span-8 bg-[#090A0C] p-6 sm:p-10 flex flex-col justify-between gap-6">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#8A919E]">
+                      {dict.roster.archetypeLabel} //{" "}
+                      <strong style={{ color: activeFighter.accentHex }}>
+                        {activeFighter.archetype}
+                      </strong>
+                    </span>
+                    <span
+                      className="border px-3 py-0.5 font-mono text-xs font-bold uppercase tracking-[0.14em]"
+                      style={{
+                        borderColor: activeFighter.accentHex,
+                        color: activeFighter.accentHex,
+                      }}
+                    >
+                      {activeFighter.id}
+                    </span>
+                  </div>
+
+                  <h3 className="mt-4 font-display text-6xl sm:text-7xl uppercase leading-[0.86] text-[#F4F3EF]">
+                    {activeFighter.name}
+                  </h3>
+                  <div className="mt-1 font-mono text-xs uppercase tracking-[0.16em] text-[#8A919E]">
+                    {activeFighter.title}
+                  </div>
+                  <p className="mt-5 max-w-2xl text-sm sm:text-base leading-relaxed text-[#A8AFBC]">
+                    {activeFighter.bio}
+                  </p>
+                </div>
+
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-[#242832] pt-5 font-mono text-[11px]">
+                    {[
+                      { label: dict.roster.statSpeed, value: activeFighter.ratings.speed },
+                      { label: dict.roster.statRange, value: activeFighter.ratings.range },
+                      { label: dict.roster.statDamage, value: activeFighter.ratings.damage },
+                      { label: dict.roster.statDefense, value: activeFighter.ratings.defense },
+                    ].map((stat) => (
+                      <div key={stat.label}>
+                        <div className="text-[#8A919E] mb-1.5">{stat.label}</div>
+                        <div className="flex gap-1">
+                          {[1, 2, 3, 4, 5].map((pip) => (
+                            <span
+                              key={pip}
+                              className="inline-block h-2.5 w-3.5 border border-[#242832]"
+                              style={{
+                                backgroundColor:
+                                  pip <= stat.value ? activeFighter.accentHex : "#111318",
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="border-t border-[#242832] pt-4">
+                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E]">
+                      {dict.roster.movesLabel}
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {activeFighter.signatureMoves.map((move) => (
+                        <span
+                          key={move}
+                          className="border border-[#242832] bg-[#111318] px-3 py-1 font-mono text-xs text-[#F4F3EF]"
+                        >
+                          {move}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3 Base Selectable Arenas + Moddable Rules */}
+          <div className="bg-[#111318] px-5 sm:px-10 py-8">
+            <div className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#FF4F17] mb-4">
+              {dict.roster.arenasTitle}
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              {dict.roster.arenas.map((arena) => (
+                <div key={arena.id} className="border border-[#242832] bg-[#090A0C] p-5">
+                  <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#18D26E]">
+                    {arena.tag}
+                  </div>
+                  <h4 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                    {arena.name}
+                  </h4>
+                  <p className="mt-2 text-xs leading-relaxed text-[#8A919E]">{arena.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 02 // MODES & VISUAL MOD STUDIO SHOWCASE */}
+        <section id="open-arena" className="kairos-reveal-section border-b border-[#242832]">
           <div className="grid lg:grid-cols-12 border-b border-[#242832] bg-[#111318]">
             <div className="lg:col-span-7 border-b lg:border-b-0 lg:border-r border-[#242832] px-5 sm:px-10 py-10">
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {dict.openArena.index} //
+                {dict.openArena.index} // MODES & CREATION
               </div>
               <h2 className="mt-2 font-display text-[clamp(2.8rem,5.4vw,4.5rem)] uppercase leading-[0.9] text-[#F4F3EF]">
                 {dict.openArena.heading}
@@ -294,7 +433,6 @@ export function KairosLandingClient({
             </div>
           </div>
 
-          {/* Typographic Index Accordion/Rail Rows (NOT 3 equal icon boxes) */}
           <div className="divide-y divide-[#242832]">
             {dict.openArena.pillars.map((pillar, idx) => {
               const active = idx === activePillarIdx;
@@ -309,12 +447,11 @@ export function KairosLandingClient({
                     active ? "bg-[#111318]" : "bg-[#090A0C] hover:bg-[#0D0F14]"
                   }`}
                 >
-                  <div className="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-[#242832] px-5 sm:px-10 py-6 flex items-center gap-3">
+                  <div className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-[#242832] px-5 sm:px-10 py-6 flex items-center gap-3">
                     <span
                       className={`inline-block h-8 w-1.5 transition-colors ${
                         active ? "bg-[#FF4F17]" : "bg-[#242832]"
                       }`}
-                      aria-hidden="true"
                     />
                     <span className="font-display text-4xl leading-none text-[#F4F3EF] tabular-nums">
                       0{idx + 1}
@@ -328,7 +465,7 @@ export function KairosLandingClient({
                       {pillar.title}
                     </h3>
                   </div>
-                  <div className="lg:col-span-6 px-5 sm:px-10 py-6 flex items-center">
+                  <div className="lg:col-span-5 px-5 sm:px-10 py-6 flex items-center">
                     <p className="text-sm leading-relaxed text-[#A8AFBC]">{pillar.body}</p>
                   </div>
                 </button>
@@ -336,7 +473,6 @@ export function KairosLandingClient({
             })}
           </div>
 
-          {/* Horizontal Perforated .KPACK Starter Strip */}
           <div className="border-t border-[#242832] bg-[#0B0C0F] px-5 sm:px-10 py-10">
             <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-dashed border-[#2A303D]">
               <div>
@@ -385,232 +521,168 @@ export function KairosLandingClient({
           </div>
         </section>
 
-        {/* 02 // MANIFESTO (STICKY LAW LEDGER) & 7-CRATE ARCHITECTURE MATRIX */}
-        <section id="manifesto" className="kairos-reveal-section border-b border-[#242832]">
-          <div className="grid lg:grid-cols-12">
-            {/* Sticky Editorial Thesis */}
-            <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-[#242832] bg-[#111318] px-5 sm:px-10 py-12">
-              <div className="lg:sticky lg:top-20 space-y-8">
-                <div>
-                  <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                    {dict.manifesto.index} //
-                  </div>
-                  <h2 className="mt-2 font-display text-[clamp(3rem,5.5vw,4.8rem)] uppercase leading-[0.88] text-[#F4F3EF]">
-                    {dict.manifesto.heading}
-                  </h2>
-                  <p className="mt-4 text-sm sm:text-base leading-relaxed text-[#A8AFBC]">
-                    {dict.manifesto.sub}
-                  </p>
-                </div>
-
-                <div className="border-t border-[#242832] pt-6">
-                  <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#FF4F17]">
-                    {dict.manifesto.licenseTitle}
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-[#8A919E]">
-                    {dict.manifesto.licenseBody}
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {dict.manifesto.licenseTags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="border border-[#242832] bg-[#090A0C] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[#F4F3EF]"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Laws of Engineering Ledger */}
-            <div className="lg:col-span-7 divide-y divide-[#242832] bg-[#090A0C]">
-              {dict.manifesto.cards.map((card, idx) => (
-                <article
-                  key={card.code}
-                  className="px-5 sm:px-10 py-8 flex flex-col sm:flex-row sm:items-start gap-6 hover:bg-[#0D0F14] transition-colors"
-                >
-                  <div className="shrink-0 flex items-center gap-3 sm:w-32">
-                    <span className="font-display text-5xl leading-none text-[#FF4F17] tabular-nums">
-                      0{idx + 1}
-                    </span>
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8A919E]">
-                      {card.code}
-                    </span>
-                  </div>
-                  <div className="flex-1">
-                    <h3 className="font-display text-3xl uppercase leading-[0.95] text-[#F4F3EF]">
-                      {card.title}
-                    </h3>
-                    <p className="mt-2.5 text-sm leading-relaxed text-[#A8AFBC]">{card.body}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-
-          {/* Integrated 7-Crate Workspace Matrix */}
-          <div id="architecture" className="border-t border-[#242832] bg-[#0B0C0F] px-5 sm:px-10 py-12">
-            <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-[#242832]">
-              <div>
-                <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                  {dict.architecture.index} //
-                </div>
-                <h2 className="mt-2 font-display text-[clamp(2.4rem,4.5vw,3.8rem)] uppercase leading-[0.9] text-[#F4F3EF]">
-                  {dict.architecture.heading}
-                </h2>
-              </div>
-              <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.architecture.sub}</p>
-            </div>
-
-            <div className="mt-6 overflow-x-auto border border-[#242832]">
-              <table className="w-full border-collapse text-left font-mono text-xs">
-                <thead className="border-b border-[#242832] bg-[#111318] text-[10px] uppercase tracking-[0.16em] text-[#8A919E]">
-                  <tr>
-                    <th className="px-4 py-3 border-r border-[#242832]">{dict.architecture.colCrate}</th>
-                    <th className="px-4 py-3 border-r border-[#242832]">{dict.architecture.colRole}</th>
-                    <th className="px-4 py-3 border-r border-[#242832]">{dict.architecture.colTech}</th>
-                    <th className="px-4 py-3">{dict.architecture.colStatus}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#242832] bg-[#090A0C]">
-                  {dict.architecture.crates.map((crate) => (
-                    <tr key={crate.name} className="hover:bg-[#111318] transition-colors">
-                      <td className="px-4 py-3.5 border-r border-[#242832] font-bold text-[#F4F3EF]">
-                        {crate.name}
-                      </td>
-                      <td className="px-4 py-3.5 border-r border-[#242832] text-[#A8AFBC]">
-                        {crate.role}
-                      </td>
-                      <td className="px-4 py-3.5 border-r border-[#242832] text-[#8A919E]">
-                        {crate.tech}
-                      </td>
-                      <td className="px-4 py-3.5 text-[#18D26E] uppercase tracking-[0.1em]">
-                        {crate.status}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        {/* 03 // FIGHTER ROSTER: 50/50 SPLIT POSTER CARDS */}
-        <section id="roster" className="kairos-reveal-section border-b border-[#242832]">
+        {/* 03 // ONLINE COMPETITIVE, PUBLIC LOBBIES & LIVE ELO STANDINGS */}
+        <section id="online" className="kairos-reveal-section border-b border-[#242832]">
           <div className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-10 flex flex-wrap items-end justify-between gap-4">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {dict.roster.index} //
+                {dict.onlineSection.index} // LIVE SIGNALING
               </div>
-              <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.4rem)] uppercase leading-[0.9] text-[#F4F3EF]">
-                {dict.roster.heading}
+              <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.2rem)] uppercase leading-[0.9] text-[#F4F3EF]">
+                {dict.onlineSection.heading}
               </h2>
             </div>
-            <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.roster.sub}</p>
+            <ScrambleButton
+              label={dict.onlineSection.joinDiscordCta}
+              href={siteConfig.discordUrl}
+              target="_blank"
+              rel="noreferrer"
+              variant="primary"
+            />
           </div>
 
-          <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#242832]">
-            {dict.roster.fighters.map((fighter, idx) => {
-              const statRows = [
-                { label: dict.roster.statSpeed, value: fighter.ratings.speed },
-                { label: dict.roster.statRange, value: fighter.ratings.range },
-                { label: dict.roster.statDamage, value: fighter.ratings.damage },
-                { label: dict.roster.statDefense, value: fighter.ratings.defense },
-              ];
-              return (
-                <article
-                  key={fighter.id}
-                  className="relative overflow-hidden bg-[#090A0C] p-6 sm:p-10 flex flex-col justify-between gap-6"
-                >
-                  <div
-                    className="pointer-events-none select-none absolute right-4 top-2 font-display text-[9rem] leading-none text-[#111318]"
-                    aria-hidden="true"
-                  >
-                    0{idx + 1}
-                  </div>
+          <div className="grid md:grid-cols-3 border-b border-[#242832] divide-y md:divide-y-0 md:divide-x divide-[#242832] bg-[#090A0C]">
+            <div className="p-6 sm:p-8">
+              <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                01 // MATCHMAKER
+              </div>
+              <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                {dict.onlineSection.quickPlayTitle}
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-[#A8AFBC]">
+                {dict.onlineSection.quickPlayDesc}
+              </p>
+            </div>
+            <div className="p-6 sm:p-8">
+              <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                02 // TOURNAMENTS
+              </div>
+              <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                {dict.onlineSection.tournamentsTitle}
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-[#A8AFBC]">
+                {dict.onlineSection.tournamentsDesc}
+              </p>
+            </div>
+            <div className="p-6 sm:p-8">
+              <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                03 // FAIR PLAY
+              </div>
+              <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                {dict.onlineSection.antiRagequitTitle}
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-[#A8AFBC]">
+                {dict.onlineSection.antiRagequitDesc}
+              </p>
+            </div>
+          </div>
 
-                  <div className="relative z-10">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#8A919E]">
-                        {dict.roster.archetypeLabel} //{" "}
-                        <strong style={{ color: fighter.accentHex }}>{fighter.archetype}</strong>
-                      </span>
-                      <span
-                        className="border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
-                        style={{
-                          borderColor: fighter.accentHex,
-                          color: fighter.accentHex,
-                        }}
-                      >
-                        {fighter.id}
-                      </span>
-                    </div>
-
-                    <div className="mt-5 flex items-stretch gap-4">
-                      <div
-                        className="w-2 shrink-0"
-                        style={{ backgroundColor: fighter.accentHex }}
-                        aria-hidden="true"
-                      />
+          <div className="grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#242832] bg-[#0B0C0F]">
+            <div className="p-6 sm:p-8">
+              <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#FF4F17] mb-4">
+                {dict.onlineSection.liveLobbiesLabel}
+              </div>
+              {!signalLoaded ? (
+                <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.loadingSignal}</p>
+              ) : publicLobbies.length === 0 ? (
+                <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.noLobbies}</p>
+              ) : (
+                <div className="divide-y divide-[#242832] border border-[#242832] bg-[#111318]">
+                  {publicLobbies.slice(0, 5).map((room) => (
+                    <div
+                      key={room.code}
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 font-mono text-xs"
+                    >
                       <div>
-                        <h3 className="font-display text-6xl uppercase leading-[0.86] text-[#F4F3EF]">
-                          {fighter.name}
-                        </h3>
-                        <div className="mt-1.5 font-mono text-xs uppercase tracking-[0.14em] text-[#8A919E]">
-                          {fighter.title}
-                        </div>
+                        <span className="text-[#FF4F17] font-bold mr-2">[{room.code}]</span>
+                        <span className="text-[#F4F3EF]">{room.name}</span>
+                      </div>
+                      <div className="text-[#8A919E]">
+                        {room.player_count}/{room.max_players} · {room.region}
                       </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-                    <p className="mt-6 text-sm leading-relaxed text-[#A8AFBC]">{fighter.bio}</p>
-                  </div>
-
-                  <div className="relative z-10 space-y-5">
-                    <div className="grid grid-cols-2 gap-3 border-t border-[#242832] pt-5 font-mono text-[11px]">
-                      {statRows.map((stat) => (
-                        <div key={stat.label} className="flex items-center justify-between gap-2">
-                          <span className="text-[#8A919E]">{stat.label}</span>
-                          <div className="flex gap-1" aria-label={`${stat.label}: ${stat.value}/5`}>
-                            {[1, 2, 3, 4, 5].map((pip) => (
-                              <span
-                                key={pip}
-                                className="inline-block h-2.5 w-3 border border-[#242832]"
-                                style={{
-                                  backgroundColor:
-                                    pip <= stat.value ? fighter.accentHex : "#111318",
-                                }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="border-t border-[#242832] pt-4">
-                      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E]">
-                        {dict.roster.movesLabel}
+            <div className="p-6 sm:p-8">
+              <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#18D26E] mb-4">
+                {dict.onlineSection.leaderboardLabel}
+              </div>
+              {!signalLoaded ? (
+                <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.loadingSignal}</p>
+              ) : leaderboard.length === 0 ? (
+                <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.noRanking}</p>
+              ) : (
+                <div className="divide-y divide-[#242832] border border-[#242832] bg-[#111318]">
+                  {leaderboard.slice(0, 5).map((row, idx) => (
+                    <div
+                      key={row.player_name}
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 font-mono text-xs"
+                    >
+                      <div>
+                        <span className="text-[#8A919E] mr-2">#{idx + 1}</span>
+                        <span className="text-[#F4F3EF] font-bold">{row.player_name}</span>
                       </div>
-                      <div className="mt-2.5 flex flex-wrap gap-2">
-                        {fighter.signatureMoves.map((move) => (
-                          <span
-                            key={move}
-                            className="border border-[#242832] bg-[#111318] px-2.5 py-1 font-mono text-[11px] text-[#F4F3EF]"
-                          >
-                            {move}
-                          </span>
-                        ))}
+                      <div className="tabular-nums text-[#18D26E]">
+                        {row.elo} ELO ({row.wins}W / {row.losses}L)
                       </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </section>
 
-        {/* 04 // ROADMAP SWITCHBOARD & EDITORIAL DEVLOG READER */}
+        {/* 04 // SUPPORT / TRANSPARENT FUNDING */}
+        <section id="support" className="kairos-reveal-section border-b border-[#242832] px-5 sm:px-10 py-14 bg-[#090A0C]">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#242832] pb-5">
+            <div>
+              <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
+                {dict.supportSection.index} // OPEN SUPPORT
+              </div>
+              <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.2rem)] uppercase leading-[0.9] text-[#F4F3EF]">
+                {dict.supportSection.heading}
+              </h2>
+            </div>
+            <p className="max-w-md font-mono text-xs text-[#8A919E]">
+              {dict.supportSection.sub}
+            </p>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            {dict.supportSection.cards.map((card) => (
+              <article
+                key={card.code}
+                className="border border-[#242832] bg-[#111318] p-6 flex flex-col justify-between gap-5"
+              >
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                    {card.code}
+                  </div>
+                  <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                    {card.title}
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-[#A8AFBC]">{card.body}</p>
+                </div>
+                <ScrambleButton
+                  label={card.cta}
+                  href={siteConfig[card.hrefKey]}
+                  target="_blank"
+                  rel="noreferrer"
+                />
+              </article>
+            ))}
+          </div>
+
+          <p className="mt-6 border border-[#242832] bg-[#111318] px-4 py-3 font-mono text-[11px] text-[#8A919E]">
+            {dict.supportSection.transparencyNote}
+          </p>
+        </section>
+
+        {/* 05 // ROADMAP + EDITORIAL DEVLOG READER */}
         <section id="roadmap" className="kairos-reveal-section border-b border-[#242832]">
           <div className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-10 flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -640,17 +712,7 @@ export function KairosLandingClient({
                     <span className={selected ? "text-[#FF4F17] font-bold" : "text-[#8A919E]"}>
                       {phase.badge}
                     </span>
-                    <span
-                      className={
-                        phase.status === "complete"
-                          ? "text-[#18D26E]"
-                          : phase.status === "active"
-                            ? "text-[#E5A91A]"
-                            : "text-[#8A919E]"
-                      }
-                    >
-                      {phase.statusLabel}
-                    </span>
+                    <span className="text-[#18D26E]">{phase.statusLabel}</span>
                   </div>
                   <div className="mt-3 font-display text-2xl uppercase leading-none text-[#F4F3EF]">
                     {phase.title}
@@ -675,18 +737,10 @@ export function KairosLandingClient({
                     key={item.text}
                     className="flex items-start gap-3 border border-[#242832] bg-[#111318] p-3.5 font-mono text-xs"
                   >
-                    <span
-                      className={`mt-0.5 inline-block border px-1.5 py-0.5 text-[10px] ${
-                        item.done
-                          ? "border-[#18D26E] text-[#18D26E]"
-                          : "border-[#242832] text-[#8A919E]"
-                      }`}
-                    >
-                      {item.done ? "OK" : ".."}
+                    <span className="mt-0.5 inline-block border border-[#18D26E] px-1.5 py-0.5 text-[10px] text-[#18D26E]">
+                      OK
                     </span>
-                    <span className={item.done ? "text-[#F4F3EF]" : "text-[#8A919E]"}>
-                      {item.text}
-                    </span>
+                    <span className="text-[#F4F3EF]">{item.text}</span>
                   </li>
                 ))}
               </ul>
@@ -694,12 +748,12 @@ export function KairosLandingClient({
           )}
         </section>
 
-        {/* 05 // EDITORIAL DEVLOG READER */}
-        <section id="devlog" className="kairos-reveal-section border-b border-[#242832]">
+        {/* DEVLOG */}
+        <section id="devlog" className="kairos-reveal-section">
           <div className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-10 flex flex-wrap items-end justify-between gap-4">
             <div>
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {dict.devlog.index} //
+                DEVLOG // RELEASE NOTES
               </div>
               <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.2rem)] uppercase leading-[0.9] text-[#F4F3EF]">
                 {dict.devlog.heading}
@@ -746,66 +800,9 @@ export function KairosLandingClient({
             </div>
           )}
         </section>
-
-        {/* 06 // INFRASTRUCTURE & REPOSITORY LINKS */}
-        <section id="infrastructure" className="kairos-reveal-section px-5 sm:px-10 py-14 bg-[#090A0C]">
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#242832] pb-5">
-            <div>
-              <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {dict.infrastructure.index} //
-              </div>
-              <h2 className="mt-2 font-display text-[clamp(2.8rem,5vw,4.2rem)] uppercase leading-[0.9] text-[#F4F3EF]">
-                {dict.infrastructure.heading}
-              </h2>
-            </div>
-            <p className="max-w-md font-mono text-xs text-[#8A919E]">{dict.infrastructure.sub}</p>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            {dict.infrastructure.cards.map((card, idx) => {
-              const targetUrl = siteConfig[card.hrefKey];
-              return (
-                <article
-                  key={card.code}
-                  className={`border p-6 bg-[#111318] flex flex-col justify-between gap-5 ${
-                    idx === 0 ? "border-[#FF4F17]/70" : "border-[#242832]"
-                  }`}
-                >
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
-                      {card.code}
-                    </div>
-                    <h3 className="mt-2 font-display text-3xl uppercase leading-none text-[#F4F3EF]">
-                      {card.title}
-                    </h3>
-                    <p className="mt-3 text-sm leading-relaxed text-[#A8AFBC]">{card.desc}</p>
-                  </div>
-                  <div className="border-t border-[#242832] pt-4 flex items-center justify-between gap-3">
-                    <span className="font-mono text-[10px] text-[#8A919E] truncate">
-                      {targetUrl}
-                    </span>
-                    <ScrambleButton
-                      label={card.cta}
-                      href={targetUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      variant={idx === 0 ? "primary" : "secondary"}
-                    />
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
       </main>
 
-      <footer className="border-t border-[#242832] bg-[#07080A] px-5 sm:px-8 py-8">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 font-mono text-[11px] text-[#8A919E]">
-          <div>{dict.footer.copyright}</div>
-          <div>{dict.footer.licenseNote}</div>
-          <div>{dict.footer.buildNote}</div>
-        </div>
-      </footer>
+      <SiteFooter dict={dict} locale={locale} />
     </div>
   );
 }

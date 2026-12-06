@@ -1,26 +1,40 @@
 import "./styles.css";
+import { applyLauncherDesignTokens } from "./tokens";
 import { getDict, type Locale } from "./i18n";
 import {
+  DISCORD_URL,
+  authContinueGuest,
+  authRecoverEmail,
+  authSignInEmail,
+  authSignUpEmail,
   checkUpdates,
   computeProfileHash,
   deleteProfile,
   duplicateProfile,
   fetchModHub,
+  getGoogleOAuthAuthorizeUrl,
   handleKairosUri,
   installModFromHub,
   isTauriRuntime,
   launchGame,
   listInstalledMods,
   listProfiles,
+  loadSavedAccount,
   runImportFighter,
+  saveAccount,
   saveProfile,
+  studioCreateAndExportMod,
   type HubModItem,
+  type LauncherAccount,
   type LocalModInfo,
   type ModProfile,
+  type StudioExportRequest,
+  type StudioExportResult,
   type UpdateStatus,
 } from "./api";
 
-type TabId = "profiles" | "modHub" | "importFighter" | "protocol";
+type TabId = "profiles" | "modHub" | "modStudio" | "importFighter" | "protocol";
+type AuthTab = "signin" | "signup" | "recover";
 
 interface LauncherState {
   locale: Locale;
@@ -43,6 +57,17 @@ interface LauncherState {
   statusLine: string;
   updateStatus: UpdateStatus | null;
   hashCopied: boolean;
+  account: LauncherAccount | null;
+  authModalOpen: boolean;
+  authTab: AuthTab;
+  authEmail: string;
+  authPassword: string;
+  authDisplayName: string;
+  authNotice: string | null;
+  studio: StudioExportRequest;
+  studioResult: StudioExportResult | null;
+  sfxPreviewUrl: string | null;
+  bgmPreviewUrl: string | null;
 }
 
 const state: LauncherState = {
@@ -66,6 +91,47 @@ const state: LauncherState = {
   statusLine: "READY",
   updateStatus: null,
   hashCopied: false,
+  account: loadSavedAccount(),
+  authModalOpen: false,
+  authTab: "signin",
+  authEmail: "",
+  authPassword: "",
+  authDisplayName: "Challenger",
+  authNotice: null,
+  studio: {
+    mode: "fighter",
+    mod_id: "studio_fighter",
+    mod_name: "Studio Striker",
+    author: "Creator",
+    glb_path: "mods/base/fighters/kuro/model.glb",
+    archetype: "ALL_ROUNDER",
+    max_hp: 1000,
+    run_speed: "0.095",
+    jump_velocity: "0.220",
+    gravity: "0.015",
+    move_name: "Studio Slash",
+    startup: 6,
+    active: 4,
+    recovery: 11,
+    damage: 75,
+    reach: "1.65",
+    radius: "0.45",
+    sfx_path: "",
+    bgm_path: "",
+    vfx_primary: "#FF4F17",
+    vfx_secondary: "#00D4AA",
+    arena_radius: "11.5",
+    arena_shape: "octagon",
+    rules_preset: "custom",
+    one_hit_ko: false,
+    infinite_kairos: false,
+    hp_scale: "1.0",
+    damage_scale: "1.0",
+    gravity_scale: "1.0",
+  },
+  studioResult: null,
+  sfxPreviewUrl: null,
+  bgmPreviewUrl: null,
 };
 
 function esc(value: string): string {
@@ -78,9 +144,7 @@ function esc(value: string): string {
 
 function resolveHubDownloadUrl(rawUrl: string, indexUrl: string): string {
   const trimmed = rawUrl.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
   const cleaned = trimmed.replace(/^\/+/, "");
   try {
     return new URL(cleaned, indexUrl.trim()).toString();
@@ -122,6 +186,8 @@ function railSvg(tab: TabId): string {
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`;
     case "modHub":
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 21,8 12,13 3,8"/><polyline points="3,13 12,18 21,13"/><polyline points="3,17 12,22 21,17"/></svg>`;
+    case "modStudio":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><polygon points="13,17 21,13 21,21"/></svg>`;
     case "importFighter":
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><polyline points="7 8 12 3 17 8"/><path d="M4 17v3h16v-3"/></svg>`;
     case "protocol":
@@ -147,9 +213,19 @@ function render(): void {
       ? d.tabs.profiles
       : state.activeTab === "modHub"
         ? d.tabs.modHub
-        : state.activeTab === "importFighter"
-          ? d.tabs.importFighter
-          : d.tabs.protocol;
+        : state.activeTab === "modStudio"
+          ? d.tabs.modStudio
+          : state.activeTab === "importFighter"
+            ? d.tabs.importFighter
+            : d.tabs.protocol;
+
+  const accountChip = state.account
+    ? `<div class="account-pill">
+         <span class="account-dot"></span>
+         <span>${esc(state.account.displayName)} [${state.account.provider === "guest" ? esc(d.auth.guestBadge) : esc(d.auth.cloudBadge)}]</span>
+         <button id="btn-signout" class="btn" style="padding:2px 6px">${esc(d.auth.signOut)}</button>
+       </div>`
+    : `<button id="btn-open-auth" class="btn">${esc(d.auth.accountBtn)}</button>`;
 
   app.innerHTML = `
     <div class="shell">
@@ -167,6 +243,10 @@ function render(): void {
           <button class="rail-btn ${state.activeTab === "modHub" ? "active" : ""}" data-tab="modHub" title="${esc(d.tabs.modHub)}">
             ${railSvg("modHub")}
             <span>${esc(d.rail.mods)}</span>
+          </button>
+          <button class="rail-btn ${state.activeTab === "modStudio" ? "active" : ""}" data-tab="modStudio" title="${esc(d.tabs.modStudio)}">
+            ${railSvg("modStudio")}
+            <span>${esc(d.rail.studio)}</span>
           </button>
           <button class="rail-btn ${state.activeTab === "importFighter" ? "active" : ""}" data-tab="importFighter" title="${esc(d.tabs.importFighter)}">
             ${railSvg("importFighter")}
@@ -194,6 +274,8 @@ function render(): void {
             <h1 class="stage-title">${esc(currentTabTitle)}</h1>
           </div>
           <div class="toolbar-row">
+            ${accountChip}
+            <a class="btn" href="${DISCORD_URL}" target="_blank" rel="noreferrer">${esc(d.actions.discord)}</a>
             <span class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(updaterText)}</span>
             <button id="btn-check-updates" class="btn">${esc(d.actions.checkUpdates)}</button>
             ${
@@ -207,6 +289,7 @@ function render(): void {
         <div class="tab-panel">
           ${state.activeTab === "profiles" ? renderProfilesTab(prof) : ""}
           ${state.activeTab === "modHub" ? renderModHubTab() : ""}
+          ${state.activeTab === "modStudio" ? renderModStudioTab() : ""}
           ${state.activeTab === "importFighter" ? renderImportTab() : ""}
           ${state.activeTab === "protocol" ? renderProtocolTab() : ""}
         </div>
@@ -217,9 +300,80 @@ function render(): void {
         <span>${isTauriRuntime() ? "TAURI NATIVE RUNTIME" : esc(d.labels.previewMode)}</span>
       </footer>
     </div>
+
+    ${state.authModalOpen ? renderAuthModal() : ""}
   `;
 
   bindEvents();
+}
+
+function renderAuthModal(): string {
+  const d = getDict(state.locale);
+  const googleUrl = getGoogleOAuthAuthorizeUrl();
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span style="font-family:var(--font-mono);font-size:11px;color:var(--accent)">${esc(d.auth.modalTitle)}</span>
+          <button id="btn-close-auth" class="btn">${esc(d.auth.close)}</button>
+        </div>
+
+        <div class="studio-tabs">
+          <button class="btn ${state.authTab === "signin" ? "btn-primary" : ""}" data-auth-tab="signin">${esc(d.auth.tabSignIn)}</button>
+          <button class="btn ${state.authTab === "signup" ? "btn-primary" : ""}" data-auth-tab="signup">${esc(d.auth.tabSignUp)}</button>
+          <button class="btn ${state.authTab === "recover" ? "btn-primary" : ""}" data-auth-tab="recover">${esc(d.auth.tabRecover)}</button>
+        </div>
+
+        <form id="auth-form" class="form-grid" style="gap:10px">
+          ${
+            state.authTab === "signup"
+              ? `<div>
+                   <label class="form-label" for="auth-name">${esc(d.auth.displayName)}</label>
+                   <input id="auth-name" class="input-field" style="width:100%" value="${esc(state.authDisplayName)}" required />
+                 </div>`
+              : ""
+          }
+          <div>
+            <label class="form-label" for="auth-email">${esc(d.auth.email)}</label>
+            <input id="auth-email" type="email" class="input-field" style="width:100%" value="${esc(state.authEmail)}" required />
+          </div>
+          ${
+            state.authTab !== "recover"
+              ? `<div>
+                   <label class="form-label" for="auth-pass">${esc(d.auth.password)}</label>
+                   <input id="auth-pass" type="password" minlength="6" class="input-field" style="width:100%" value="${esc(state.authPassword)}" required />
+                 </div>`
+              : ""
+          }
+          ${
+            state.authNotice
+              ? `<div style="border:1px solid var(--accent);padding:8px;font-family:var(--font-mono);font-size:11px;color:var(--bone)">${esc(state.authNotice)}</div>`
+              : ""
+          }
+          <button type="submit" class="btn btn-primary" style="width:100%;padding:10px">
+            ${
+              state.authTab === "signin"
+                ? esc(d.auth.submitSignIn)
+                : state.authTab === "signup"
+                  ? esc(d.auth.submitSignUp)
+                  : esc(d.auth.submitRecover)
+            }
+          </button>
+        </form>
+
+        <div style="border-top:1px solid var(--hairline);margin-top:12px;padding-top:12px;display:grid;gap:8px">
+          ${
+            googleUrl
+              ? `<a class="btn" style="text-align:center" href="${esc(googleUrl)}" target="_blank" rel="noreferrer">${esc(d.auth.continueGoogle)}</a>`
+              : `<button id="btn-google-hint" class="btn" style="width:100%">${esc(d.auth.continueGoogle)}</button>`
+          }
+          <button id="btn-guest-login" class="btn" style="width:100%;border-color:var(--ok);color:var(--ok)">
+            ${esc(d.auth.guestOffline)}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderProfilesTab(prof: ModProfile): string {
@@ -443,6 +597,202 @@ function renderModHubTab(): string {
   `;
 }
 
+function renderModStudioTab(): string {
+  const d = getDict(state.locale);
+  const st = state.studio;
+  return `
+    <section class="card" style="margin-bottom:14px">
+      <div class="card-header">
+        <span>${esc(d.studio.title)}</span>
+      </div>
+      <p class="muted" style="margin:0 0 12px">${esc(d.studio.subtitle)}</p>
+
+      <div class="studio-tabs">
+        <button class="btn ${st.mode === "fighter" ? "btn-primary" : ""}" data-studio-mode="fighter">${esc(d.studio.modeFighter)}</button>
+        <button class="btn ${st.mode === "arena" ? "btn-primary" : ""}" data-studio-mode="arena">${esc(d.studio.modeArena)}</button>
+        <button class="btn ${st.mode === "rules" ? "btn-primary" : ""}" data-studio-mode="rules">${esc(d.studio.modeRules)}</button>
+      </div>
+
+      <div class="studio-grid">
+        <div>
+          <label class="form-label" for="st-id">${esc(d.studio.modIdLabel)}</label>
+          <input id="st-id" class="input-field" style="width:100%" value="${esc(st.mod_id)}" />
+        </div>
+        <div>
+          <label class="form-label" for="st-name">${esc(d.studio.modNameLabel)}</label>
+          <input id="st-name" class="input-field" style="width:100%" value="${esc(st.mod_name)}" />
+        </div>
+        <div>
+          <label class="form-label" for="st-author">${esc(d.studio.authorLabel)}</label>
+          <input id="st-author" class="input-field" style="width:100%" value="${esc(st.author)}" />
+        </div>
+      </div>
+    </section>
+
+    ${
+      st.mode === "fighter"
+        ? `
+      <section class="card" style="margin-bottom:14px">
+        <div class="card-header"><span>${esc(d.studio.modeFighter)}</span></div>
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-glb">${esc(d.studio.glbPickerLabel)}</label>
+            <input id="st-glb" class="input-field" style="width:100%" value="${esc(st.glb_path)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-arch">${esc(d.studio.archetypeLabel)}</label>
+            <select id="st-arch" class="select-field" style="width:100%">
+              <option value="ALL_ROUNDER" ${st.archetype === "ALL_ROUNDER" ? "selected" : ""}>All-Rounder (Kuro)</option>
+              <option value="RUSHDOWN" ${st.archetype === "RUSHDOWN" ? "selected" : ""}>Rushdown (Kaze)</option>
+              <option value="GRAPPLER" ${st.archetype === "GRAPPLER" ? "selected" : ""}>Heavy Grappler (Tetsuo)</option>
+              <option value="AERIAL_ZONER" ${st.archetype === "AERIAL_ZONER" ? "selected" : ""}>Aerial Zoner (Vex)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="st-hp">${esc(d.studio.hpLabel)}</label>
+            <input id="st-hp" type="number" class="input-field" style="width:100%" value="${st.max_hp}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-speed">${esc(d.studio.speedLabel)}</label>
+            <input id="st-speed" class="input-field" style="width:100%" value="${esc(st.run_speed)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-jump">${esc(d.studio.jumpLabel)}</label>
+            <input id="st-jump" class="input-field" style="width:100%" value="${esc(st.jump_velocity)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-grav">${esc(d.studio.gravityLabel)}</label>
+            <input id="st-grav" class="input-field" style="width:100%" value="${esc(st.gravity)}" />
+          </div>
+        </div>
+
+        <div class="card-header" style="margin-top:16px"><span>${esc(d.studio.hitboxTitle)}</span></div>
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-move-name">${esc(d.studio.moveNameLabel)}</label>
+            <input id="st-move-name" class="input-field" style="width:100%" value="${esc(st.move_name)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-startup">${esc(d.studio.startupLabel)}</label>
+            <input id="st-startup" type="number" class="input-field" style="width:100%" value="${st.startup}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-active">${esc(d.studio.activeLabel)}</label>
+            <input id="st-active" type="number" class="input-field" style="width:100%" value="${st.active}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-recovery">${esc(d.studio.recoveryLabel)}</label>
+            <input id="st-recovery" type="number" class="input-field" style="width:100%" value="${st.recovery}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-damage">${esc(d.studio.damageLabel)}</label>
+            <input id="st-damage" type="number" class="input-field" style="width:100%" value="${st.damage}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-reach">${esc(d.studio.reachLabel)}</label>
+            <input id="st-reach" class="input-field" style="width:100%" value="${esc(st.reach)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-radius">${esc(d.studio.radiusLabel)}</label>
+            <input id="st-radius" class="input-field" style="width:100%" value="${esc(st.radius)}" />
+          </div>
+        </div>
+
+        <div class="card-header" style="margin-top:16px"><span>${esc(d.studio.audioVfxTitle)}</span></div>
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-sfx-file">${esc(d.studio.sfxPickerLabel)}</label>
+            <input id="st-sfx-path" class="input-field" style="width:100%" value="${esc(st.sfx_path)}" placeholder="assets/sfx_hit.ogg" />
+            <div class="audio-preview-row">
+              <input id="st-sfx-file" type="file" accept="audio/*" style="max-width:160px;font-size:10px" />
+              ${state.sfxPreviewUrl ? `<audio controls src="${esc(state.sfxPreviewUrl)}"></audio>` : ""}
+            </div>
+          </div>
+          <div>
+            <label class="form-label" for="st-bgm-file">${esc(d.studio.bgmPickerLabel)}</label>
+            <input id="st-bgm-path" class="input-field" style="width:100%" value="${esc(st.bgm_path)}" placeholder="assets/bgm_theme.ogg" />
+            <div class="audio-preview-row">
+              <input id="st-bgm-file" type="file" accept="audio/*" style="max-width:160px;font-size:10px" />
+              ${state.bgmPreviewUrl ? `<audio controls src="${esc(state.bgmPreviewUrl)}"></audio>` : ""}
+            </div>
+          </div>
+          <div>
+            <label class="form-label" for="st-vfx1">${esc(d.studio.vfxPrimaryLabel)}</label>
+            <input id="st-vfx1" type="color" value="${esc(st.vfx_primary)}" style="width:100%;height:34px;border:1px solid var(--hairline);background:#090A0C" />
+          </div>
+          <div>
+            <label class="form-label" for="st-vfx2">${esc(d.studio.vfxSecondaryLabel)}</label>
+            <input id="st-vfx2" type="color" value="${esc(st.vfx_secondary)}" style="width:100%;height:34px;border:1px solid var(--hairline);background:#090A0C" />
+          </div>
+        </div>
+      </section>`
+        : st.mode === "arena"
+          ? `
+      <section class="card" style="margin-bottom:14px">
+        <div class="card-header"><span>${esc(d.studio.modeArena)}</span></div>
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-arena-rad">${esc(d.studio.arenaRadiusLabel)}</label>
+            <input id="st-arena-rad" class="input-field" style="width:100%" value="${esc(st.arena_radius)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-arena-shape">${esc(d.studio.arenaShapeLabel)}</label>
+            <select id="st-arena-shape" class="select-field" style="width:100%">
+              <option value="octagon" ${st.arena_shape === "octagon" ? "selected" : ""}>Octagon Dojo</option>
+              <option value="platform" ${st.arena_shape === "platform" ? "selected" : ""}>Elevated Platform</option>
+              <option value="hall" ${st.arena_shape === "hall" ? "selected" : ""}>Grand Monolith Hall</option>
+            </select>
+          </div>
+        </div>
+      </section>`
+          : `
+      <section class="card" style="margin-bottom:14px">
+        <div class="card-header"><span>${esc(d.studio.modeRules)}</span></div>
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-rules-preset">${esc(d.studio.rulesPresetLabel)}</label>
+            <select id="st-rules-preset" class="select-field" style="width:100%">
+              <option value="custom" ${st.rules_preset === "custom" ? "selected" : ""}>Custom</option>
+              <option value="one_hit_ko" ${st.rules_preset === "one_hit_ko" ? "selected" : ""}>1-Hit KO</option>
+              <option value="low_gravity" ${st.rules_preset === "low_gravity" ? "selected" : ""}>Low Gravity</option>
+              <option value="infinite_kairos" ${st.rules_preset === "infinite_kairos" ? "selected" : ""}>Infinite Kairós</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="st-hp-scale">${esc(d.studio.rulesHpScaleLabel)}</label>
+            <input id="st-hp-scale" class="input-field" style="width:100%" value="${esc(st.hp_scale)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-dmg-scale">${esc(d.studio.rulesDmgScaleLabel)}</label>
+            <input id="st-dmg-scale" class="input-field" style="width:100%" value="${esc(st.damage_scale)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-grav-scale">${esc(d.studio.rulesGravScaleLabel)}</label>
+            <input id="st-grav-scale" class="input-field" style="width:100%" value="${esc(st.gravity_scale)}" />
+          </div>
+        </div>
+        <div class="toolbar-row" style="margin-top:8px">
+          <label class="studio-check"><input id="st-one-hit" type="checkbox" ${st.one_hit_ko ? "checked" : ""} /> ${esc(d.studio.rulesOneHitLabel)}</label>
+          <label class="studio-check"><input id="st-inf-kairos" type="checkbox" ${st.infinite_kairos ? "checked" : ""} /> ${esc(d.studio.rulesInfKairosLabel)}</label>
+        </div>
+      </section>`
+    }
+
+    <section class="card">
+      <div class="toolbar-row" style="justify-content:space-between">
+        <button id="btn-studio-export" class="btn btn-primary">${esc(d.actions.exportKpack)}</button>
+        ${
+          state.studioResult
+            ? `<div style="font-family:var(--font-mono);font-size:11px;color:var(--ok)">
+                 ${esc(d.studio.exportSuccessTitle)}: ${esc(state.studioResult.kpack_path)} // LOGIC BLAKE3: ${esc(state.studioResult.logic_blake3)}
+               </div>`
+            : ""
+        }
+      </div>
+    </section>
+  `;
+}
+
 function renderImportTab(): string {
   const d = getDict(state.locale);
   return `
@@ -496,6 +846,63 @@ function bindEvents(): void {
     render();
   });
 
+  document.getElementById("btn-open-auth")?.addEventListener("click", () => {
+    state.authNotice = null;
+    state.authModalOpen = true;
+    render();
+  });
+  document.getElementById("btn-close-auth")?.addEventListener("click", () => {
+    state.authModalOpen = false;
+    render();
+  });
+  document.getElementById("btn-signout")?.addEventListener("click", () => {
+    saveAccount(null);
+    state.account = null;
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-auth-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.authTab = btn.dataset.authTab as AuthTab;
+      state.authNotice = null;
+      render();
+    });
+  });
+  document.getElementById("btn-guest-login")?.addEventListener("click", () => {
+    state.account = authContinueGuest(state.authDisplayName || "Guest");
+    state.authModalOpen = false;
+    state.statusLine = `USER=${state.account.displayName} (OFFLINE)`;
+    render();
+  });
+  document.getElementById("btn-google-hint")?.addEventListener("click", () => {
+    state.authNotice = getDict(state.locale).auth.googleHint;
+    render();
+  });
+  const authForm = document.getElementById("auth-form") as HTMLFormElement | null;
+  authForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = (document.getElementById("auth-email") as HTMLInputElement | null)?.value ?? "";
+    const pass = (document.getElementById("auth-pass") as HTMLInputElement | null)?.value ?? "";
+    const name = (document.getElementById("auth-name") as HTMLInputElement | null)?.value ?? "Challenger";
+    state.authEmail = email;
+    state.authPassword = pass;
+    state.authDisplayName = name;
+    try {
+      if (state.authTab === "signin") {
+        state.account = await authSignInEmail(email, pass);
+        state.authModalOpen = false;
+      } else if (state.authTab === "signup") {
+        state.account = await authSignUpEmail(email, pass, name);
+        state.authModalOpen = false;
+      } else {
+        await authRecoverEmail(email);
+        state.authNotice = getDict(state.locale).auth.recoverySent;
+      }
+    } catch (err) {
+      state.authNotice = String(err);
+    }
+    render();
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.tab as TabId;
@@ -509,7 +916,12 @@ function bindEvents(): void {
 
   document.getElementById("btn-play")?.addEventListener("click", async () => {
     try {
-      state.statusLine = await launchGame(activeProfile().name, state.locale, null);
+      state.statusLine = await launchGame(
+        activeProfile().name,
+        state.locale,
+        null,
+        state.account?.displayName ?? null,
+      );
     } catch (err) {
       state.statusLine = String(err);
     }
@@ -652,42 +1064,30 @@ function bindEvents(): void {
   });
 
   const hubUrlInput = document.getElementById("hub-url-input") as HTMLInputElement | null;
-  hubUrlInput?.addEventListener("change", () => {
-    state.hubIndexUrl = hubUrlInput.value;
-  });
-
+  hubUrlInput?.addEventListener("change", () => (state.hubIndexUrl = hubUrlInput.value));
   const hubSearchInput = document.getElementById("hub-search-input") as HTMLInputElement | null;
   hubSearchInput?.addEventListener("input", () => {
     state.hubSearch = hubSearchInput.value;
     render();
   });
-
   const hubTypeSelect = document.getElementById("hub-type-select") as HTMLSelectElement | null;
   hubTypeSelect?.addEventListener("change", () => {
     state.hubFilterType = hubTypeSelect.value;
     render();
   });
-
   const hubCatSelect = document.getElementById("hub-cat-select") as HTMLSelectElement | null;
   hubCatSelect?.addEventListener("change", () => {
     state.hubFilterCategory = hubCatSelect.value;
     render();
   });
-
   document.querySelectorAll<HTMLButtonElement>("[data-quick-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.hubFilterCategory = btn.dataset.quickCat ?? "all";
-      if (state.hubMods.length === 0) {
-        void loadHub();
-      } else {
-        render();
-      }
+      if (state.hubMods.length === 0) void loadHub();
+      else render();
     });
   });
-
-  document.getElementById("btn-fetch-hub")?.addEventListener("click", () => {
-    void loadHub();
-  });
+  document.getElementById("btn-fetch-hub")?.addEventListener("click", () => void loadHub());
 
   document.querySelectorAll<HTMLButtonElement>("[data-install-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -707,6 +1107,93 @@ function bindEvents(): void {
         render();
       }
     });
+  });
+
+  // Mod Studio events
+  document.querySelectorAll<HTMLButtonElement>("[data-studio-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.studio.mode = btn.dataset.studioMode as "fighter" | "arena" | "rules";
+      render();
+    });
+  });
+  const readStudioField = (id: string, cb: (v: string) => void) => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    el?.addEventListener("change", () => cb(el.value));
+  };
+  readStudioField("st-id", (v) => (state.studio.mod_id = v));
+  readStudioField("st-name", (v) => (state.studio.mod_name = v));
+  readStudioField("st-author", (v) => (state.studio.author = v));
+  readStudioField("st-glb", (v) => (state.studio.glb_path = v));
+  readStudioField("st-arch", (v) => (state.studio.archetype = v));
+  readStudioField("st-hp", (v) => (state.studio.max_hp = Number(v) || 1000));
+  readStudioField("st-speed", (v) => (state.studio.run_speed = v));
+  readStudioField("st-jump", (v) => (state.studio.jump_velocity = v));
+  readStudioField("st-grav", (v) => (state.studio.gravity = v));
+  readStudioField("st-move-name", (v) => (state.studio.move_name = v));
+  readStudioField("st-startup", (v) => (state.studio.startup = Number(v) || 6));
+  readStudioField("st-active", (v) => (state.studio.active = Number(v) || 4));
+  readStudioField("st-recovery", (v) => (state.studio.recovery = Number(v) || 11));
+  readStudioField("st-damage", (v) => (state.studio.damage = Number(v) || 75));
+  readStudioField("st-reach", (v) => (state.studio.reach = v));
+  readStudioField("st-radius", (v) => (state.studio.radius = v));
+  readStudioField("st-sfx-path", (v) => (state.studio.sfx_path = v));
+  readStudioField("st-bgm-path", (v) => (state.studio.bgm_path = v));
+  readStudioField("st-vfx1", (v) => (state.studio.vfx_primary = v));
+  readStudioField("st-vfx2", (v) => (state.studio.vfx_secondary = v));
+  readStudioField("st-arena-rad", (v) => (state.studio.arena_radius = v));
+  readStudioField("st-arena-shape", (v) => (state.studio.arena_shape = v));
+  readStudioField("st-rules-preset", (v) => {
+    state.studio.rules_preset = v;
+    if (v === "one_hit_ko") {
+      state.studio.one_hit_ko = true;
+      state.studio.hp_scale = "0.01";
+    } else if (v === "low_gravity") {
+      state.studio.gravity_scale = "0.55";
+    } else if (v === "infinite_kairos") {
+      state.studio.infinite_kairos = true;
+    }
+    render();
+  });
+  readStudioField("st-hp-scale", (v) => (state.studio.hp_scale = v));
+  readStudioField("st-dmg-scale", (v) => (state.studio.damage_scale = v));
+  readStudioField("st-grav-scale", (v) => (state.studio.gravity_scale = v));
+
+  const oneHitEl = document.getElementById("st-one-hit") as HTMLInputElement | null;
+  oneHitEl?.addEventListener("change", () => (state.studio.one_hit_ko = oneHitEl.checked));
+  const infEl = document.getElementById("st-inf-kairos") as HTMLInputElement | null;
+  infEl?.addEventListener("change", () => (state.studio.infinite_kairos = infEl.checked));
+
+  const sfxFile = document.getElementById("st-sfx-file") as HTMLInputElement | null;
+  sfxFile?.addEventListener("change", () => {
+    const f = sfxFile.files?.[0];
+    if (f) {
+      if (state.sfxPreviewUrl) URL.revokeObjectURL(state.sfxPreviewUrl);
+      state.sfxPreviewUrl = URL.createObjectURL(f);
+      if (!state.studio.sfx_path) state.studio.sfx_path = f.name;
+      render();
+    }
+  });
+  const bgmFile = document.getElementById("st-bgm-file") as HTMLInputElement | null;
+  bgmFile?.addEventListener("change", () => {
+    const f = bgmFile.files?.[0];
+    if (f) {
+      if (state.bgmPreviewUrl) URL.revokeObjectURL(state.bgmPreviewUrl);
+      state.bgmPreviewUrl = URL.createObjectURL(f);
+      if (!state.studio.bgm_path) state.studio.bgm_path = f.name;
+      render();
+    }
+  });
+
+  document.getElementById("btn-studio-export")?.addEventListener("click", async () => {
+    try {
+      const res = await studioCreateAndExportMod(state.studio);
+      state.studioResult = res;
+      state.installedMods = await listInstalledMods();
+      state.statusLine = `EXPORTED ${res.kpack_path} [${res.logic_blake3.slice(0, 12)}...]`;
+    } catch (err) {
+      state.statusLine = String(err);
+    }
+    render();
   });
 
   const glbInput = document.getElementById("import-glb") as HTMLInputElement | null;
@@ -735,7 +1222,12 @@ function bindEvents(): void {
   document.getElementById("btn-dispatch-uri")?.addEventListener("click", async () => {
     try {
       const parsed = await handleKairosUri(state.uriInput);
-      const launched = await launchGame(activeProfile().name, state.locale, state.uriInput);
+      const launched = await launchGame(
+        activeProfile().name,
+        state.locale,
+        state.uriInput,
+        state.account?.displayName ?? null,
+      );
       state.statusLine = `${parsed} | ${launched}`;
     } catch (err) {
       state.statusLine = String(err);
@@ -768,4 +1260,5 @@ async function loadHub(): Promise<void> {
   render();
 }
 
+applyLauncherDesignTokens();
 void reloadAll();

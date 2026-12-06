@@ -157,8 +157,10 @@ fn main() {
         return;
     }
 
+    kairos_app::crash::install_crash_hook(PathBuf::from("logs"));
     let profile_flag = parse_str_flag(&args, "--profile");
     let uri_flag = parse_str_flag(&args, "--uri");
+    let user_flag = parse_str_flag(&args, "--user");
     let gui_smoke_frames = args
         .windows(2)
         .find(|w| w[0] == "--gui-smoke-frames")
@@ -182,6 +184,11 @@ fn main() {
             i18n.format(locale, "errors.synctest_init", &[("err", &err.to_string())])
         )
     });
+
+    if let Some(user) = user_flag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        session.ui_flow.user_tag = Some(user.to_owned());
+        session.net_ui.player_name = user.to_owned();
+    }
 
     if let Some(raw_uri) = uri_flag {
         match KairosUri::parse(&raw_uri) {
@@ -665,6 +672,11 @@ impl KairosApp {
     }
 
     fn render_redraw(&mut self) {
+        kairos_app::crash::update_crash_context(
+            format!("{:?}", self.session.ui_flow.screen),
+            format!("{:?}", self.session.active_mode()),
+            self.session.render_state().frame,
+        );
         let now = Instant::now();
         let render_dt = now
             .saturating_duration_since(self.last_render_instant)
@@ -830,6 +842,8 @@ impl KairosApp {
                     online_locked,
                 );
 
+                session.tutorial.draw_hud(ctx, locale, i18n);
+
                 if diag_open {
                     let diag = DiagnosticsOverlayData {
                         session_mode: active_mode,
@@ -856,7 +870,18 @@ impl KairosApp {
 
             if let Some(renderer) = &mut self.renderer {
                 renderer.online_visual_lock = online_locked;
-                renderer.show_debug_capsules = show_capsules && !online_locked;
+                let replay_dbg = matches!(
+                    active_mode,
+                    SessionMode::Replay | SessionMode::ReplayTakeover
+                ) && session.replay_ui.show_debug_overlay;
+                renderer.show_debug_capsules =
+                    (show_capsules || session.training.debug_pro_open || replay_dbg)
+                        && !online_locked;
+                renderer.debug_flags = if online_locked {
+                    kairos_render::DebugRenderFlags::default()
+                } else {
+                    session.training.debug_flags
+                };
             }
             frame
         } else {
@@ -880,9 +905,10 @@ impl KairosApp {
                 window.set_title(&self.window_title());
             }
         } else if sync_sim_config
-            && let Ok(new_cfg) = self.session.pack.to_sim_config_for(
+            && let Ok(new_cfg) = self.session.pack.to_sim_config_with_arena(
                 &self.session.fighter_select.p1_id,
                 &self.session.fighter_select.p2_id,
+                &self.session.fighter_select.arena_id,
             )
         {
             self.session.runner.cfg = new_cfg.clone();
@@ -1289,7 +1315,17 @@ impl ApplicationHandler for KairosApp {
 
         let menu_mode = self.session.ui_flow.is_menu_or_paused()
             && !self.session.technical_overlay_open();
+        self.input
+            .set_awaiting_gamepad_capture(self.session.ui_flow.is_awaiting_gamepad_rebind());
         self.input.poll_gamepads(menu_mode);
+        if let Some(btn) = self.input.take_captured_gamepad_button() {
+            self.session
+                .ui_flow
+                .apply_captured_gamepad_binding(btn, &mut self.controls);
+            let _ = self
+                .controls
+                .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
+        }
         let nav_actions = self.input.drain_nav_actions();
         if !nav_actions.is_empty() {
             if nav_actions.iter().any(|a| matches!(a, NavAction::Confirm)) {
@@ -1435,8 +1471,11 @@ impl ApplicationHandler for KairosApp {
 
             if self.session.editor.preview_mode {
                 self.accumulator = Duration::ZERO;
-            } else if self.session.editor.step_forward_requested {
+            } else if self.session.editor.step_forward_requested
+                || (self.session.training.frame_step_paused && self.session.training.frame_step_one)
+            {
                 self.session.editor.step_forward_requested = false;
+                self.session.training.frame_step_one = false;
                 self.accumulator = Duration::ZERO;
                 let inputs = self.input.sample_inputs_for_state_and_consume(
                     &self.controls,
@@ -1458,14 +1497,22 @@ impl ApplicationHandler for KairosApp {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.ingest_sim_events(&events);
                 }
-            } else if self.session.editor.paused {
+            } else if self.session.editor.paused || self.session.training.frame_step_paused {
                 self.accumulator = Duration::ZERO;
             } else {
+                let speed_scale = if matches!(
+                    self.session.active_mode(),
+                    SessionMode::Replay | SessionMode::ReplayTakeover
+                ) {
+                    self.session.replay_ui.playback_speed.clamp(0.25, 2.0)
+                } else {
+                    self.session.training.slow_mo_scale.clamp(0.25, 1.0)
+                };
                 let effective_dt = if self.ko_slowmo_timer > 0.0 {
                     self.ko_slowmo_timer = (self.ko_slowmo_timer - dt_secs).max(0.0);
-                    dt.min(MAX_FRAME_DT).mul_f32(0.35)
+                    dt.min(MAX_FRAME_DT).mul_f32(0.35 * speed_scale)
                 } else {
-                    dt.min(MAX_FRAME_DT)
+                    dt.min(MAX_FRAME_DT).mul_f32(speed_scale)
                 };
                 self.accumulator += effective_dt;
                 let mut steps = 0;
@@ -1488,6 +1535,27 @@ impl ApplicationHandler for KairosApp {
                         )
                     }) {
                         self.ko_slowmo_timer = 0.80;
+                    }
+                    if self.controls.rumble_enabled && self.window_focused {
+                        for ev in &events {
+                            match ev.kind {
+                                kairos_sim::SimEventKind::RoundKo { .. } => {
+                                    self.input.trigger_rumble(1.0, 320);
+                                }
+                                kairos_sim::SimEventKind::GuardBroken { .. } => {
+                                    self.input.trigger_rumble(0.85, 220);
+                                }
+                                kairos_sim::SimEventKind::PerfectParry { .. } => {
+                                    self.input.trigger_rumble(0.65, 130);
+                                }
+                                kairos_sim::SimEventKind::AttackHit { damage, .. }
+                                    if damage >= 90 =>
+                                {
+                                    self.input.trigger_rumble(0.70, 150);
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                     self.session.ui_flow.ingest_sim_events(&events);
                     self.audio.ingest_sim_events_with_cfg(

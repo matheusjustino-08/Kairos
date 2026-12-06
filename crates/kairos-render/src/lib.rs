@@ -26,7 +26,8 @@ use crate::arena::{ArenaVertex, build_arena_mesh, build_contact_shadows_into};
 use crate::camera::{ArenaCamera, CameraMode, RenderInterp};
 use crate::skinned::{FighterVisualSmoothing, SkinUniform, SkinnedModelAsset, SkinnedVertex};
 use crate::vfx::VfxSystem;
-use crate::wireframe::{LineVertex, build_scene_lines_into};
+use crate::wireframe::{LineVertex, build_scene_lines_with_flags_into};
+pub use wireframe::DebugRenderFlags;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -147,6 +148,7 @@ pub struct WireframeRenderer {
     pub visuals: VisualConfig,
     pub impact_frames_enabled: bool,
     pub show_debug_capsules: bool,
+    pub debug_flags: DebugRenderFlags,
     pub online_visual_lock: bool,
 }
 
@@ -652,6 +654,7 @@ impl WireframeRenderer {
             visuals,
             impact_frames_enabled: true,
             show_debug_capsules: true,
+            debug_flags: DebugRenderFlags::all(),
             online_visual_lock: false,
         })
     }
@@ -971,7 +974,7 @@ impl WireframeRenderer {
                 } else {
                     Vec3::ZERO
                 };
-                let mut skin_uni = skinned.asset.build_skin_uniform_smoothed_at(
+                let mut skin_uni = skinned.asset.build_skin_uniform_with_phase_at(
                     &state.fighters[p],
                     cfg,
                     anim_frame,
@@ -981,6 +984,7 @@ impl WireframeRenderer {
                     interp.fighter_pos[p],
                     interp.fighter_yaw[p],
                     hit_shake,
+                    Some(state.round_phase),
                 );
                 skin_uni.apply_visuals(&self.visuals);
                 self.queue.write_buffer(
@@ -1053,7 +1057,19 @@ impl WireframeRenderer {
             bytemuck::cast_slice(&self.shadow_scratch),
         );
 
-        build_scene_lines_into(state, cfg, draw_capsules, safe_preview, &mut self.line_scratch);
+        build_scene_lines_with_flags_into(
+            state,
+            cfg,
+            if self.online_visual_lock {
+                DebugRenderFlags::off()
+            } else if draw_capsules {
+                self.debug_flags
+            } else {
+                DebugRenderFlags::off()
+            },
+            safe_preview,
+            &mut self.line_scratch,
+        );
         self.vfx.update(dt, state);
         self.vfx.build_lines(&mut self.line_scratch);
         if self.line_scratch.len() > self.vertex_capacity {

@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod crash;
 pub mod editor;
 pub mod egui_bridge;
 pub mod fighter_select;
@@ -12,6 +13,7 @@ pub mod settings;
 pub mod sfx_synth;
 pub mod tournament;
 pub mod training;
+pub mod tutorial;
 pub mod ui_screens;
 pub mod ui_theme;
 pub mod ui_widgets;

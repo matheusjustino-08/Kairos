@@ -5,12 +5,14 @@ export interface LauncherDict {
   rail: {
     play: string;
     mods: string;
+    studio: string;
     import: string;
     config: string;
   };
   tabs: {
     profiles: string;
     modHub: string;
+    modStudio: string;
     importFighter: string;
     protocol: string;
   };
@@ -32,6 +34,68 @@ export interface LauncherDict {
     runImport: string;
     executeUri: string;
     checkUpdates: string;
+    exportKpack: string;
+    previewAudio: string;
+    discord: string;
+  };
+  auth: {
+    accountBtn: string;
+    modalTitle: string;
+    tabSignIn: string;
+    tabSignUp: string;
+    tabRecover: string;
+    email: string;
+    password: string;
+    displayName: string;
+    submitSignIn: string;
+    submitSignUp: string;
+    submitRecover: string;
+    continueGoogle: string;
+    guestOffline: string;
+    signOut: string;
+    guestBadge: string;
+    cloudBadge: string;
+    close: string;
+    googleHint: string;
+    recoverySent: string;
+  };
+  studio: {
+    title: string;
+    subtitle: string;
+    modeFighter: string;
+    modeArena: string;
+    modeRules: string;
+    modIdLabel: string;
+    modNameLabel: string;
+    authorLabel: string;
+    glbPickerLabel: string;
+    archetypeLabel: string;
+    hpLabel: string;
+    speedLabel: string;
+    jumpLabel: string;
+    gravityLabel: string;
+    hitboxTitle: string;
+    moveNameLabel: string;
+    startupLabel: string;
+    activeLabel: string;
+    recoveryLabel: string;
+    damageLabel: string;
+    reachLabel: string;
+    radiusLabel: string;
+    audioVfxTitle: string;
+    sfxPickerLabel: string;
+    bgmPickerLabel: string;
+    vfxPrimaryLabel: string;
+    vfxSecondaryLabel: string;
+    arenaRadiusLabel: string;
+    arenaShapeLabel: string;
+    rulesPresetLabel: string;
+    rulesHpScaleLabel: string;
+    rulesDmgScaleLabel: string;
+    rulesGravScaleLabel: string;
+    rulesOneHitLabel: string;
+    rulesInfKairosLabel: string;
+    exportSuccessTitle: string;
   };
   hero: {
     activeLayers: string;
@@ -88,12 +152,14 @@ const EN: LauncherDict = {
   rail: {
     play: "PLAY",
     mods: "MODS",
+    studio: "STUDIO",
     import: "IMPORT",
     config: "CONFIG",
   },
   tabs: {
     profiles: "PLAY & PROFILES",
     modHub: "MOD HUB",
+    modStudio: "MOD STUDIO",
     importFighter: "IMPORT .GLB",
     protocol: "CONFIG & PROTOCOL",
   },
@@ -115,6 +181,68 @@ const EN: LauncherDict = {
     runImport: "GENERATE MOD",
     executeUri: "DISPATCH URI",
     checkUpdates: "CHECK UPDATES",
+    exportKpack: "VALIDATE & EXPORT .KPACK",
+    previewAudio: "PREVIEW AUDIO",
+    discord: "DISCORD",
+  },
+  auth: {
+    accountBtn: "ACCOUNT",
+    modalTitle: "UNIFIED KAIROS ACCOUNT",
+    tabSignIn: "SIGN IN",
+    tabSignUp: "CREATE ACCOUNT",
+    tabRecover: "RECOVER",
+    email: "EMAIL",
+    password: "PASSWORD",
+    displayName: "FIGHTER TAG (--user)",
+    submitSignIn: "SIGN IN",
+    submitSignUp: "CREATE ACCOUNT",
+    submitRecover: "SEND RECOVERY EMAIL",
+    continueGoogle: "CONTINUE WITH GOOGLE (OAUTH)",
+    guestOffline: "GUEST MODE (OFFLINE)",
+    signOut: "SIGN OUT",
+    guestBadge: "OFFLINE GUEST",
+    cloudBadge: "SUPABASE",
+    close: "CLOSE",
+    googleHint: "Set VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to enable Google OAuth.",
+    recoverySent: "Recovery email dispatched cleanly.",
+  },
+  studio: {
+    title: "VISUAL MOD STUDIO // ZERO CLI NEEDED",
+    subtitle: "Author Fighters (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas, or Custom Rules and export signed .kpack builds.",
+    modeFighter: "FIGHTER (.GLB)",
+    modeArena: "ARENA (.TOML)",
+    modeRules: "RULES (rules.toml)",
+    modIdLabel: "MOD ID (SLUG)",
+    modNameLabel: "DISPLAY NAME",
+    authorLabel: "AUTHOR",
+    glbPickerLabel: "SELECT .GLB MODEL",
+    archetypeLabel: "ARCHETYPE TEMPLATE",
+    hpLabel: "MAX HP",
+    speedLabel: "RUN SPEED (UNIT/F)",
+    jumpLabel: "JUMP VELOCITY",
+    gravityLabel: "GRAVITY",
+    hitboxTitle: "PRIMARY SIGNATURE MOVE & HITBOX",
+    moveNameLabel: "MOVE NAME",
+    startupLabel: "STARTUP (F)",
+    activeLabel: "ACTIVE (F)",
+    recoveryLabel: "RECOVERY (F)",
+    damageLabel: "DAMAGE",
+    reachLabel: "REACH (M)",
+    radiusLabel: "CAPSULE RADIUS (M)",
+    audioVfxTitle: "AUDIO PREVIEW & VFX PALETTE",
+    sfxPickerLabel: "HIT SFX (.OGG / .WAV)",
+    bgmPickerLabel: "BATTLE BGM (.OGG / .WAV)",
+    vfxPrimaryLabel: "VFX PRIMARY HEX",
+    vfxSecondaryLabel: "VFX SECONDARY HEX",
+    arenaRadiusLabel: "ARENA BOUNDARY RADIUS (M)",
+    arenaShapeLabel: "STAGE GEOMETRY",
+    rulesPresetLabel: "RULESET TEMPLATE",
+    rulesHpScaleLabel: "HP SCALE",
+    rulesDmgScaleLabel: "DAMAGE SCALE",
+    rulesGravScaleLabel: "GRAVITY SCALE",
+    rulesOneHitLabel: "1-HIT KO",
+    rulesInfKairosLabel: "INFINITE KAIROS",
+    exportSuccessTitle: "VALIDATED & EXPORTED .KPACK",
   },
   hero: {
     activeLayers: "ACTIVE VFS LAYERS",
@@ -171,12 +299,14 @@ const PT_BR: LauncherDict = {
   rail: {
     play: "JOGAR",
     mods: "MODS",
+    studio: "STUDIO",
     import: "IMPORTAR",
     config: "CONFIG",
   },
   tabs: {
     profiles: "JOGAR & PERFIS",
     modHub: "HUB DE MODS",
+    modStudio: "MOD STUDIO",
     importFighter: "IMPORTAR .GLB",
     protocol: "CONFIG & PROTOCOLO",
   },
@@ -198,6 +328,68 @@ const PT_BR: LauncherDict = {
     runImport: "GERAR MOD",
     executeUri: "DISPARAR URI",
     checkUpdates: "BUSCAR UPDATES",
+    exportKpack: "VALIDAR & EXPORTAR .KPACK",
+    previewAudio: "OUVIR AUDIO",
+    discord: "DISCORD",
+  },
+  auth: {
+    accountBtn: "CONTA",
+    modalTitle: "CONTA UNIFICADA KAIROS",
+    tabSignIn: "ENTRAR",
+    tabSignUp: "CRIAR CONTA",
+    tabRecover: "RECUPERAR",
+    email: "E-MAIL",
+    password: "SENHA",
+    displayName: "APELIDO (--user)",
+    submitSignIn: "ENTRAR",
+    submitSignUp: "CRIAR CONTA",
+    submitRecover: "ENVIAR LINK DE RECUPERACAO",
+    continueGoogle: "CONTINUAR COM GOOGLE (OAUTH)",
+    guestOffline: "MODO CONVIDADO (OFFLINE)",
+    signOut: "SAIR",
+    guestBadge: "CONVIDADO",
+    cloudBadge: "SUPABASE",
+    close: "FECHAR",
+    googleHint: "Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para habilitar Google OAuth.",
+    recoverySent: "Instrucoes enviadas para o e-mail.",
+  },
+  studio: {
+    title: "MOD STUDIO VISUAL // ZERO TERMINAL",
+    subtitle: "Crie Lutadores (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas ou Regras Custom e exporte .kpack assinados.",
+    modeFighter: "LUTADOR (.GLB)",
+    modeArena: "ARENA (.TOML)",
+    modeRules: "REGRAS (rules.toml)",
+    modIdLabel: "ID DO MOD (SLUG)",
+    modNameLabel: "NOME EXIBIDO",
+    authorLabel: "AUTOR",
+    glbPickerLabel: "SELECIONAR MODELO .GLB",
+    archetypeLabel: "ARQUETIPO BASE",
+    hpLabel: "HP MAXIMO",
+    speedLabel: "VELOCIDADE (UN/F)",
+    jumpLabel: "PULO",
+    gravityLabel: "GRAVIDADE",
+    hitboxTitle: "GOLPE PRINCIPAL & HITBOX",
+    moveNameLabel: "NOME DO GOLPE",
+    startupLabel: "STARTUP (F)",
+    activeLabel: "ATIVO (F)",
+    recoveryLabel: "RECOVERY (F)",
+    damageLabel: "DANO",
+    reachLabel: "ALCANCE (M)",
+    radiusLabel: "RAIO CAPSULA (M)",
+    audioVfxTitle: "PREVIA DE AUDIO & CORES VFX",
+    sfxPickerLabel: "SFX DE IMPACTO (.OGG / .WAV)",
+    bgmPickerLabel: "MUSICA DE LUTA (.OGG / .WAV)",
+    vfxPrimaryLabel: "VFX COR PRIMARIA",
+    vfxSecondaryLabel: "VFX COR SECUNDARIA",
+    arenaRadiusLabel: "RAIO DA ARENA (M)",
+    arenaShapeLabel: "FORMATO DA ARENA",
+    rulesPresetLabel: "MODELO DE REGRAS",
+    rulesHpScaleLabel: "ESCALA DE HP",
+    rulesDmgScaleLabel: "ESCALA DE DANO",
+    rulesGravScaleLabel: "ESCALA DE GRAVIDADE",
+    rulesOneHitLabel: "1-HIT KO",
+    rulesInfKairosLabel: "KAIROS INFINITO",
+    exportSuccessTitle: ".KPACK VALIDADO E EXPORTADO",
   },
   hero: {
     activeLayers: "CAMADAS VFS ATIVAS",
@@ -254,12 +446,14 @@ const ES: LauncherDict = {
   rail: {
     play: "JUGAR",
     mods: "MODS",
+    studio: "STUDIO",
     import: "IMPORTAR",
     config: "CONFIG",
   },
   tabs: {
     profiles: "JUGAR & PERFILES",
     modHub: "MOD HUB",
+    modStudio: "MOD STUDIO",
     importFighter: "IMPORTAR .GLB",
     protocol: "CONFIG & PROTOCOLO",
   },
@@ -281,6 +475,68 @@ const ES: LauncherDict = {
     runImport: "GENERAR MOD",
     executeUri: "EJECUTAR URI",
     checkUpdates: "BUSCAR UPDATES",
+    exportKpack: "VALIDAR & EXPORTAR .KPACK",
+    previewAudio: "ESCUCHAR AUDIO",
+    discord: "DISCORD",
+  },
+  auth: {
+    accountBtn: "CUENTA",
+    modalTitle: "CUENTA UNIFICADA KAIROS",
+    tabSignIn: "ENTRAR",
+    tabSignUp: "CREAR CUENTA",
+    tabRecover: "RECUPERAR",
+    email: "CORREO",
+    password: "CONTRASENA",
+    displayName: "APODO (--user)",
+    submitSignIn: "ENTRAR",
+    submitSignUp: "CREAR CUENTA",
+    submitRecover: "ENVIAR ENLACE DE RECUPERACION",
+    continueGoogle: "CONTINUAR CON GOOGLE (OAUTH)",
+    guestOffline: "MODO INVITADO (OFFLINE)",
+    signOut: "SALIR",
+    guestBadge: "INVITADO",
+    cloudBadge: "SUPABASE",
+    close: "CERRAR",
+    googleHint: "Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para habilitar Google OAuth.",
+    recoverySent: "Instrucciones enviadas al correo.",
+  },
+  studio: {
+    title: "MOD STUDIO VISUAL // SIN TERMINAL",
+    subtitle: "Crea Luchadores (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas o Reglas Custom y exporta .kpack firmados.",
+    modeFighter: "LUCHADOR (.GLB)",
+    modeArena: "ARENA (.TOML)",
+    modeRules: "REGLAS (rules.toml)",
+    modIdLabel: "ID DEL MOD (SLUG)",
+    modNameLabel: "NOMBRE MOSTRADO",
+    authorLabel: "AUTOR",
+    glbPickerLabel: "SELECCIONAR MODELO .GLB",
+    archetypeLabel: "ARQUETIPO BASE",
+    hpLabel: "HP MAXIMO",
+    speedLabel: "VELOCIDAD (UN/F)",
+    jumpLabel: "SALTO",
+    gravityLabel: "GRAVEDAD",
+    hitboxTitle: "GOLPE PRINCIPAL & HITBOX",
+    moveNameLabel: "NOMBRE DEL GOLPE",
+    startupLabel: "STARTUP (F)",
+    activeLabel: "ACTIVO (F)",
+    recoveryLabel: "RECOVERY (F)",
+    damageLabel: "DANO",
+    reachLabel: "ALCANCE (M)",
+    radiusLabel: "RADIO CAPSULA (M)",
+    audioVfxTitle: "VISTA PREVIA AUDIO & COLORES VFX",
+    sfxPickerLabel: "SFX DE IMPACTO (.OGG / .WAV)",
+    bgmPickerLabel: "MUSICA DE COMBATE (.OGG / .WAV)",
+    vfxPrimaryLabel: "VFX COLOR PRIMARIO",
+    vfxSecondaryLabel: "VFX COLOR SECUNDARIO",
+    arenaRadiusLabel: "RADIO DE LA ARENA (M)",
+    arenaShapeLabel: "GEOMETRIA",
+    rulesPresetLabel: "PLANTILLA DE REGLAS",
+    rulesHpScaleLabel: "ESCALA HP",
+    rulesDmgScaleLabel: "ESCALA DANO",
+    rulesGravScaleLabel: "ESCALA GRAVEDAD",
+    rulesOneHitLabel: "1-HIT KO",
+    rulesInfKairosLabel: "KAIROS INFINITO",
+    exportSuccessTitle: ".KPACK VALIDADO Y EXPORTADO",
   },
   hero: {
     activeLayers: "CAPAS VFS ACTIVAS",

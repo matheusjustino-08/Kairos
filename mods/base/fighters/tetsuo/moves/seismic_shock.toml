@@ -1,0 +1,37 @@
+id = "seismic_shock"
+kind = "Projectile"
+air_ok = false
+tracking_frames = 11
+cancel_into_dash_on_hit = false
+startup_frames = 12
+active_frames = 3
+recovery_frames = 15
+damage = 112
+chip_damage = 20
+guard_damage = 210
+stamina_cost = 150
+hitstop_frames = 5
+hitstun_frames = 20
+blockstun_frames = 13
+pushback_on_hit = "0.65"
+pushback_on_block = "0.45"
+launch_vel_y = "0.05"
+hitbox_radius = "0.14"
+projectile_speed = "0.28"
+projectile_radius = "0.28"
+projectile_lifetime_frames = 65
+
+[hitbox_a]
+x = "0.55"
+y = "0.85"
+z = "0.00"
+
+[hitbox_b]
+x = "0.95"
+y = "0.95"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.80"
+y = "0.90"
+z = "0.00"

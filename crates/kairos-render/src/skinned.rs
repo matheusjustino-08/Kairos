@@ -7,7 +7,7 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::Gltf;
 use gltf::animation::util::ReadOutputs;
 use kairos_mod::{AnimMapConfig, VisualConfig, resolve_anim_inventory};
-use kairos_sim::{Fighter, FighterState, MoveKind, SimConfig};
+use kairos_sim::{Fighter, FighterState, MoveKind, RoundPhase, SimConfig};
 
 use crate::RenderError;
 use crate::camera::{fix_to_f32, vec3_fix_to_glam};
@@ -674,6 +674,35 @@ impl SkinnedModelAsset {
         target_yaw: f32,
         hit_shake_offset: Vec3,
     ) -> SkinUniform {
+        self.build_skin_uniform_with_phase_at(
+            fighter,
+            cfg,
+            sim_frame,
+            player_idx,
+            smooth,
+            dt,
+            interp_pos,
+            target_yaw,
+            hit_shake_offset,
+            None,
+        )
+    }
+
+    /// RoundPhase-aware GPU skinning evaluation driving intro/victory/guard-break poses and impact lean.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_skin_uniform_with_phase_at(
+        &self,
+        fighter: &Fighter,
+        cfg: &SimConfig,
+        sim_frame: u32,
+        player_idx: usize,
+        smooth: &mut FighterVisualSmoothing,
+        dt: f32,
+        interp_pos: Vec3,
+        target_yaw: f32,
+        hit_shake_offset: Vec3,
+        round_phase: Option<RoundPhase>,
+    ) -> SkinUniform {
         let pos = interp_pos + hit_shake_offset;
         let dt_safe = dt.clamp(1.0 / 240.0, 0.25);
         let yaw_alpha = if dt >= 0.99 {
@@ -698,10 +727,13 @@ impl SkinnedModelAsset {
         let target_pitch = match fighter.state {
             FighterState::Dash { .. } => 0.22,
             FighterState::Run => 0.10,
+            FighterState::Hitstun { .. } => -0.18,
+            FighterState::GuardBreak { .. } | FighterState::Knockdown { .. } => -0.28,
             _ => 0.0,
         };
         let target_roll = match fighter.state {
             FighterState::Run | FighterState::Dash { .. } => (yaw_delta * 1.4).clamp(-0.18, 0.18),
+            FighterState::Hitstun { .. } => 0.08 * if player_idx == 0 { 1.0 } else { -1.0 },
             _ => 0.0,
         };
         let lean_alpha = (1.0 - (-16.0 * dt_safe).exp()).clamp(0.0, 1.0);
@@ -746,7 +778,7 @@ impl SkinnedModelAsset {
         };
 
         let (clip_name, time_sec, looping) =
-            self.resolve_anim_clip(fighter, cfg, sim_frame, player_idx);
+            self.resolve_anim_clip_in_round(fighter, cfg, sim_frame, player_idx, round_phase);
 
         if smooth.active_clip != clip_name {
             if !smooth.active_clip.is_empty()
@@ -808,6 +840,62 @@ impl SkinnedModelAsset {
         uni
     }
 
+    /// Resolves `(clip_name, time_sec, looping)` including Intro/Victory/KO round phase animations.
+    pub fn resolve_anim_clip_in_round<'a>(
+        &'a self,
+        fighter: &Fighter,
+        cfg: &'a SimConfig,
+        sim_frame: u32,
+        player_idx: usize,
+        round_phase: Option<RoundPhase>,
+    ) -> (&'a str, f32, bool) {
+        match round_phase {
+            Some(RoundPhase::Intro { remaining_frames }) => {
+                let elapsed = 90u16.saturating_sub(remaining_frames) as f32 / 60.0;
+                if self.animations.contains_key("intro") {
+                    return ("intro", elapsed, false);
+                }
+                if self.animations.contains_key("guard") {
+                    return ("guard", elapsed, true);
+                }
+            }
+            Some(RoundPhase::Ko {
+                remaining_frames,
+                winner,
+                ..
+            }) => {
+                let elapsed = 120u16.saturating_sub(remaining_frames) as f32 / 60.0;
+                if winner == Some(player_idx as u8) {
+                    if self.animations.contains_key("victory") {
+                        return ("victory", elapsed, true);
+                    }
+                    return ("idle", elapsed, true);
+                } else if fighter.hp <= 0 || winner.is_some() {
+                    if self.animations.contains_key("guard_break") {
+                        return ("guard_break", elapsed, false);
+                    }
+                    return ("hitstun", elapsed, false);
+                }
+            }
+            Some(RoundPhase::MatchOver { winner }) => {
+                let t = sim_frame as f32 / 60.0;
+                if winner == Some(player_idx as u8) {
+                    if self.animations.contains_key("victory") {
+                        return ("victory", t, true);
+                    }
+                    return ("idle", t, true);
+                } else if fighter.hp <= 0 || winner.is_some() {
+                    if self.animations.contains_key("guard_break") {
+                        return ("guard_break", 1.2, false);
+                    }
+                    return ("hitstun", 0.5, false);
+                }
+            }
+            _ => {}
+        }
+        self.resolve_anim_clip(fighter, cfg, sim_frame, player_idx)
+    }
+
     /// Resolves `(clip_name, time_sec, looping)` for a fighter's current simulation state.
     pub fn resolve_anim_clip<'a>(
         &'a self,
@@ -849,6 +937,8 @@ impl SkinnedModelAsset {
             FighterState::Knockdown { remaining } => {
                 let track = if self.animations.contains_key("knockdown") {
                     "knockdown"
+                } else if self.animations.contains_key("guard_break") {
+                    "guard_break"
                 } else {
                     "hitstun"
                 };
@@ -1414,7 +1504,12 @@ mod tests {
     #[test]
     fn real_cc0_core_pack_glbs_load_with_normalized_bounds_and_24_anims() {
         let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
-        for (fighter_id, min_h, max_h) in [("kuro", 1.72_f32, 1.84_f32), ("kaze", 1.67_f32, 1.79_f32)] {
+        for (fighter_id, min_h, max_h) in [
+            ("kuro", 1.72_f32, 1.84_f32),
+            ("kaze", 1.67_f32, 1.79_f32),
+            ("tetsuo", 1.80_f32, 1.94_f32),
+            ("vex", 1.65_f32, 1.78_f32),
+        ] {
             let glb_path = mod_dir.join(format!("fighters/{fighter_id}/model.glb"));
             assert!(glb_path.is_file(), "missing real CC0 model at {}", glb_path.display());
             let asset = SkinnedModelAsset::load_from_glb(&glb_path)

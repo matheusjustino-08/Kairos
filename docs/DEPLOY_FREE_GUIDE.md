@@ -61,6 +61,8 @@ O binário `kairos-signal` coordena matchcodes WebRTC P2P (`ws://<host>/ws/<SALA
 2. Abra o link direto de 1 clique [`https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos`](https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos) (ou clique em **New -> Blueprint** e conecte este repositório); o Render lerá automaticamente [render.yaml](../render.yaml) na raiz + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
 3. Use a URL `wss://<seu-servico>.onrender.com` no menu Online (F4) e no `KairosClient` (instância pública padrão já embutida em produção: `wss://kairos-signal.onrender.com`, healthcheck em `https://kairos-signal.onrender.com/healthz`).
 > Nota: O plano gratuito do Render hiberna após ~15 min sem tráfego e leva ~20–40s para acordar na primeira conexão (`/healthz`).
+>
+> **Prompt 17:** o mesmo serviço `kairos-signal` agora também expõe **Partida Rápida (Quick Play)**, **lista de salas públicas** e **ranking ELO / histórico**. Depois de cada push com mudanças em `crates/kairos-signal/`, clique em **Manual sync** no Blueprint do Render para publicar as novas rotas. No site, `NEXT_PUBLIC_SIGNALING_HTTP_URL` (ou `signalingHttpUrl` em `site/site.config.json`) aponta para a URL HTTP do serviço.
 
 ### Opção B — Fly.io (Scale-to-Zero com wake-up em segundos)
 1. Instale `flyctl` e execute `fly auth login`.
@@ -91,3 +93,34 @@ O workflow [.github/workflows/release.yml](../.github/workflows/release.yml) ger
    ```
 3. Em poucos minutos, o GitHub Actions publicará os artefatos oficiais na aba **Releases** sem custo algum.
 4. No Launcher (`launcher/`), configure o endpoint de atualização apontando para `https://github.com/<usuario>/<repo>/releases/latest/download/latest.json`.
+
+---
+
+## 5. Contas (Supabase Auth + Postgres — Free Tier)
+
+O Site e o Launcher trazem telas de **Criar Conta (Email + Senha)**, **Entrar**, **Recuperar Senha** e **"Continuar com Google"**. Sem as variáveis abaixo, ambos funcionam normalmente em **Modo Convidado (Offline)**: o jogo nunca fica bloqueado.
+
+1. Crie um projeto gratuito em `supabase.com`.
+2. Abra **SQL Editor** e execute o conteúdo de [deploy/supabase/schema.sql](../deploy/supabase/schema.sql) (tabelas `profiles`, `player_stats`, `match_history` e `cloud_modpacks`).
+3. Em **Project Settings -> API**, copie a `Project URL` e a chave `anon public`.
+4. Configure as variáveis de ambiente:
+   - **Site (`site/`)**: `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` (nos *secrets*/variáveis do GitHub Pages ou Cloudflare Pages usados no build).
+   - **Launcher (`launcher/`)**: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` no ambiente do `npm --prefix launcher run build`.
+5. **Google OAuth (opcional):**
+   - No **Google Cloud Console**, crie um *OAuth Client ID* do tipo **Web application**.
+   - Em *Authorized redirect URIs*, adicione `https://<seu-projeto>.supabase.co/auth/v1/callback`.
+   - No Supabase, abra **Authentication -> Providers -> Google**, ative e cole o *Client ID* e o *Client Secret*.
+   - Em **Authentication -> URL Configuration**, adicione a URL pública do site (ex: `https://matheusjustino-08.github.io/Kairos/`) em *Redirect URLs*.
+6. Ao clicar em **JOGAR** no Launcher, o nome do jogador é repassado ao jogo via `--user <display_name>` (contas ou convidado).
+
+---
+
+## 6. Discord, itch.io & Apoio
+
+Os links da comunidade são configuráveis sem tocar no código:
+
+- **Site:** `NEXT_PUBLIC_KAIROS_DISCORD_URL`, `NEXT_PUBLIC_KAIROS_ITCH_URL`, `NEXT_PUBLIC_KAIROS_KOFI_URL`, `NEXT_PUBLIC_KAIROS_SPONSORS_URL` (ou os campos equivalentes em [site/site.config.json](../site/site.config.json)).
+- **Launcher:** constante `DISCORD_URL` em [launcher/src/api.ts](../launcher/src/api.ts).
+- **Jogo:** link do Discord exibido no Menu Principal e no lobby Online. A variável de ambiente `KAIROS_DISCORD_URL` tem prioridade; sem ela, vale `links.discord_url` de `design/tokens.json` (lido por `crates/kairos-app/src/ui_theme.rs`).
+- **Envio de mods pelo Hub (`/mods`):** defina `NEXT_PUBLIC_MOD_SUBMIT_API` com o endpoint que recebe o formulário. Sem ele, o formulário valida e orienta o envio via Issue no GitHub.
+- **itch.io (canal secundário):** crie a página do jogo, envie os mesmos `kairos-v1.0-windows.zip` / `kairos-v1.0-linux.tar.gz` gerados pelo workflow de Release (seção 4) e configure `NEXT_PUBLIC_KAIROS_ITCH_URL` para o botão aparecer em `/download`.

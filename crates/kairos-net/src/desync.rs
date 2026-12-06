@@ -43,13 +43,13 @@ pub fn export_desync_report(
     let end_idx = (data.desync_frame as usize + 1).min(data.inputs.len());
     let truncated_inputs = data.inputs[..end_idx].to_vec();
 
-    let replay = ReplayFile {
-        engine_version: data.engine_version.to_owned(),
-        mod_api_version: data.mod_api_version,
-        seed: data.seed,
-        logic_mods: data.logic_mods.to_vec(),
-        inputs: truncated_inputs.clone(),
-    };
+    let replay = ReplayFile::basic(
+        data.engine_version.to_owned(),
+        data.mod_api_version,
+        data.seed,
+        data.logic_mods.to_vec(),
+        truncated_inputs.clone(),
+    );
     replay.save_to_path(&report_dir.join("replay.krep"))?;
 
     let mods_json_entries: Vec<ModHashRecord<'_>> = data

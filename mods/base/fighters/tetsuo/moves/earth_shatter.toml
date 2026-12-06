@@ -1,0 +1,37 @@
+id = "earth_shatter"
+kind = "Melee"
+air_ok = false
+tracking_frames = 15
+cancel_into_dash_on_hit = false
+startup_frames = 16
+active_frames = 5
+recovery_frames = 21
+damage = 162
+chip_damage = 30
+guard_damage = 420
+stamina_cost = 150
+hitstop_frames = 8
+hitstun_frames = 28
+blockstun_frames = 16
+pushback_on_hit = "0.80"
+pushback_on_block = "0.58"
+launch_vel_y = "0.14"
+hitbox_radius = "0.34"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+
+[hitbox_a]
+x = "0.35"
+y = "0.95"
+z = "0.00"
+
+[hitbox_b]
+x = "1.38"
+y = "1.30"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

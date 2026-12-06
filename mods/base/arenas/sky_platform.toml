@@ -1,0 +1,36 @@
+id = "sky_platform"
+name = "Elevated Platform"
+p1_spawn_x = "-1.10"
+p1_spawn_z = "0.0"
+p2_spawn_x = "1.10"
+p2_spawn_z = "0.0"
+
+[[vertices]]
+x = "4.3"
+z = "0.0"
+edge_prop = "ring_out"
+
+[[vertices]]
+x = "2.15"
+z = "3.75"
+edge_prop = "ring_out"
+
+[[vertices]]
+x = "-2.15"
+z = "3.75"
+edge_prop = "ring_out"
+
+[[vertices]]
+x = "-4.3"
+z = "0.0"
+edge_prop = "ring_out"
+
+[[vertices]]
+x = "-2.15"
+z = "-3.75"
+edge_prop = "ring_out"
+
+[[vertices]]
+x = "2.15"
+z = "-3.75"
+edge_prop = "ring_out"

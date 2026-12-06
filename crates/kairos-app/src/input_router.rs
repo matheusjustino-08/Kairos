@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use kairos_sim::RawInput;
 use winit::event::{ElementState, MouseButton};
@@ -13,15 +14,16 @@ pub enum GlobalShortcut {
     Quit,
     ToggleEditor,
     ToggleTraining,
-    ToggleReplay,
+    ToggleDebugPro,
     ToggleOnline,
-    ToggleFighterSelect,
+    ToggleFrameStepPause,
+    FrameStepOne,
+    CycleSlowMo,
     SaveState,
     LoadStateOrReturnTakeover,
-    ToggleDummyRecord,
-    ToggleDummyPlayback,
+    ToggleFighterSelect,
+    ToggleReplay,
     CycleLocale,
-    ToggleDiagnostics,
 }
 
 /// Deterministic UI navigation intents shared between keyboard, mouse, and gamepads.
@@ -39,7 +41,8 @@ pub enum NavAction {
 }
 
 /// Tracks live keyboard, mouse, and `gilrs` gamepad state and maps inputs to
-/// deterministic [`RawInput`] bitmasks, UI [`NavAction`]s, and global debug shortcuts.
+/// deterministic [`RawInput`] bitmasks, UI [`NavAction`]s, force-feedback rumble,
+/// and global shortcuts.
 pub struct InputRouter {
     pressed_keys: BTreeSet<KeyCode>,
     pressed_mouse: BTreeSet<MouseButton>,
@@ -49,6 +52,7 @@ pub struct InputRouter {
     pad_slots: Vec<GamepadId>,
     stick_menu_dir: [i8; 2],
     nav_queue: Vec<NavAction>,
+    active_rumble: Option<Effect>,
     pub lock_on_active: bool,
     pub free_cam_yaw_offset_deg: f32,
     pub cam_pitch_offset_deg: f32,
@@ -58,6 +62,8 @@ pub struct InputRouter {
     mouse_idle_secs: f32,
     awaiting_capture: bool,
     captured_binding: Option<InputBinding>,
+    awaiting_gamepad_capture: bool,
+    captured_gamepad_btn: Option<String>,
 }
 
 impl Default for InputRouter {
@@ -76,6 +82,7 @@ impl Default for InputRouter {
             pad_slots,
             stick_menu_dir: [0, 0],
             nav_queue: Vec::new(),
+            active_rumble: None,
             lock_on_active: true,
             free_cam_yaw_offset_deg: 0.0,
             cam_pitch_offset_deg: 18.0,
@@ -85,6 +92,8 @@ impl Default for InputRouter {
             mouse_idle_secs: 0.0,
             awaiting_capture: false,
             captured_binding: None,
+            awaiting_gamepad_capture: false,
+            captured_gamepad_btn: None,
         }
     }
 }
@@ -129,8 +138,68 @@ impl InputRouter {
         }
     }
 
+    pub fn set_awaiting_gamepad_capture(&mut self, active: bool) {
+        if self.awaiting_gamepad_capture != active {
+            self.awaiting_gamepad_capture = active;
+            self.captured_gamepad_btn = None;
+        }
+    }
+
     pub fn take_captured_binding(&mut self) -> Option<InputBinding> {
         self.captured_binding.take()
+    }
+
+    pub fn take_captured_gamepad_button(&mut self) -> Option<String> {
+        self.captured_gamepad_btn.take()
+    }
+
+    /// Plays calibrated force-feedback rumble on connected FF-capable gamepads.
+    /// Safely no-ops if no gamepad or force feedback driver is available.
+    pub fn trigger_rumble(&mut self, strength: f32, duration_ms: u32) {
+        let Some(ref mut gilrs) = self.gilrs else {
+            return;
+        };
+        let ff_ids: Vec<GamepadId> = gilrs
+            .gamepads()
+            .filter_map(|(id, gp)| gp.is_ff_supported().then_some(id))
+            .collect();
+        if ff_ids.is_empty() {
+            return;
+        }
+        let cl = strength.clamp(0.05, 1.0);
+        let mag_strong = ((u16::MAX as f32) * cl) as u16;
+        let mag_weak = ((u16::MAX as f32) * (cl * 0.65)) as u16;
+        let dur = Ticks::from_ms(duration_ms.clamp(30, 800));
+        if let Ok(eff) = EffectBuilder::new()
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong {
+                    magnitude: mag_strong,
+                },
+                scheduling: Replay {
+                    play_for: dur,
+                    with_delay: dur,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak {
+                    magnitude: mag_weak,
+                },
+                scheduling: Replay {
+                    play_for: dur,
+                    with_delay: dur,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .repeat(Repeat::For(dur))
+            .gamepads(&ff_ids)
+            .finish(gilrs)
+        {
+            let _ = eff.play();
+            self.active_rumble = Some(eff);
+        }
     }
 
     /// Continuous world-space camera yaw (`0..2*PI` radians) for behind-the-shoulder look.
@@ -230,15 +299,16 @@ impl InputRouter {
                     }
                     KeyCode::F1 => return Some(GlobalShortcut::ToggleEditor),
                     KeyCode::F2 => return Some(GlobalShortcut::ToggleTraining),
-                    KeyCode::F3 => return Some(GlobalShortcut::ToggleReplay),
+                    KeyCode::F3 => return Some(GlobalShortcut::ToggleDebugPro),
                     KeyCode::F4 => return Some(GlobalShortcut::ToggleOnline),
-                    KeyCode::F5 => return Some(GlobalShortcut::SaveState),
-                    KeyCode::F6 => return Some(GlobalShortcut::LoadStateOrReturnTakeover),
-                    KeyCode::F7 => return Some(GlobalShortcut::ToggleDummyRecord),
-                    KeyCode::F8 => return Some(GlobalShortcut::ToggleDummyPlayback),
-                    KeyCode::F9 => return Some(GlobalShortcut::CycleLocale),
+                    KeyCode::F5 => return Some(GlobalShortcut::ToggleFrameStepPause),
+                    KeyCode::F6 => return Some(GlobalShortcut::FrameStepOne),
+                    KeyCode::F7 => return Some(GlobalShortcut::CycleSlowMo),
+                    KeyCode::F8 => return Some(GlobalShortcut::SaveState),
+                    KeyCode::F9 => return Some(GlobalShortcut::LoadStateOrReturnTakeover),
                     KeyCode::F10 => return Some(GlobalShortcut::ToggleFighterSelect),
-                    KeyCode::F12 => return Some(GlobalShortcut::ToggleDiagnostics),
+                    KeyCode::F11 => return Some(GlobalShortcut::ToggleReplay),
+                    KeyCode::F12 => return Some(GlobalShortcut::CycleLocale),
                     _ => {}
                 }
 
@@ -300,8 +370,6 @@ impl InputRouter {
         }
     }
 
-    /// Applies raw mouse deltas: in Soft Lock-on, applies a bounded angle offset (`±40°` yaw,
-    /// `±12°` pitch); in Free Camera 360°, orbits freely across `0..360°` yaw and `-20°..+55°` pitch.
     pub fn handle_mouse_motion(
         &mut self,
         dx: f64,
@@ -350,8 +418,6 @@ impl InputRouter {
         }
     }
 
-    /// Smoothly tracks the opponent with cross-up damping (`dist < 1.1m`) and exponential
-    /// FPS-independent damping (`1 - exp(-k * dt)`). Soft mouse offsets only decay after `> 1.0s` idle.
     pub fn apply_lock_on_follow(
         &mut self,
         state: &kairos_sim::GameState,
@@ -370,7 +436,6 @@ impl InputRouter {
             / 65536.0;
         let dist_m = (dx * dx + dz * dz).sqrt();
 
-        // Cross-up protection: when distance < 1.1m, strongly damp auto-yaw so camera never whips 180°.
         let rate = if dist_m < 1.1 {
             0.45
         } else {
@@ -395,7 +460,7 @@ impl InputRouter {
         }
     }
 
-    /// Polls `gilrs` events (hot-plug connect/disconnect + menu navigation edges).
+    /// Polls `gilrs` events (hot-plug connect/disconnect, gamepad capture, + menu navigation edges).
     pub fn poll_gamepads(&mut self, menu_mode: bool) {
         let Some(ref mut gilrs) = self.gilrs else {
             return;
@@ -411,6 +476,13 @@ impl InputRouter {
                     self.pad_slots.retain(|id| *id != ev.id);
                 }
                 EventType::ButtonPressed(btn, _) => {
+                    if self.awaiting_gamepad_capture {
+                        if let Some(name) = gamepad_button_to_name(btn) {
+                            self.captured_gamepad_btn = Some(name.to_owned());
+                            self.awaiting_gamepad_capture = false;
+                        }
+                        continue;
+                    }
                     if menu_mode {
                         if let Some(nav) = menu_nav_from_gamepad(btn) {
                             self.nav_queue.push(nav);
@@ -459,13 +531,10 @@ impl InputRouter {
         std::mem::take(&mut self.nav_queue)
     }
 
-    /// Samples current P1 and P2 combat inputs using default controls.
     pub fn sample_inputs(&self) -> [RawInput; 2] {
         self.sample_inputs_with_controls(&ControlsConfig::default())
     }
 
-    /// Samples P1/P2 combat inputs aligned to world camera yaw relative to the fighter's `lock_dir`,
-    /// without clearing edge latches (for telemetry inspection).
     pub fn sample_inputs_for_state(
         &self,
         controls: &ControlsConfig,
@@ -477,7 +546,6 @@ impl InputRouter {
         self.sample_inputs_with_rel_yaw(controls, rel_deg)
     }
 
-    /// Samples P1/P2 combat inputs aligned to world camera yaw and clears one-tick edge latches.
     pub fn sample_inputs_for_state_and_consume(
         &mut self,
         controls: &ControlsConfig,
@@ -490,8 +558,6 @@ impl InputRouter {
         sampled
     }
 
-    /// Samples P1/P2 combat inputs and clears one-tick edge latches so rapid clicks/taps
-    /// shorter than a 60 Hz frame always register cleanly once.
     pub fn sample_inputs_and_consume(&mut self, controls: &ControlsConfig) -> [RawInput; 2] {
         let sampled = self.sample_inputs_with_controls(controls);
         self.latched_keys.clear();
@@ -499,7 +565,6 @@ impl InputRouter {
         sampled
     }
 
-    /// Samples P1 (configured KBM + mouse + P1 gamepad) and P2 (local arrows + P2 gamepad).
     pub fn sample_inputs_with_controls(&self, controls: &ControlsConfig) -> [RawInput; 2] {
         self.sample_inputs_with_rel_yaw(controls, self.camera_yaw_deg())
     }
@@ -516,12 +581,12 @@ impl InputRouter {
             if let Some(&id) = self.pad_slots.first()
                 && let Some(pad) = gilrs.connected_gamepad(id)
             {
-                p1.0 |= sample_gamepad_raw(pad).0;
+                p1.0 |= sample_gamepad_with_controls(pad, Some(controls)).0;
             }
             if let Some(&id) = self.pad_slots.get(1)
                 && let Some(pad) = gilrs.connected_gamepad(id)
             {
-                p2.0 |= sample_gamepad_raw(pad).0;
+                p2.0 |= sample_gamepad_with_controls(pad, None).0;
             }
         }
 
@@ -572,35 +637,30 @@ impl InputRouter {
             p1.set(RawInput::DASH, true);
         }
 
-        // Light attack / auto-combo (`LMB` default + legacy `J` fallback)
         if self.is_bound_pressed(controls, ControlAction::AttackLight)
             || (!is_key_claimed(controls, KeyCode::KeyJ) && self.is_key_active(KeyCode::KeyJ))
         {
             p1.set(RawInput::ATTACK_LIGHT, true);
         }
 
-        // Guard & automatic 5f Perfect Parry (`RMB` default + legacy `L` fallback)
         if self.is_bound_pressed(controls, ControlAction::Guard)
             || (!is_key_claimed(controls, KeyCode::KeyL) && self.is_key_active(KeyCode::KeyL))
         {
             p1.set(RawInput::GUARD, true);
         }
 
-        // Signature Special (`E` default + legacy `U` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillProjectile)
             || (!is_key_claimed(controls, KeyCode::KeyU) && self.is_key_active(KeyCode::KeyU))
         {
             p1.set(RawInput::ATTACK_PROJECTILE, true);
         }
 
-        // Heavy / Guard Break (`F` default + legacy `H` fallback)
         if self.is_bound_pressed(controls, ControlAction::SkillGuardBreak)
             || (!is_key_claimed(controls, KeyCode::KeyH) && self.is_key_active(KeyCode::KeyH))
         {
             p1.set(RawInput::ATTACK_GUARD_BREAK, true);
         }
 
-        // Universal Kairos Cancel (`Q` default)
         if self.is_bound_pressed(controls, ControlAction::KairosCancel) {
             p1.set(RawInput::KAIROS_CANCEL, true);
         }
@@ -669,8 +729,6 @@ pub fn quantize_yaw_step(yaw_deg: f32) -> u8 {
     ((wrapped / 11.25).round() as u8) & 0x1F
 }
 
-/// Computes the horizontal XZ world angle (degrees) pointing from `local_player_idx` toward the opponent,
-/// matching `kairos-sim`'s `lock_dir` convention (`+X = 0°`, `+Z = 90°`).
 pub fn lock_dir_yaw_deg(state: &kairos_sim::GameState, local_player_idx: usize) -> f32 {
     let idx = local_player_idx.min(1);
     let me = &state.fighters[idx];
@@ -717,6 +775,46 @@ pub fn menu_nav_from_gamepad(btn: Button) -> Option<NavAction> {
     }
 }
 
+pub fn gamepad_button_to_name(btn: Button) -> Option<&'static str> {
+    Some(match btn {
+        Button::South => "South",
+        Button::East => "East",
+        Button::West => "West",
+        Button::North => "North",
+        Button::LeftTrigger => "LeftTrigger",
+        Button::LeftTrigger2 => "LeftTrigger2",
+        Button::RightTrigger => "RightTrigger",
+        Button::RightTrigger2 => "RightTrigger2",
+        Button::LeftThumb => "LeftThumb",
+        Button::RightThumb => "RightThumb",
+        Button::DPadUp => "DPadUp",
+        Button::DPadDown => "DPadDown",
+        Button::DPadLeft => "DPadLeft",
+        Button::DPadRight => "DPadRight",
+        _ => return None,
+    })
+}
+
+pub fn name_to_gamepad_button(name: &str) -> Option<Button> {
+    Some(match name {
+        "South" => Button::South,
+        "East" => Button::East,
+        "West" => Button::West,
+        "North" => Button::North,
+        "LeftTrigger" => Button::LeftTrigger,
+        "LeftTrigger2" => Button::LeftTrigger2,
+        "RightTrigger" => Button::RightTrigger,
+        "RightTrigger2" => Button::RightTrigger2,
+        "LeftThumb" => Button::LeftThumb,
+        "RightThumb" => Button::RightThumb,
+        "DPadUp" => Button::DPadUp,
+        "DPadDown" => Button::DPadDown,
+        "DPadLeft" => Button::DPadLeft,
+        "DPadRight" => Button::DPadRight,
+        _ => return None,
+    })
+}
+
 #[inline]
 fn quantize_axis(val: f32) -> i8 {
     if val > 0.45 {
@@ -728,41 +826,57 @@ fn quantize_axis(val: f32) -> i8 {
     }
 }
 
-fn sample_gamepad_raw(pad: gilrs::Gamepad<'_>) -> RawInput {
+fn pad_action_pressed(
+    pad: gilrs::Gamepad<'_>,
+    controls: Option<&ControlsConfig>,
+    action: ControlAction,
+    fallback: Button,
+) -> bool {
+    let btn = controls
+        .and_then(|c| c.gamepad_binding_for(action))
+        .and_then(name_to_gamepad_button)
+        .unwrap_or(fallback);
+    pad.is_pressed(btn)
+}
+
+fn sample_gamepad_with_controls(
+    pad: gilrs::Gamepad<'_>,
+    controls: Option<&ControlsConfig>,
+) -> RawInput {
     let mut raw = RawInput::NONE;
     let sx = pad.value(Axis::LeftStickX);
     let sy = pad.value(Axis::LeftStickY);
-    if pad.is_pressed(Button::DPadUp) || sy > 0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveForward, Button::DPadUp) || sy > 0.35 {
         raw.set(RawInput::MOVE_FORWARD, true);
     }
-    if pad.is_pressed(Button::DPadDown) || sy < -0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveBack, Button::DPadDown) || sy < -0.35 {
         raw.set(RawInput::MOVE_BACK, true);
     }
-    if pad.is_pressed(Button::DPadLeft) || sx < -0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveLeft, Button::DPadLeft) || sx < -0.35 {
         raw.set(RawInput::MOVE_LEFT, true);
     }
-    if pad.is_pressed(Button::DPadRight) || sx > 0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveRight, Button::DPadRight) || sx > 0.35 {
         raw.set(RawInput::MOVE_RIGHT, true);
     }
-    if pad.is_pressed(Button::West) {
+    if pad_action_pressed(pad, controls, ControlAction::AttackLight, Button::West) {
         raw.set(RawInput::ATTACK_LIGHT, true);
     }
-    if pad.is_pressed(Button::North) {
+    if pad_action_pressed(pad, controls, ControlAction::SkillProjectile, Button::North) {
         raw.set(RawInput::ATTACK_PROJECTILE, true);
     }
-    if pad.is_pressed(Button::RightTrigger) {
+    if pad_action_pressed(pad, controls, ControlAction::SkillGuardBreak, Button::RightTrigger) {
         raw.set(RawInput::ATTACK_GUARD_BREAK, true);
     }
-    if pad.is_pressed(Button::South) {
+    if pad_action_pressed(pad, controls, ControlAction::Jump, Button::South) {
         raw.set(RawInput::JUMP, true);
     }
-    if pad.is_pressed(Button::RightTrigger2) {
+    if pad_action_pressed(pad, controls, ControlAction::Dash, Button::RightTrigger2) {
         raw.set(RawInput::DASH, true);
     }
-    if pad.is_pressed(Button::LeftTrigger) {
+    if pad_action_pressed(pad, controls, ControlAction::KairosCancel, Button::LeftTrigger) {
         raw.set(RawInput::KAIROS_CANCEL, true);
     }
-    if pad.is_pressed(Button::LeftTrigger2) {
+    if pad_action_pressed(pad, controls, ControlAction::Guard, Button::LeftTrigger2) {
         raw.set(RawInput::GUARD, true);
     }
     if pad.is_pressed(Button::East) {
@@ -785,7 +899,6 @@ mod tests {
             router.drain_nav_actions(),
             vec![NavAction::Up, NavAction::Confirm, NavAction::Back]
         );
-        // Menu key presses must not linger in combat pressed_keys.
         assert_eq!(router.sample_inputs(), [RawInput::NONE, RawInput::NONE]);
     }
 
@@ -814,6 +927,43 @@ mod tests {
     }
 
     #[test]
+    fn debug_pro_and_frame_step_shortcuts_map_cleanly() {
+        let mut router = InputRouter::new();
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F3, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::ToggleDebugPro)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F5, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::ToggleFrameStepPause)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F6, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::FrameStepOne)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F7, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::CycleSlowMo)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F8, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::SaveState)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F9, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::LoadStateOrReturnTakeover)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F11, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::ToggleReplay)
+        );
+        assert_eq!(
+            router.handle_key_with_mode(KeyCode::F12, ElementState::Pressed, false, false),
+            Some(GlobalShortcut::CycleLocale)
+        );
+    }
+
+    #[test]
     fn hybrid_soft_lock_on_waits_for_mouse_idle_before_steering_yaw() {
         let pack = kairos_mod::BaseModPack::load_default().expect("mods/base");
         let cfg = pack.to_sim_config().expect("cfg");
@@ -826,7 +976,6 @@ mod tests {
         router.reset_camera_for_match(&state, 0);
         assert!(router.lock_on_active);
 
-        // Mouse applies a bounded ±40° soft offset in Soft Lock-on without fighting for >1.0s
         router.handle_mouse_motion(320.0, 0.0, &controls, true);
         let yaw_after_mouse = router.camera_yaw_deg();
         assert!(router.soft_yaw_offset_deg > 10.0 && router.soft_yaw_offset_deg <= 40.0);
@@ -838,7 +987,6 @@ mod tests {
             "soft mouse offset must hold steady while mouse_idle_secs <= 1.0s"
         );
 
-        // Once mouse stays idle past 1.0s, soft offset smoothly decays back toward opponent (0 deg)
         for _ in 0..90 {
             router.apply_lock_on_follow(&state, 0, 1.0 / 60.0);
         }
@@ -854,11 +1002,16 @@ mod tests {
         assert_eq!(menu_nav_from_gamepad(Button::South), Some(NavAction::Confirm));
         assert_eq!(menu_nav_from_gamepad(Button::East), Some(NavAction::Back));
         assert_eq!(menu_nav_from_gamepad(Button::DPadLeft), Some(NavAction::Left));
+        assert_eq!(name_to_gamepad_button("RightTrigger2"), Some(Button::RightTrigger2));
+        assert_eq!(gamepad_button_to_name(Button::West), Some("West"));
         assert_eq!(quantize_axis(0.2), 0);
         assert_eq!(quantize_axis(0.6), 1);
         assert_eq!(quantize_axis(-0.7), -1);
         assert_eq!(quantize_yaw_step(0.0), 0);
         assert_eq!(quantize_yaw_step(90.0), 8);
+
+        let mut router = InputRouter::new();
+        router.trigger_rumble(0.8, 120);
     }
 
     #[test]

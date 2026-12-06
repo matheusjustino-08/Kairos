@@ -586,3 +586,37 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - Ter `Baixar Windows (.zip)` e `Baixar Linux (.tar.gz)` diretamente no Hero e na barra de navegação elimina a fricção de o jogador precisar ir até a seção final `#infrastructure` para achar os pacotes portáteis com o `kairos-launcher`.
 - Manter `.gitattributes` garantindo `eol=lf` em `*.sh` previne regressões futuras de permissão/shebang vindas de commits feitos no Windows.
+
+---
+
+## [2026-12-03] — Prompt 17: MEGA MASTER PLAN (Fechamento Comercial)
+
+### 1. O que foi feito
+
+1. **CP1 — Design System Único:** criado `design/tokens.json` (paleta, tipografia, chanfros, espaçamentos, curvas e links), consumido por `crates/kairos-app/src/ui_theme.rs` (`design_tokens()`, `discord_url()`), `site/src/lib/designTokens.ts` e `launcher/src/tokens.ts`.
+2. **CP2 — Site Comercial (`site/`):** novos `SiteHeader.tsx`, `SiteFooter.tsx`, `DownloadClient.tsx` (detecção de SO via `navigator.userAgent`, aviso SmartScreen), `EngineClient.tsx`, rotas `/download`, `/engine` e `/[locale]/*`; `KairosLandingClient.tsx`, `ModHubClient.tsx` e `ModDetailClient.tsx` reformulados (versionamento, dependências, envio de mod, Reportar/DMCA, Discord).
+3. **CP3 — Conta Unificada:** `deploy/supabase/schema.sql`; `site/src/lib/supabaseAuth.ts` + `AuthModal.tsx`; Launcher com Email/Senha/Recuperação/Google OAuth (via `VITE_SUPABASE_*`) e Convidado em 1 clique; `launch_game` do Tauri agora repassa `--user`, lido em `crates/kairos-app/src/main.rs`.
+4. **CP4 — Conteúdo:** lutadores `tetsuo` e `vex` (modelos KayKit CC0, `baked_motion.bin`, golpes e locales), arenas `octagon_dojo`, `sky_platform`, `grand_hall`, presets de `MatchRules` e `RulesPreset` na seleção; `crates/kairos-app/src/tutorial.rs` (5 lições com avanço automático); Replay Theater com formato `KRP2` em `crates/kairos-net/src/replay.rs` (metadados, `round_start_frames`, leitura retrocompatível de `KREP` v1) e salvamento automático em `MatchOver` (`crates/kairos-app/src/mode.rs`).
+5. **CP5 — Gamepad, Debug Pro & Crash:** `input_router.rs` (captura/remapeamento de botão, `trigger_rumble` via `gilrs`), `settings.rs` (`rumble_enabled`, `gamepad_bindings`), `training.rs` (Debug Pro `F3`, linha do tempo de 60f, fita de 15 inputs, `F5`–`F9`), `main.rs` (frame-step, câmera lenta, velocidade de replay, vibração em `AttackHit >= 90`, `PerfectParry`, `GuardBroken`, `RoundKo`) e `crash.rs` (`logs/crash.log`).
+6. **CP6 — Online Competitivo:** `kairos-signal` com salas públicas, Quick Play por hash BLAKE3, W.O. por desconexão e ELO; `net_ui.rs` com Ping/Rollback/Estabilidade e confirmação acima de `HIGH_PING_THRESHOLD_MS = 140`.
+7. **CP7 — Mod Studio:** aba `MOD STUDIO` em `launcher/src/main.ts` + backend `studio_create_and_export_mod` em `launcher/src-tauri/src/lib.rs` (gera lutador/arena/regras, copia `.glb`/SFX/BGM opcionais, roda `validate_mod_dir` e grava `exports/<mod_id>.kpack`).
+8. **CP8 — Validação, catálogo e docs:** `site/public/mods-index.json` atualizado para o pacote base `1.1.0`; locales do jogo (`locales/{en,pt-BR,es}.toml`) com todas as chaves novas e atalhos atualizados; `README.md`, `docs/ROADMAP.md` (Fase 5) e `docs/DEPLOY_FREE_GUIDE.md` (seções 5 e 6) atualizados.
+
+### 2. Resultados medidos
+
+- **`validate-mod -- mods/base --json`:** `"logic_blake3": "9b42521e78a3ce81ba2d3e09edcf4e7bb42dc07c6d379b65c65c3f47bd15a503"`, `"package_blake3": "fa02c84eeb89f5250a215cc77d16eb87e1e52477a899d2455d8b8847717933d0"`, `"logic_file_count": 41`, `"cosmetic_file_count": 49`, `"max_glb_triangles": 6952`, `"valid": true`.
+- **Gate 1 — `cargo test -j 2 --workspace`:** código `0`, zero warnings, **140 testes passaram, 0 falharam** (kairos-app lib 32, ggrs_synctest 2, input_gameplay 9, part1_game_feel_gate 7, wasm_rollback 1, kairos-math 9, kairos-mod 23, import_fighter 2, kairos-net 10, spectator_loopback 1, webrtc_loopback 2, kairos-render 13, kairos-signal 4, kairos-sim 25).
+- **Gate 2 — determinismo (2× `--headless-check 1200 --fuzz --seed 424242 --lang pt-BR`):** as duas execuções imprimiram `KAIROS SyncTest OK: frames=1200, check_distance=4, rollbacks=1195, unique_events=136, blake3=7aff7f98fa9f1c97f1d873955b992f7b02939c8894cd97c89e8240cc8ee14052` (hash idêntico).
+- **Gate 3 — higiene:** `git grep` de `f32|f64|std::time|HashMap|HashSet` em `kairos-math/src` e `kairos-sim/src` retornou apenas 2 linhas, ambas comentários de documentação `//!` que declaram a proibição (`kairos-math/src/lib.rs` e `kairos-sim/src/lib.rs`); filtrando comentários, **0 ocorrências em código**. Busca por nomes de engines concorrentes fora deste log: **0 ocorrências** (tracked e untracked).
+- **Gate 4 — site:** `npm --prefix site run typecheck` e `npm --prefix site run build` com código `0`; `Generating static pages using 11 workers (34/34)`.
+- **Gate 5 — launcher:** `npm --prefix launcher run build` (`tsc --noEmit && vite build`) com código `0`; `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml` com código `0`, **3 testes passaram** (incluindo `studio_exports_valid_fighter_and_rules_kpacks_with_blake3`), zero warnings.
+
+### 3. Opinião técnica honesta
+
+- **Serviços externos não testados ao vivo:** Supabase Auth, Google OAuth e as novas rotas de Quick Play/salas públicas/ELO do `kairos-signal` estão integrados e cobertos por testes locais, mas não foram exercitados contra os serviços reais. O Render só recebe as rotas novas após **Manual sync** do Blueprint.
+- **Conteúdo:** Tetsuo e Vex reutilizam modelos KayKit CC0; a identidade vem dos stats, frame data e golpes, não de malhas exclusivas.
+- **Gamepad/vibração:** validados apenas pelos testes de mapeamento; falta teste em hardware real (Xbox/PS/Arcade Stick) para calibrar a intensidade.
+- **Replay Theater:** os overlays de debug reaproveitam as flags do modo Treino (`training.debug_flags`); funciona, mas acopla os dois modos.
+- **Mod Studio:** usa `f64` apenas para formatar o raio da arena dentro do launcher. Fica fora da simulação e não afeta o determinismo, mas o TOML gerado ainda passa pelo `validate_mod_dir` como única barreira.
+- **Ping no lobby:** o valor exibido é uma estimativa informada pelo host, não uma medição RTT do cliente.
+- **Dívida estrutural:** `crates/kairos-app/src/main.rs` e `ui_screens.rs` continuam crescendo; devem ser divididos (ex: loop de simulação, render/egui e tratamento de eventos em módulos separados) antes da próxima fase.

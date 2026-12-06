@@ -4,6 +4,8 @@ attachments = ["Rogue_Cape", "Knife", "Knife_Offhand"]
 
 [aliases]
 Idle = "idle"
+Interact = "intro"
+Cheer = "victory"
 Running_A = "run"
 Jump_Idle = "jump"
 Dodge_Forward = "dash"

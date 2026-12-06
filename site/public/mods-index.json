@@ -1,30 +1,32 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-01T00:00:00Z",
+  "generatedAt": "2026-12-03T00:00:00Z",
   "storageMode": "cloudflare-r2-compatible-ssg",
   "mods": [
     {
       "id": "base",
       "slug": "base",
-      "name": "KAIROS Core Pack (Kuro, Kaze & Octagon Dojo)",
-      "version": "1.0.0",
+      "name": "KAIROS Core Pack (Kuro, Kaze, Tetsuo, Vex & 3 Arenas)",
+      "version": "1.1.0",
+      "previousVersion": "1.0.0",
+      "dependencies": [],
       "modApi": 1,
       "category": "modpack",
       "modType": "logic",
       "author": "KAIROS Official",
-      "blake3LogicHash": "5b72079cb892f7ac8cee9d4d4d4a83f9827f9bf3752acb5ba985ba5856ff2436",
-      "packageBlake3Hash": "44a81a7955e0af13cdf1d5dc5b5c3718b4b2d683a080cfc7b860f30f54da5a05",
+      "blake3LogicHash": "9b42521e78a3ce81ba2d3e09edcf4e7bb42dc07c6d379b65c65c3f47bd15a503",
+      "packageBlake3Hash": "fa02c84eeb89f5250a215cc77d16eb87e1e52477a899d2455d8b8847717933d0",
       "maxGlbTriangles": 6952,
       "sizeLabel": "11.1 MB",
       "downloadUrl": "https://github.com/matheusjustino-08/Kairos/tree/main/mods/base",
-      "r2Key": "mods/base-1.0.0.kpack",
+      "r2Key": "mods/base-1.1.0.kpack",
       "launcherUri": "kairos://mod/base",
       "summary": {
-        "en": "Official deterministic baseline: Kuro (zoner knight), Kaze (rushdown rogue), Octagon Dojo arena, trigger tables, baked 60Hz root motion, and trilingual locales.",
-        "pt-BR": "Pacote base determinístico oficial: Kuro (zoner), Kaze (rushdown), Arena Octagon Dojo, tabelas de gatilhos, root motion a 60Hz e traduções.",
-        "es": "Paquete base determinista oficial: Kuro (zoner), Kaze (rushdown), Arena Octagon Dojo, tablas de disparadores, root motion a 60Hz y traducciones."
+        "en": "Official deterministic baseline: 4 fighters (Kuro, Kaze, Tetsuo, Vex), 3 arenas (Octagon Dojo, Sky Platform, Grand Hall), trigger tables, baked 60Hz root motion, and trilingual locales.",
+        "pt-BR": "Pacote base determinístico oficial: 4 lutadores (Kuro, Kaze, Tetsuo, Vex), 3 arenas (Octagon Dojo, Sky Platform, Grand Hall), tabelas de gatilhos, root motion a 60Hz e traduções.",
+        "es": "Paquete base determinista oficial: 4 luchadores (Kuro, Kaze, Tetsuo, Vex), 3 arenas (Octagon Dojo, Sky Platform, Grand Hall), tablas de disparadores, root motion a 60Hz y traducciones."
       },
-      "tags": ["base", "deterministic", "kuro", "kaze", "octagon-dojo"]
+      "tags": ["base", "deterministic", "kuro", "kaze", "tetsuo", "vex", "octagon-dojo", "arenas"]
     },
     {
       "id": "template_fighter",

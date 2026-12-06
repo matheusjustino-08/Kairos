@@ -1,0 +1,28 @@
+[fighter]
+name = "Vex"
+title = "O Tecelão Astral"
+bio = "Zoner aéreo com longo alcance de cajado, mobilidade superior no ar e disparos astrais velozes para ditar o espaço da arena."
+
+[moves.jab]
+name = "Estocada Arcana"
+description = "Ataque rápido de longo alcance para conter avanços do oponente."
+
+[moves.arc_sweep]
+name = "Varredura Astral"
+description = "Arco amplo de energia que controla a média distância."
+
+[moves.void_lance]
+name = "Lança do Vazio"
+description = "Estocada perfurante de grande alcance especializada em quebrar a guarda."
+
+[moves.astral_bolt]
+name = "Raio Astral"
+description = "Projétil veloz utilizável tanto no chão quanto no ar."
+
+[moves.blink_thrust]
+name = "Estocada Relâmpago"
+description = "Investida ágil durante o Snap-Step para punir golpes no vazio."
+
+[moves.sky_barrage]
+name = "Rajada Celeste"
+description = "Disparo aéreo arcano que mantém controle espacial durante saltos."

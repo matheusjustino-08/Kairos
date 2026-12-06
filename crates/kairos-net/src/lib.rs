@@ -16,8 +16,9 @@ pub use handshake::{
 };
 pub use ice::{DEFAULT_SIGNALING_URL, DEFAULT_STUN_URLS, NetworkIceConfig};
 pub use lobby::{
-    ArcadeLobbySnapshot, LobbyClientMsg, LobbyMemberInfo, LobbyServerMsg, RequiredModDescriptor,
-    SpectatorFrameBatch, find_missing_required_mods,
+    ArcadeLobbySnapshot, LeaderboardEntry, LobbyClientMsg, LobbyMemberInfo, LobbyServerMsg,
+    MatchRecord, PublicLobbySummary, QuickPlayJoinRequest, QuickPlayTicketResponse,
+    ReportMatchRequest, RequiredModDescriptor, SpectatorFrameBatch, find_missing_required_mods,
 };
 pub use p2p::{
     DesyncNotice, KairosOnlineGgrsConfig, NetMetrics, OnlinePhase, OnlineSessionManager,

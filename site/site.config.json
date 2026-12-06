@@ -4,6 +4,13 @@
   "releasesUrl": "https://github.com/matheusjustino-08/Kairos/releases",
   "windowsDownloadUrl": "https://github.com/matheusjustino-08/Kairos/releases/latest/download/kairos-v1.0-windows.zip",
   "linuxDownloadUrl": "https://github.com/matheusjustino-08/Kairos/releases/latest/download/kairos-v1.0-linux.tar.gz",
+  "launcherWindowsUrl": "https://github.com/matheusjustino-08/Kairos/releases/latest/download/KAIROS-Launcher-Windows.zip",
+  "launcherLinuxUrl": "https://github.com/matheusjustino-08/Kairos/releases/latest/download/KAIROS-Launcher-Linux.tar.gz",
+  "itchUrl": "https://kairos-arena.itch.io/kairos",
+  "kofiUrl": "https://ko-fi.com/kairosarena",
+  "githubSponsorsUrl": "https://github.com/sponsors/matheusjustino-08",
+  "discordUrl": "https://discord.gg/kairos-arena",
+  "signalingHttpUrl": "https://kairos-signal.onrender.com",
   "issuesUrl": "https://github.com/matheusjustino-08/Kairos/issues",
   "deployGuideUrl": "https://github.com/matheusjustino-08/Kairos/blob/main/docs/DEPLOY_FREE_GUIDE.md"
 }

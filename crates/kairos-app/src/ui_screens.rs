@@ -3,6 +3,7 @@ use kairos_mod::{BaseModPack, TriggerButton, TriggerContext};
 use kairos_render::camera::CameraMode;
 use kairos_sim::{CpuDifficulty, GameState, SimEvent, SimEventKind};
 
+use crate::fighter_select::RulesPreset;
 use crate::i18n::{I18n, Locale};
 use crate::input_router::NavAction;
 use crate::mode::SessionMode;
@@ -11,8 +12,8 @@ use crate::tournament::{BracketSize, ParticipantControl, TournamentState};
 use crate::ui_theme::{
     BG_PANEL, BG_PANEL_ELEVATED, BG_VOID, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
     P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, SIGNAL_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED,
-    TEXT_PRIMARY, approach_exp, color_from_rgb, ease_out_expo, font_body, font_display, font_mono,
-    with_alpha,
+    TEXT_PRIMARY, approach_exp, color_from_rgb, discord_url, ease_out_expo, font_body,
+    font_display, font_mono, with_alpha,
 };
 use crate::ui_widgets::{
     draw_chamfered_rect, draw_fighter_emblem, draw_footer_hints, draw_health_bar,
@@ -25,6 +26,7 @@ pub enum PendingLaunchMode {
     CpuVersus,
     CpuVsCpu,
     LocalVersus,
+    Tutorial,
     Training,
 }
 
@@ -68,6 +70,8 @@ pub enum UiScreenAction {
     EnterMatch {
         p1_id: String,
         p2_id: String,
+        arena_id: String,
+        rules_preset: RulesPreset,
         launch_mode: PendingLaunchMode,
         cpu_difficulty: CpuDifficulty,
     },
@@ -211,7 +215,11 @@ pub struct UiFlowState {
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
     pub char_select_cam_yaw: f32,
-    pub main_hover_anim: [f32; 10],
+    pub main_hover_anim: [f32; 11],
+    pub arena_idx: usize,
+    pub rules_preset: RulesPreset,
+    pub awaiting_gamepad_rebind: Option<ControlAction>,
+    pub user_tag: Option<String>,
     pub pause_hover_anim: [f32; 7],
     pub victory_hover_anim: [f32; 3],
     pub victory_active: bool,
@@ -246,7 +254,11 @@ impl Default for UiFlowState {
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
             char_select_cam_yaw: 1.24,
-            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            arena_idx: 0,
+            rules_preset: RulesPreset::Standard,
+            awaiting_gamepad_rebind: None,
+            user_tag: None,
             pause_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             victory_hover_anim: [1.0, 0.0, 0.0],
             victory_active: false,
@@ -310,6 +322,23 @@ impl UiFlowState {
                 ..
             }
         )
+    }
+
+    pub fn is_awaiting_gamepad_rebind(&self) -> bool {
+        self.awaiting_gamepad_rebind.is_some()
+    }
+
+    pub fn apply_captured_gamepad_binding(
+        &mut self,
+        button_name: String,
+        controls: &mut ControlsConfig,
+    ) -> bool {
+        if let Some(action) = self.awaiting_gamepad_rebind.take() {
+            controls.set_gamepad_binding(action, button_name);
+            self.pending_actions.push(UiScreenAction::SaveControls);
+            return true;
+        }
+        false
     }
 
     pub fn apply_captured_binding(
@@ -468,7 +497,7 @@ impl UiFlowState {
             }
         }
 
-        for i in 0..10 {
+        for i in 0..11 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 18.0, dt);
 
@@ -533,8 +562,8 @@ impl UiFlowState {
 
         match &mut self.screen {
             AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 9) % 10,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 10,
+                NavAction::Up => self.main_cursor = (self.main_cursor + 10) % 11,
+                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 11,
                 NavAction::Confirm => {
                     self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
                 }
@@ -743,6 +772,13 @@ impl UiFlowState {
                     } else {
                         let sel_p1 = fighter_ids[*p1_idx].to_owned();
                         let sel_p2 = fighter_ids[*p2_idx].to_owned();
+                        let arena_ids = pack.arena_ids();
+                        let arena_id = arena_ids
+                            .get(self.arena_idx % arena_ids.len().max(1))
+                            .copied()
+                            .unwrap_or("octagon_dojo")
+                            .to_owned();
+                        let rules_preset = self.rules_preset;
                         let launch_mode = self.launch_mode;
                         let cpu_difficulty = self.cpu_difficulty;
                         self.enter_screen(AppScreen::InMatch {
@@ -754,6 +790,8 @@ impl UiFlowState {
                         self.pending_actions.push(UiScreenAction::EnterMatch {
                             p1_id: sel_p1,
                             p2_id: sel_p2,
+                            arena_id,
+                            rules_preset,
                             launch_mode,
                             cpu_difficulty,
                         });
@@ -848,8 +886,30 @@ impl UiFlowState {
                 cursor: 0,
             }),
             3 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
-            4 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
-            5 => {
+            4 => {
+                self.enter_screen(AppScreen::InMatch {
+                    paused: false,
+                    show_move_list: false,
+                    move_list_player: 0,
+                    pause_cursor: 0,
+                });
+                let arena_ids = pack.arena_ids();
+                let arena_id = arena_ids
+                    .get(self.arena_idx % arena_ids.len().max(1))
+                    .copied()
+                    .unwrap_or("octagon_dojo")
+                    .to_owned();
+                self.pending_actions.push(UiScreenAction::EnterMatch {
+                    p1_id: current_p1.to_owned(),
+                    p2_id: current_p2.to_owned(),
+                    arena_id,
+                    rules_preset: RulesPreset::Standard,
+                    launch_mode: PendingLaunchMode::Tutorial,
+                    cpu_difficulty: CpuDifficulty::Easy,
+                });
+            }
+            5 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
+            6 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -858,7 +918,7 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
             }
-            6 => {
+            7 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -867,13 +927,16 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenReplays);
             }
-            7 => self.enter_screen(AppScreen::Settings {
-                return_to_match: false,
-                tab: 0,
-                row_cursor: 0,
-                awaiting_rebind: None,
-            }),
-            8 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            8 => {
+                self.awaiting_gamepad_rebind = None;
+                self.enter_screen(AppScreen::Settings {
+                    return_to_match: false,
+                    tab: 0,
+                    row_cursor: 0,
+                    awaiting_rebind: None,
+                });
+            }
+            9 => self.pending_actions.push(UiScreenAction::CycleLocale),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -1165,14 +1228,26 @@ impl UiFlowState {
                     ("lang", &lang.to_uppercase()),
                 ],
             );
-            let pad_txt = i18n.format(
-                locale,
-                "menu.controller_hint",
-                &[("count", &gamepad_count.to_string())],
-            );
+            let pad_txt = if let Some(ref user) = self.user_tag {
+                format!(
+                    "{} // {}",
+                    i18n.format(locale, "menu.user_badge", &[("user", user)]),
+                    i18n.format(
+                        locale,
+                        "menu.controller_hint",
+                        &[("count", &gamepad_count.to_string())],
+                    )
+                )
+            } else {
+                i18n.format(
+                    locale,
+                    "menu.controller_hint",
+                    &[("count", &gamepad_count.to_string())],
+                )
+            };
             let top_chip = Rect::from_min_size(
-                Pos2::new(screen.max.x - 360.0, screen.min.y + 28.0),
-                Vec2::new(324.0, 44.0),
+                Pos2::new(screen.max.x - 380.0, screen.min.y + 28.0),
+                Vec2::new(344.0, 44.0),
             );
             draw_chamfered_rect(
                 painter,
@@ -1196,11 +1271,29 @@ impl UiFlowState {
                 TEXT_MUTED,
             );
 
-            let items: [(&str, Option<String>, &str, Color32); 10] = [
+            // Official Discord badge directly below telemetry chip
+            let discord_rect = Rect::from_min_size(
+                Pos2::new(top_chip.max.x - 168.0, top_chip.max.y + 8.0),
+                Vec2::new(168.0, 26.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(discord_rect), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.hyperlink_to(
+                        egui::RichText::new(i18n.get(locale, "menu.discord"))
+                            .monospace()
+                            .size(10.5)
+                            .color(STAMINA_CYAN),
+                        discord_url(),
+                    );
+                });
+            });
+
+            let items: [(&str, Option<String>, &str, Color32); 11] = [
                 (i18n.get(locale, "menu.play_cpu"), None, "menu.desc_0", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.watch_cpu"), None, "menu.desc_1", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.tournament"), None, "menu.desc_2", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.play_local"), None, "menu.desc_3", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.tutorial"), None, "menu.desc_tutorial", STAMINA_CYAN),
                 (i18n.get(locale, "menu.training_mode"), None, "menu.desc_4", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.online_p2p"), None, "menu.desc_5", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.replays"), None, "menu.desc_6", SIGNAL_ACCENT),
@@ -1215,14 +1308,14 @@ impl UiFlowState {
             ];
 
             let btn_w = 340.0_f32.min(screen.width() * 0.34);
-            let btn_h = 34.0;
-            let start_y = (screen.min.y + 160.0).min(screen.center().y - 190.0);
+            let btn_h = 31.0;
+            let start_y = (screen.min.y + 148.0).min(screen.center().y - 196.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
             for (i, (label, sub, _, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 4.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 3.0)),
                     Vec2::new(btn_w, btn_h),
                 );
                 let (clicked, hovered) = draw_poster_nav_item(
@@ -1252,7 +1345,7 @@ impl UiFlowState {
             }
 
             // Bottom-right Mode Dossier Card: concise live telemetry & description for focused mode
-            let active_idx = self.main_cursor.min(9);
+            let active_idx = self.main_cursor.min(10);
             let (mode_title, _, desc_key, mode_acc) = &items[active_idx];
             let dossier_w = 388.0_f32.min(screen.width() * 0.42);
             let dossier_h = 116.0;
@@ -1355,6 +1448,12 @@ impl UiFlowState {
         let mut trigger_enter_match = false;
         let mut go_back = false;
 
+        let arena_ids: Vec<String> = pack.arena_ids().into_iter().map(str::to_owned).collect();
+        let arena_id_selected = arena_ids
+            .get(self.arena_idx % arena_ids.len().max(1))
+            .cloned()
+            .unwrap_or_else(|| "octagon_dojo".to_owned());
+
         fullscreen_overlay_area("kairos_char_select", egui::Order::Middle).show(ctx, |ui| {
             ui.set_clip_rect(screen);
             let painter = ui.painter();
@@ -1377,7 +1476,12 @@ impl UiFlowState {
             let stage_txt = i18n.format(
                 locale,
                 "char_select.stage_label",
-                &[("arena", &pack.arena_display_name(lang).to_uppercase())],
+                &[(
+                    "arena",
+                    &pack
+                        .arena_display_name_for(&arena_id_selected, lang)
+                        .to_uppercase(),
+                )],
             );
             painter.text(
                 Pos2::new(screen.max.x - 32.0, top_bar.center().y),
@@ -1686,6 +1790,51 @@ impl UiFlowState {
                 }
             }
 
+            // Center-bottom Arena + Rules selectors
+            let mid_box_w = 270.0_f32.min((screen.width() - card_w * 2.0 - 40.0).max(210.0));
+            let arena_row_rect = Rect::from_center_size(
+                Pos2::new(center_x, screen.max.y - 256.0),
+                Vec2::new(mid_box_w, 34.0),
+            );
+            let arena_delta = draw_stepper_row(
+                ui,
+                "cs_arena_pick",
+                arena_row_rect,
+                i18n.get(locale, "char_select.arena_label"),
+                pack.arena_display_name_for(&arena_id_selected, lang),
+                false,
+                STAMINA_CYAN,
+            )
+            .0;
+            if arena_delta != 0 && !arena_ids.is_empty() {
+                if arena_delta > 0 {
+                    self.arena_idx = (self.arena_idx + 1) % arena_ids.len();
+                } else {
+                    self.arena_idx = (self.arena_idx + arena_ids.len() - 1) % arena_ids.len();
+                }
+                preview_dirty = true;
+            }
+
+            let rules_row_rect = Rect::from_center_size(
+                Pos2::new(center_x, screen.max.y - 214.0),
+                Vec2::new(mid_box_w, 34.0),
+            );
+            let rules_delta = draw_stepper_row(
+                ui,
+                "cs_rules_pick",
+                rules_row_rect,
+                i18n.get(locale, "char_select.rules_label"),
+                i18n.get(locale, self.rules_preset.i18n_key()),
+                false,
+                GUARD_AMBER,
+            )
+            .0;
+            if rules_delta > 0 {
+                self.rules_preset = self.rules_preset.next();
+            } else if rules_delta < 0 {
+                self.rules_preset = self.rules_preset.prev();
+            }
+
             // Center-bottom Start Fight / Back CTA buttons
             let cta_w = 240.0_f32.min(screen.width() * 0.24);
             let cta_rect = Rect::from_center_size(
@@ -1753,6 +1902,7 @@ impl UiFlowState {
         if trigger_enter_match {
             let launch_mode = self.launch_mode;
             let cpu_difficulty = self.cpu_difficulty;
+            let rules_preset = self.rules_preset;
             self.enter_screen(AppScreen::InMatch {
                 paused: false,
                 show_move_list: false,
@@ -1762,6 +1912,8 @@ impl UiFlowState {
             self.pending_actions.push(UiScreenAction::EnterMatch {
                 p1_id: fighter_ids[p1_idx].clone(),
                 p2_id: fighter_ids[p2_idx].clone(),
+                arena_id: arena_id_selected.clone(),
+                rules_preset,
                 launch_mode,
                 cpu_difficulty,
             });
@@ -3704,9 +3856,33 @@ impl UiFlowState {
                         controls_dirty = true;
                     }
 
+                    let (rt, rh) = draw_toggle_row(
+                        ui,
+                        "sc_rumble",
+                        Rect::from_min_size(
+                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top + 40.0),
+                            Vec2::new(half_w, top_h),
+                        ),
+                        i18n.get(locale, "controls.rumble"),
+                        controls.rumble_enabled,
+                        on_lbl,
+                        off_lbl,
+                        false,
+                        STAMINA_CYAN,
+                    );
+                    if rh {
+                        row_cursor = 1;
+                    }
+                    if rt {
+                        controls.rumble_enabled = !controls.rumble_enabled;
+                        controls_dirty = true;
+                    }
+
                     let bind_top = body_top + 82.0;
                     let bind_h = 30.0;
                     let bind_step = 34.0;
+                    let kbm_w = (half_w - 88.0).max(160.0);
+                    let pad_w = 82.0;
                     for (idx, act) in ControlAction::ALL.iter().enumerate() {
                         let col = idx % 2;
                         let row = idx / 2;
@@ -3724,7 +3900,7 @@ impl UiFlowState {
                         let (c, h) = draw_keybind_row(
                             ui,
                             &format!("sc_bind_{idx}"),
-                            Rect::from_min_size(Pos2::new(x, y), Vec2::new(half_w, bind_h)),
+                            Rect::from_min_size(Pos2::new(x, y), Vec2::new(kbm_w, bind_h)),
                             i18n.get(locale, act.i18n_key()),
                             &lbl,
                             is_await,
@@ -3735,7 +3911,57 @@ impl UiFlowState {
                             row_cursor = idx + 2;
                         }
                         if c {
+                            self.awaiting_gamepad_rebind = None;
                             awaiting_rebind = Some(*act);
+                        }
+
+                        // Gamepad rebind button directly alongside each action
+                        let gp_rect = Rect::from_min_size(
+                            Pos2::new(x + kbm_w + 6.0, y),
+                            Vec2::new(pad_w, bind_h),
+                        );
+                        let is_gp_await = self.awaiting_gamepad_rebind == Some(*act);
+                        let gp_lbl = if is_gp_await {
+                            i18n.get(locale, "controls.press_gamepad").to_owned()
+                        } else {
+                            controls
+                                .gamepad_binding_for(*act)
+                                .unwrap_or("-")
+                                .to_owned()
+                        };
+                        let gp_resp = ui.interact(
+                            gp_rect,
+                            ui.make_persistent_id(format!("sc_gp_bind_{idx}")),
+                            Sense::click(),
+                        );
+                        draw_chamfered_rect(
+                            ui.painter(),
+                            gp_rect,
+                            4.0,
+                            if is_gp_await {
+                                with_alpha(STAMINA_CYAN, 40)
+                            } else {
+                                BG_PANEL_ELEVATED
+                            },
+                            Stroke::new(
+                                1.0,
+                                if is_gp_await || gp_resp.hovered() {
+                                    STAMINA_CYAN
+                                } else {
+                                    HAIRLINE
+                                },
+                            ),
+                        );
+                        ui.painter().text(
+                            gp_rect.center(),
+                            Align2::CENTER_CENTER,
+                            gp_lbl,
+                            font_mono(9.5),
+                            if is_gp_await { STAMINA_CYAN } else { TEXT_PRIMARY },
+                        );
+                        if gp_resp.clicked() {
+                            awaiting_rebind = None;
+                            self.awaiting_gamepad_rebind = Some(*act);
                         }
                     }
                 }

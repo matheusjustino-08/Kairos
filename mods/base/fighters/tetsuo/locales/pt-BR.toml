@@ -1,0 +1,28 @@
+[fighter]
+name = "Tetsuo"
+title = "O Colosso de Ferro"
+bio = "Grappler pesado de curto alcance com HP elevado, postura fortificada e golpes de machado devastadores para quebrar qualquer defesa."
+
+[moves.jab]
+name = "Talho de Ferro"
+description = "Golpe próximo de alto impacto que encadeia para Corte Titânico ou Quebra-Terra."
+
+[moves.titan_cleave]
+name = "Corte Titânico"
+description = "Corte amplo de machado com forte hitstop e janela de dash-cancel."
+
+[moves.earth_shatter]
+name = "Quebra-Terra"
+description = "Impacto esmagador de duas mãos projetado para estilhaçar a guarda do oponente."
+
+[moves.bull_charge]
+name = "Investida Touro"
+description = "Avanço explosivo executado direto a partir do Snap-Step."
+
+[moves.seismic_shock]
+name = "Onda Sísmica"
+description = "Projétil terrestre de curto alcance para punir aproximações apressadas."
+
+[moves.meteor_drop]
+name = "Queda Meteórica"
+description = "Golpe aéreo pesado com grande cobertura abaixo do lutador."

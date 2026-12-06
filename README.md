@@ -26,17 +26,21 @@
 | `kairos-render` | `wgpu` GPU skinning (`alpha` visual interp), procedural Swiss-Brutalist 3D Arena + contact shadows, Cel-Shading + Toon outlines, damped duel/broadcast camera + anti-cross-up | `wgpu`, `glam`, `bytemuck` |
 | `kairos-signal` | WebSocket signaling server (`axum`) for 6-char P2P rooms + 8–16 player **Arcade Lobbies** (*Winner-Stays*, Spectator streams) & ICE/TURN discovery | `axum`, `tokio` |
 | `kairos-net` | `matchbox_socket` WebRTC (`STUN`/`TURN` `coturn`) + `ggrs` P2P rollback, Arcade Lobby state, deterministic `SpectatorSession`, BLAKE3 mod handshake, `.krep` Takeover | `ggrs`, `matchbox_socket`, `postcard` |
-| `kairos-app` | `winit` desktop host (`--profile`, `--uri`), Swiss-Brutalist UI/HUD, 13 procedural SFX (`cpal`), KBM + Gamepad, Missing-Mods auto-download modal, Editor `F1`, Training `F2`, Replay `F3`, Lobby `F4`, Broadcast Spectator (`1`/`2`/`3`/`Esc`) | `winit`, `egui`, `gilrs`, `cpal` |
-| `kairos-launcher` | Standalone **Tauri v2** Swiss-Brutalist Launcher (`launcher/`): Modpack Profiles + live BLAKE3, PLAY, `import-fighter`, Mod Hub browser, `kairos://` dispatcher, `latest.json` updater | `tauri 2`, TypeScript, Vite |
+| `kairos-app` | `winit` desktop host (`--profile`, `--uri`, `--user`), Swiss-Brutalist UI/HUD, Tutorial, `logs/crash.log` panic hook, KBM + Gamepad (remap + rumble), Missing-Mods auto-download modal, Editor `F1`, Training `F2`, Debug Pro `F3`, Lobby `F4`, Replay Theater `F11`, Broadcast Spectator (`1`/`2`/`3`/`Esc`) | `winit`, `egui`, `gilrs`, `cpal` |
+| `kairos-launcher` | Standalone **Tauri v2** Swiss-Brutalist Launcher (`launcher/`): Unified Account (Email/Password + Google OAuth hook + Guest), **Mod Studio** (`.kpack` export with BLAKE3), Modpack Profiles + live BLAKE3, PLAY, `import-fighter`, Mod Hub browser, `kairos://` dispatcher, `latest.json` updater | `tauri 2`, TypeScript, Vite |
 
 ---
 
 ## Official Core Pack (`/mods/base/`)
 
-Two balanced archetypes ship in [`mods/base/`](mods/base) using real CC0 3D humanoid models & 24 mapped animations ([`mods/base/CREDITS.md`](mods/base/CREDITS.md)) alongside [`mods/template/`](mods/template):
+Four balanced archetypes and three arenas ship in [`mods/base/`](mods/base) using real CC0 3D humanoid models & 24 mapped animations ([`mods/base/CREDITS.md`](mods/base/CREDITS.md)) alongside [`mods/template/`](mods/template):
 
 - **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Armored tactical fighter (`Knight.glb`) with ranged kinetic blasts (`energy_blast`), solid guard integrity, and clean dash-cancels.
 - **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Dual-knife close-range specialist (`Rogue_Hooded.glb`) built around 5-frame starters, high-momentum dash chains, dive kicks, and upward combo launchers.
+- **Tetsuo** (`grappler`) — Heavy close-range bruiser with high HP and posture, slow but devastating short-range strikes.
+- **Vex** (`zoner` / aerial) — Space-control specialist with superior air mobility.
+- **Arenas:** Octagon Dojo, Sky Platform, and Grand Hall (selectable on the character screen), plus Arena Mods and custom `rules.toml` presets (**1-Hit KO**, **Low Gravity**, **Infinite Kairos**).
+- **New in Prompt 17:** 2-minute interactive **Tutorial** (5 auto-advancing lessons), **Replay Theater** (`.krep` KRP2 auto-saved to `replays/`, pause/step/speed, round jump, debug overlays), Gamepad remap + rumble toggle, `logs/crash.log` crash reporting, Launcher **Mod Studio**, and `--user <name>` passed from the Launcher account/guest.
 - **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Watch Mode (`CPU vs CPU`)** with Broadcast/Shoulder camera switching (`1`/`2`/`3`), **Tournament Mode (`4` or `8` fighters)** single-elimination brackets mixing Human & CPU slots, **Local Versus** Best-of-3, **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P & 16p Arcade** (`F4`), and **Replays** (`F3`).
 - **Official Mod Examples Included (`mods/` & `.kpack` downloads):** [`mods/template/`](mods/template), [`mods/examples/soundtrack_example/`](mods/examples/soundtrack_example), and [`mods/examples/vfx_sfx_example/`](mods/examples/vfx_sfx_example) — also available as packed `.kpack` files in `site/public/downloads/examples/`.
 - **Zero-Cost (`R$ 0`) Deploy & Launch Playbook:** Step-by-step hosting automation for GitHub Pages / Cloudflare R2 / Render / Fly.io / GitHub Releases in [`docs/DEPLOY_FREE_GUIDE.md`](docs/DEPLOY_FREE_GUIDE.md) and [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md).
@@ -60,7 +64,7 @@ Two balanced archetypes ship in [`mods/base/`](mods/base) using real CC0 3D huma
 | Spectator Camera (`1` P1 / `2` P2 / `3` Broadcast) | `1` / `2` / `3` / `Esc` | — |
 | Pause / Menus | `Esc` | Start |
 
-Technical overlays (local / offline): `F1` In-Game Editor (moves, stats, 3D capsules, **Visuals & Shaders**), `F2` Training Mode, `F3` Replay Player & Takeover, `F4` Online P2P / Arcade Lobby, `F10` Fighter Select, `F12` Live Telemetry Overlay.
+Technical overlays (local / offline): `F1` Editor, `F2` Training, `F3` Debug Pro (hurt/hit/push boxes, 60f timeline, input history), `F4` Online (Quick Play, Public Lobbies, ELO), `F5` Freeze, `F6` Step 1f, `F7` Slow-Mo 1.0/0.5/0.25x, `F8`/`F9` Save/Load State, `F10` Fighters, `F11` Replay Theater, `F12` Language.
 
 ---
 

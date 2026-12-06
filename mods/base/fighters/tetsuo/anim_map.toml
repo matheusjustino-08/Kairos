@@ -1,0 +1,24 @@
+target_height = 1.88
+yaw_offset_deg = 90.0
+attachments = ["Barbarian_Hat", "Barbarian_Cape", "1H_Axe", "Barbarian_Round_Shield"]
+
+[aliases]
+Idle = "idle"
+Interact = "intro"
+Cheer = "victory"
+Running_A = "run"
+Jump_Idle = "jump"
+Dodge_Forward = "dash"
+Blocking = "guard"
+Dodge_Right = "dodge"
+Hit_A = "hitstun"
+Block_Hit = "blockstun"
+Death_A = "guard_break"
+1H_Melee_Attack_Chop = "jab"
+2H_Melee_Attack_Slice = "titan_cleave"
+2H_Melee_Attack_Chop = "earth_shatter"
+1H_Melee_Attack_Slice_Diagonal = "bull_charge"
+Unarmed_Melee_Attack_Punch_B = "seismic_shock"
+Jump_Full_Short = "meteor_drop"
+Throw = "wind_kunai"
+Spellcast_Shoot = "energy_blast"

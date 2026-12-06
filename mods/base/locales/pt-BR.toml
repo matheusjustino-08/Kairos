@@ -1,6 +1,6 @@
 [mod]
 name = "Pacote Base KAIROS"
-description = "Referência competitiva 3D Arena Fighter com 2 lutadores distintos (Kuro e Kaze), movimentação 360°, dashes, barra de guarda e projéteis."
+description = "Referência competitiva 3D Arena Fighter com 4 arquétipos distintos (Kuro, Kaze, Tetsuo e Vex), 3 arenas, movimentação 360°, dashes, barra de guarda e projéteis."
 
 [fighters.kuro]
 display_name = "Kuro"
@@ -11,16 +11,36 @@ description = "All-Rounder / Zoner equilibrado com disparos cinéticos de longo 
 [fighters.kaze]
 display_name = "Kaze"
 title = "O Vendaval Carmesim"
-bio = "Especialista em Rushdown veloz com startups de 5 frames, dash cancels rápidos, lançadores de combo e kunais ágiles."
-description = "Especialista em Rushdown veloz com startups de 5 frames, dash cancels rápidos, lançadores de combo e kunais ágiles."
+bio = "Especialista em Rushdown veloz com startups de 4 frames, dash cancels rápidos, lançadores de combo e kunais ágeis."
+description = "Especialista em Rushdown veloz com startups de 4 frames, dash cancels rápidos, lançadores de combo e kunais ágeis."
+
+[fighters.tetsuo]
+display_name = "Tetsuo"
+title = "O Colosso de Ferro"
+bio = "Grappler pesado de curto alcance com HP elevado, postura fortificada e golpes de machado devastadores para quebrar qualquer defesa."
+description = "Grappler pesado de curto alcance com HP elevado, postura fortificada e golpes de machado devastadores para quebrar qualquer defesa."
+
+[fighters.vex]
+display_name = "Vex"
+title = "O Tecelão Astral"
+bio = "Zoner aéreo com longo alcance de cajado, mobilidade superior no ar e disparos astrais velozes para ditar o espaço da arena."
+description = "Zoner aéreo com longo alcance de cajado, mobilidade superior no ar e disparos astrais velozes para ditar o espaço da arena."
 
 [arenas.octagon_dojo]
 name = "Dojo Octogonal"
-description = "Arena octogonal convexa com bordas de wall-splat."
+description = "Arena brutalista padrão octogonal com bordas de wall-splat."
+
+[arenas.sky_platform]
+name = "Plataforma Elevada"
+description = "Hexágono compacto suspenso com bordas de queda (ring-out)."
+
+[arenas.grand_hall]
+name = "Salão Amplo"
+description = "Coliseu amplo misturando paredes de impacto e quebra de barreira."
 
 [moves.jab]
 name = "Golpe de Arena"
-description = "Ataque corpo a corpo rápido cancelável em dash no acerto, com tracking limitado."
+description = "Ataque corpo a corpo rápido cancelável em dash alicerçado em tracking curto."
 
 [moves.cross_slash]
 name = "Corte Cruzado"
@@ -61,3 +81,43 @@ description = "Golpe de curta distância especializado em estilhaçar a guarda."
 [moves.wind_kunai]
 name = "Kunai do Vento"
 description = "Projétil rápido e econômico para encurtar distância."
+
+[moves.titan_cleave]
+name = "Corte Titânico"
+description = "Corte amplo de machado com forte hitstop e janela de dash-cancel."
+
+[moves.earth_shatter]
+name = "Quebra-Terra"
+description = "Impacto esmagador de duas mãos projetado para estilhaçar a guarda do oponente."
+
+[moves.bull_charge]
+name = "Investida Touro"
+description = "Avanço explosivo executado direto a partir do Snap-Step."
+
+[moves.seismic_shock]
+name = "Onda Sísmica"
+description = "Projétil terrestre de curto alcance para punir aproximações apressadas."
+
+[moves.meteor_drop]
+name = "Queda Meteórica"
+description = "Golpe aéreo pesado com grande cobertura abaixo do lutador."
+
+[moves.arc_sweep]
+name = "Varredura Astral"
+description = "Arco amplo de energia que controla a média distância."
+
+[moves.void_lance]
+name = "Lança do Vazio"
+description = "Estocada perfurante de grande alcance especializada em quebrar a guarda."
+
+[moves.astral_bolt]
+name = "Raio Astral"
+description = "Projétil veloz utilizável tanto no chão quanto no ar."
+
+[moves.blink_thrust]
+name = "Estocada Relâmpago"
+description = "Investida ágil durante o Snap-Step para punir golpes no vazio."
+
+[moves.sky_barrage]
+name = "Rajada Celeste"
+description = "Disparo aéreo arcano que mantém controle espacial durante saltos."
