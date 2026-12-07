@@ -24,3 +24,4 @@
 /.env.deploy.local
 /data/
 /release-assets/
+/deploy/workers/*/node_modules/
