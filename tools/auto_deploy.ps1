@@ -339,16 +339,27 @@ if ($null -eq $ghCmd) {
             & git add site/site.config.json design/tokens.json deploy/workers/mod-submit/wrangler.toml
             & git commit -m "chore(deploy): sync public production urls and worker bucket"
         }
-        $null = & git push origin main 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            & git -c http.sslBackend=openssl push origin main
-        }
-        if ($TRIGGER_SITE_DEPLOY) {
-            Write-Host "  -> Disparando workflow deploy-site.yml (GitHub Pages)..."
-            $null = & gh workflow run deploy-site.yml --repo $GITHUB_REPO 2>&1
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "  [OK] Build do Site (GitHub Pages) iniciado no GitHub Actions." -ForegroundColor Green
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & git push origin main 2>&1 | ForEach-Object { Write-Host "  $_" }
+            $pushExit = $LASTEXITCODE
+            if ($pushExit -ne 0) {
+                & git -c http.sslBackend=openssl push origin main 2>&1 | ForEach-Object { Write-Host "  $_" }
+                $pushExit = $LASTEXITCODE
             }
+            if ($pushExit -ne 0) {
+                throw "git push origin main falhou (exit $pushExit)"
+            }
+            if ($TRIGGER_SITE_DEPLOY) {
+                Write-Host "  -> Disparando workflow deploy-site.yml (GitHub Pages)..."
+                & gh workflow run deploy-site.yml --repo $GITHUB_REPO 2>&1 | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "  [OK] Build do Site (GitHub Pages) iniciado no GitHub Actions." -ForegroundColor Green
+                }
+            }
+        } finally {
+            $ErrorActionPreference = $prevEap
         }
         if (-not [string]::IsNullOrWhiteSpace($RELEASE_TAG)) {
             & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "publish_v1.ps1") -Tag $RELEASE_TAG

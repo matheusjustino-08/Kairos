@@ -817,3 +817,23 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Documentação 100% honesta e atualizada para o estado real sem cartão de crédito.
+
+---
+
+## [2026-12-07] — Substituição do Cloudflare R2 por Supabase Storage Sem Cartão + Correção de `git push` no PowerShell 5.1
+
+### 1. O que foi feito
+
+- Estendido [deploy/supabase/schema.sql](../deploy/supabase/schema.sql) e aplicado ao vivo no Supabase (`wfabxcflgwagkjafangg`) com as tabelas `public.mod_submissions` e `public.mod_reports` (com RLS para inserção anônima/autenticada e leitura apenas de aprovados) e criação do bucket público `kairos-mods` (`50 MB` por arquivo, `1 GB` gratuito sem necessidade de cartão de crédito).
+- Atualizados [site/src/components/ModHubClient.tsx](../site/src/components/ModHubClient.tsx) e os dicionários `en`/`pt-BR`/`es` em [site/src/locales/](../site/src/locales/types.ts) para permitir anexo e upload direto de `.kpack`/`.zip` para `storage/v1/object/kairos-mods/submissions/...`, gravação em `rest/v1/mod_submissions` e registro de denúncias em `rest/v1/mod_reports` com fallback preservado para GitHub Issue pré-preenchida.
+- Corrigido o tratamento de `stderr` do `git push origin main` e `gh workflow run` em [tools/auto_deploy.ps1](../tools/auto_deploy.ps1) sob `$ErrorActionPreference = "Stop"` no PowerShell 5.1, alternando para `$ErrorActionPreference = "Continue"` e checando `$LASTEXITCODE` (com fallback `-c http.sslBackend=openssl`).
+- Atualizado [docs/PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md) substituindo as notas de pendência do R2 pela operação ativa com Supabase Storage.
+
+### 2. Resultados medidos
+
+- **Supabase Management API & Endpoints REST/Storage:** SQL aplicado sem erros; `GET /storage/v1/bucket/kairos-mods` (`200`), `GET /rest/v1/mod_submissions?select=id&limit=1` (`200`) e `OPTIONS /rest/v1/mod_reports` (`200`).
+- **Build & Typecheck do Site (`site/`):** `npm --prefix site run typecheck` (`tsc --noEmit`) e `npm --prefix site run build` (`next build`, `34/34` rotas estáticas SSG em `785ms`) concluídos com código `0`.
+
+### 3. Opinião técnica honesta
+
+- O Supabase Storage (`1 GB` grátis, limite configurado de `50 MB` por `.kpack`) atende o Mod Hub inicial sem exigir cartão de crédito nem Worker separado na Cloudflare; caso a fila de mods da comunidade cresça acima de `1 GB`, aí sim compensará ativar Cloudflare R2 (`10 GB`) ou armazenamento externo dedicando o Worker já pronto em `deploy/workers/mod-submit/`. Vale implementar futuramente um endpoint/painel administrativo simples para aprovar registros de `mod_submissions` e publicar direto no `mods-index.json`.

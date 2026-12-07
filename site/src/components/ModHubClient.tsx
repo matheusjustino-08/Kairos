@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { ModCatalogEntry, ModCategory } from "@/lib/modsCatalog";
 import { siteConfig } from "@/lib/siteConfig";
+import { getSupabaseConfig } from "@/lib/supabaseAuth";
 import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
@@ -45,6 +46,8 @@ export function ModHubClient({
   const [subVersion, setSubVersion] = useState("1.0.0");
   const [subBlake3, setSubBlake3] = useState("");
   const [subUrl, setSubUrl] = useState("");
+  const [subFile, setSubFile] = useState<File | null>(null);
+  const [subUploading, setSubUploading] = useState(false);
   const [subNotes, setSubNotes] = useState("");
   const [subStatus, setSubStatus] = useState<string | null>(null);
   const [subIssueUrl, setSubIssueUrl] = useState<string | null>(null);
@@ -110,35 +113,73 @@ export function ModHubClient({
 
   const handleSubmitMod = async (e: React.FormEvent) => {
     e.preventDefault();
-    const record: LocalSubmissionRecord = {
-      id: subName.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32) || "custom_mod",
-      name: subName.trim(),
-      category: subCat,
-      version: subVersion.trim(),
-      blake3: subBlake3.trim(),
-      url: subUrl.trim(),
-      notes: subNotes.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    const issueUrl = buildGithubIssueUrl(
-      `[Mod Submission] ${record.name} v${record.version} (${record.category})`,
-      "mod-submission",
-      [
-        `### KAIROS Mod Hub Submission`,
-        `- **ID:** \`${record.id}\``,
-        `- **Name:** ${record.name}`,
-        `- **Category:** ${record.category}`,
-        `- **Version:** ${record.version}`,
-        `- **BLAKE3:** \`${record.blake3}\``,
-        `- **Download URL:** ${record.url}`,
-        ``,
-        `#### Notes / Dependencies`,
-        record.notes || "_None provided_",
-      ].join("\n")
-    );
-    setSubIssueUrl(issueUrl);
+    if (!subUrl.trim() && !subFile) {
+      setSubStatus(hub.submitModMissingSource);
+      return;
+    }
+
+    const modId =
+      subName.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32) || "custom_mod";
+    let finalUrl = subUrl.trim();
+
+    const makeIssueUrl = (downloadUrl: string) =>
+      buildGithubIssueUrl(
+        `[Mod Submission] ${subName.trim()} v${subVersion.trim()} (${subCat})`,
+        "mod-submission",
+        [
+          `### KAIROS Mod Hub Submission`,
+          `- **ID:** \`${modId}\``,
+          `- **Name:** ${subName.trim()}`,
+          `- **Category:** ${subCat}`,
+          `- **Version:** ${subVersion.trim()}`,
+          `- **BLAKE3:** \`${subBlake3.trim()}\``,
+          `- **Download URL:** ${downloadUrl || "_Upload pending_"}`,
+          ``,
+          `#### Notes / Dependencies`,
+          subNotes.trim() || "_None provided_",
+        ].join("\n")
+      );
+
+    setSubUploading(true);
     try {
       const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim().replace(/\/+$/, "");
+      const sb = getSupabaseConfig();
+
+      if (!api && sb.configured && subFile) {
+        const safeFile =
+          subFile.name.replace(/[^a-zA-Z0-9._-]/g, "_") || `${modId}.kpack`;
+        const objectKey = `submissions/${modId}/${subVersion.trim()}/${Date.now()}-${safeFile}`;
+        const contentType = safeFile.toLowerCase().endsWith(".zip")
+          ? "application/zip"
+          : "application/octet-stream";
+        const upRes = await fetch(`${sb.url}/storage/v1/object/kairos-mods/${objectKey}`, {
+          method: "POST",
+          headers: {
+            apikey: sb.anonKey,
+            Authorization: `Bearer ${sb.anonKey}`,
+            "Content-Type": contentType,
+          },
+          body: subFile,
+        });
+        if (!upRes.ok) throw new Error(`Storage HTTP ${upRes.status}`);
+        finalUrl = `${sb.url}/storage/v1/object/public/kairos-mods/${objectKey}`;
+        setSubUrl(finalUrl);
+      }
+
+      const record: LocalSubmissionRecord = {
+        id: modId,
+        name: subName.trim(),
+        category: subCat,
+        version: subVersion.trim(),
+        blake3: subBlake3.trim(),
+        url: finalUrl,
+        notes: subNotes.trim(),
+        createdAt: new Date().toISOString(),
+      };
+
+      const issueUrl = makeIssueUrl(finalUrl);
+      setSubIssueUrl(issueUrl);
+
       if (api) {
         const res = await fetch(`${api}/submit`, {
           method: "POST",
@@ -146,6 +187,35 @@ export function ModHubClient({
           body: JSON.stringify(record),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setSubStatus(hub.submitModSuccess);
+      } else if (sb.configured) {
+        const insRes = await fetch(`${sb.url}/rest/v1/mod_submissions`, {
+          method: "POST",
+          headers: {
+            apikey: sb.anonKey,
+            Authorization: `Bearer ${sb.anonKey}`,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal",
+          },
+          body: JSON.stringify({
+            mod_id: record.id,
+            name: record.name,
+            category: record.category,
+            version: record.version,
+            blake3: record.blake3,
+            download_url: record.url,
+            notes: record.notes,
+          }),
+        });
+        if (!insRes.ok) throw new Error(`Postgres HTTP ${insRes.status}`);
+        const existing = JSON.parse(
+          window.localStorage.getItem("kairos_mod_submissions_v1") || "[]"
+        ) as LocalSubmissionRecord[];
+        window.localStorage.setItem(
+          "kairos_mod_submissions_v1",
+          JSON.stringify([record, ...existing].slice(0, 20))
+        );
+        setSubStatus(hub.submitModCloudSuccess);
       } else {
         const existing = JSON.parse(
           window.localStorage.getItem("kairos_mod_submissions_v1") || "[]"
@@ -155,11 +225,15 @@ export function ModHubClient({
           JSON.stringify([record, ...existing].slice(0, 20))
         );
         window.open(issueUrl, "_blank", "noopener,noreferrer");
+        setSubStatus(hub.submitModSuccess);
       }
-      setSubStatus(hub.submitModSuccess);
     } catch {
-      window.open(issueUrl, "_blank", "noopener,noreferrer");
-      setSubStatus(hub.submitModSuccess);
+      const fallbackUrl = makeIssueUrl(finalUrl);
+      setSubIssueUrl(fallbackUrl);
+      window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      setSubStatus(subFile ? hub.submitModUploadError : hub.submitModSuccess);
+    } finally {
+      setSubUploading(false);
     }
   };
 
@@ -201,6 +275,7 @@ export function ModHubClient({
     }
     try {
       const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim().replace(/\/+$/, "");
+      const sb = getSupabaseConfig();
       if (api) {
         const res = await fetch(`${api}/report`, {
           method: "POST",
@@ -210,6 +285,22 @@ export function ModHubClient({
             reason: reportReason.trim(),
             contact: reportEmail.trim(),
             createdAt: new Date().toISOString(),
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      } else if (sb.configured) {
+        const res = await fetch(`${sb.url}/rest/v1/mod_reports`, {
+          method: "POST",
+          headers: {
+            apikey: sb.anonKey,
+            Authorization: `Bearer ${sb.anonKey}`,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal",
+          },
+          body: JSON.stringify({
+            mod_id: reportTarget.id,
+            contact: reportEmail.trim(),
+            reason: reportReason.trim(),
           }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -542,12 +633,32 @@ export function ModHubClient({
                 />
               </div>
               <div>
+                <label
+                  htmlFor="sub-mod-file"
+                  className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]"
+                >
+                  {hub.submitModFileLabel}
+                </label>
+                <input
+                  id="sub-mod-file"
+                  type="file"
+                  accept=".kpack,.zip"
+                  onChange={(e) => setSubFile(e.target.files?.[0] ?? null)}
+                  className="w-full border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-xs text-[#F4F3EF] file:mr-3 file:border-0 file:bg-[#1E232D] file:px-2.5 file:py-1 file:font-mono file:text-[10px] file:uppercase file:text-[#F4F3EF] cursor-pointer"
+                />
+                {subFile && (
+                  <p className="mt-1 font-mono text-[10px] text-[#18D26E]">
+                    {subFile.name} ({(subFile.size / (1024 * 1024)).toFixed(2)} MB)
+                  </p>
+                )}
+              </div>
+              <div>
                 <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
                   {hub.submitModUrl}
                 </label>
                 <input
                   type="url"
-                  required
+                  required={!subFile}
                   value={subUrl}
                   onChange={(e) => setSubUrl(e.target.value)}
                   placeholder="https://..."
@@ -582,9 +693,10 @@ export function ModHubClient({
               )}
               <button
                 type="submit"
-                className="w-full border border-[#FF4F17] bg-[#FF4F17] py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#090A0C] cursor-pointer"
+                disabled={subUploading}
+                className="w-full border border-[#FF4F17] bg-[#FF4F17] py-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-[#090A0C] cursor-pointer disabled:opacity-60"
               >
-                {hub.submitModConfirm}
+                {subUploading ? hub.submitModUploading : hub.submitModConfirm}
               </button>
             </form>
           </div>

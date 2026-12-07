@@ -323,10 +323,15 @@ export interface SiteDictionary {
     submitModCategory: string;
     submitModVersion: string;
     submitModBlake3: string;
+    submitModFileLabel: string;
     submitModUrl: string;
     submitModNotes: string;
     submitModConfirm: string;
+    submitModUploading: string;
+    submitModMissingSource: string;
+    submitModUploadError: string;
     submitModSuccess: string;
+    submitModCloudSuccess: string;
     openGithubIssueBtn: string;
     reportDmcaBtn: string;
     reportModalTitle: string;

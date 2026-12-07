@@ -66,21 +66,21 @@ Esta lista separa com transparência o que **já está publicado e funcionando o
 - **Site Oficial (`GitHub Pages`):** no ar em <https://matheusjustino-08.github.io/Kairos/> (`HTTP 200`), atualizado automaticamente a cada push na `main` via [`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) (já com o **Devlog `v1.0.1`** trilíngue publicado).
 - **Servidor Online (`Render`) + Banco (`Supabase Postgres`):** `kairos-signal` no ar em <https://kairos-signal.onrender.com> (`/healthz`, `/ping`, `/lobbies/public`, `/leaderboard` em `HTTP 200`) e conectado ao projeto **Supabase** (`wfabxcflgwagkjafangg`) com as **6 tabelas e políticas RLS já aplicadas e validadas (`HTTP 200`)** — portanto **ELO e histórico de partidas já persistem em Postgres real**, não zeram mais ao reiniciar o servidor. *(No plano gratuito do Render o servidor hiberna após ~15 min sem tráfego; o site e o jogo fazem warm-up automático em `/healthz`.)*
 - **Releases no GitHub (`v1.0.0`):** já existem 4 arquivos publicados na release `v1.0.0` (`kairos-v1.0-windows.zip` `25.27 MB`, `kairos-v1.0-linux.tar.gz` `27.59 MB`, `latest.json`, `SHA256SUMS.txt`), então `/download` entrega download direto sem 404.
-- **Hub de Mods sem Cartão (`/mods`):** o catálogo estático (`mods-index.json`), os `.kpack` oficiais, o Launcher (`kairos://`) e os botões de **Enviar Mod** e **Reportar / DMCA** já funcionam 100% gratuitos abrindo **GitHub Issue pré-preenchida** (sem Cloudflare R2 e sem cadastro de cartão).
+- **Hub de Mods 100% Sem Cartão (`/mods` + Supabase Storage):** o catálogo estático (`mods-index.json`), os `.kpack` oficiais, o Launcher (`kairos://`), o **upload direto de `.kpack`/`.zip` até 50 MB no Supabase Storage** (bucket público `kairos-mods`, 1 GB grátis sem cartão), a gravação em fila no Postgres (`mod_submissions` e `mod_reports`) e o fallback via **GitHub Issue pré-preenchida** funcionam integralmente sem Cloudflare R2 e sem cadastro de cartão.
 
-### 4.2. O que muda sem o Cloudflare R2?
+### 4.2. O que muda sem o Cloudflare R2 (usando Supabase Storage grátis)?
 
-| Funcionalidade | Sem R2 (Estado Atual — R$ 0 / Sem Cartão) | Se você ativar R2 no futuro |
+| Funcionalidade | Sem R2 — Supabase Storage Ativo (R$ 0 / Sem Cartão) | Se você ativar R2 no futuro |
 |---|---|---|
-| **Baixar mods oficiais e do catálogo** | **Não muda:** baixa normal pelo Site (`mods-index.json`), GitHub Releases ou `kairos://` no Launcher | Mesmos arquivos passam a poder vir de um bucket `r2.dev` com egress zero |
-| **Enviar mod novo pelo site (`/mods`)** | Autor preenche o formulário, cola o link do `.kpack` (GitHub Releases, itch.io, Google Drive, etc.) e o hash BLAKE3; o site abre **GitHub Issue pré-preenchida** para você revisar e publicar no catálogo | Worker (`deploy/workers/mod-submit/`) gera upload direto automático do `.kpack` para o seu bucket R2 sem passar pelo GitHub |
-| **Reportar mod / DMCA** | Abre **GitHub Issue pré-preenchida** com rótulo `mod-report` | Também grava o registro direto no Worker R2 |
-| **Auto-download de mod obrigatório em sala P2P** | **Não muda:** `kairos-net` baixa o `.kpack` de qualquer URL HTTPS configurada no catálogo/sala com checagem BLAKE3 em sandbox | Igual (apenas o link de origem seria `.r2.dev`) |
+| **Baixar mods oficiais e do catálogo** | **Não muda:** baixa normal pelo Site (`mods-index.json`), GitHub Releases ou `kairos://` no Launcher | Mesmos arquivos passam a poder vir de um bucket `r2.dev` |
+| **Enviar mod novo pelo site (`/mods`)** | Autor anexa o `.kpack`/`.zip` direto (até **50 MB**, bucket `kairos-mods`, **1 GB** grátis sem cartão) ou cola uma URL externa + BLAKE3; o site sobe o arquivo para o **Supabase Storage**, grava na tabela **`mod_submissions`** (`status = 'pending'`) e gera link de Issue para revisão | Worker R2 (`deploy/workers/mod-submit/`) amplia o teto gratuito para **10 GB** (exige cartão na Cloudflare) |
+| **Reportar mod / DMCA** | Salvo direto na tabela **`mod_reports`** no Supabase Postgres (com fallback para GitHub Issue `mod-report`) | Também pode gravar via Worker R2 |
+| **Auto-download de mod obrigatório em sala P2P** | **Não muda:** `kairos-net` baixa o `.kpack` direto das URLs HTTPS públicas (incluindo links públicos do `kairos-mods` no Supabase Storage) com checagem BLAKE3 em sandbox | Igual (apenas o link de origem seria `.r2.dev`) |
 
 ### 4.3. Pendências Finais de Ativação
 
-1. **Login no Site & Launcher (Email/Google via Supabase):**
-   - As credenciais públicas já estão salvas localmente em `.env.deploy.local` / `.env.production.local`. Basta renovar o login do `gh` CLI (`gh auth refresh -h github.com`) e rodar `powershell -ExecutionPolicy Bypass -File tools/auto_deploy.ps1` para gravar `NEXT_PUBLIC_SUPABASE_*` e `VITE_SUPABASE_*` nas variáveis do **GitHub Actions** e republicar o site com login em nuvem ativo. *(Sem isso, Site/Launcher seguem operando normalmente em Modo Convidado Offline.)*
+1. **Publicação Atualizada do Site com Login + Upload Supabase (`deploy-site.yml`):**
+   - As variáveis públicas (`NEXT_PUBLIC_SUPABASE_*`, `VITE_SUPABASE_*`, `NEXT_PUBLIC_SIGNALING_HTTP_URL`) já foram gravadas nas variáveis do **GitHub Actions** e o workflow `deploy-site.yml` publica o site estático atualizado com Login Cloud (Email/Google) e Upload direto no Supabase Storage. *(No Launcher desktop local, basta manter `.env.production.local` sincronizado.)*
 2. **Atualização dos Binários (`v1.0.1` + Instalador `.exe`):**
    - Os arquivos atualmente anexados à tag `v1.0.0` pertencem ao build anterior (sem Agarrão/EX/Super/Modos Solo e sem `KAIROS-Setup-v1.0.exe`). Rode `powershell -ExecutionPolicy Bypass -File tools/publish_v1.ps1 -Tag v1.0.1` (ou defina `RELEASE_TAG=v1.0.1` no `.env.deploy.local`) para gerar e publicar os novos binários e o instalador `.exe`.
    - Binários sem certificado pago (*EV Authenticode*) continuam exibindo o aviso padrão do Windows SmartScreen (*Mais informações -> Executar assim mesmo*).
@@ -105,8 +105,8 @@ Esta lista separa com transparência o que **já está publicado e funcionando o
 | **Site Comercial + Devlog `v1.0.1` (`GitHub Pages`)** | **No ar (`HTTP 200`)** | Links opcionais de Discord/itch/apoio em `.env.deploy.local` |
 | **Servidor Online (`kairos-signal` Render) + Postgres ELO** | **Ativo no ar (`HTTP 200`)** | TURN opcional só para NAT simétrico estrito |
 | **Releases (`/download`)** | **No ar (`v1.0.0`)** | Rodar `tools/publish_v1.ps1 -Tag v1.0.1` para incluir Prompt 19 + `.exe` |
-| **Login Email/Google no Site & Launcher (Supabase)** | **Banco pronto** | Rodar `gh auth refresh` + `tools/auto_deploy.ps1` p/ enviar chaves ao GitHub Actions |
-| **Envio de Mods & DMCA (`/mods` sem R2 / sem cartão)** | **Ativo via GitHub Issue** | R2 dispensado (opcional futuro caso queira upload direto sem cartão/R2) |
+| **Login Email/Google no Site & Launcher (Supabase)** | **Variáveis gravadas no Actions** | Rodar `npm --prefix launcher run tauri build` p/ release desktop com login cloud |
+| **Upload de Mods, Fila & DMCA (`/mods` Supabase Storage)** | **Ativo no ar (1 GB grátis, sem cartão)** | Aprovar entradas pendentes em `mod_submissions` (ou usar R2 se quiser 10 GB) |
 
 ---
 
