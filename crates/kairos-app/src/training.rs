@@ -6,7 +6,7 @@ use kairos_sim::{Fighter, FighterState, GameState, RawInput, SimConfig, SimEvent
 use crate::i18n::{I18n, Locale};
 
 pub const DUMMY_SLOT_COUNT: usize = 5;
-pub const MAX_DUMMY_RECORD_FRAMES: usize = 600;
+pub const MAX_DUMMY_RECORD_FRAMES: usize = 300;
 pub const TIMELINE_WINDOW_FRAMES: usize = 60;
 pub const INPUT_HISTORY_CAP: usize = 15;
 
@@ -189,7 +189,7 @@ impl TrainingState {
     }
 
     pub fn record_p1_input(&mut self, raw: RawInput) {
-        let bits = raw.0 & 0x0FFF;
+        let bits = raw.0 & 0x7FFF;
         if bits == 0 {
             return;
         }
@@ -957,6 +957,18 @@ mod tests {
         assert_eq!(training.cycle_slow_mo(), 0.5);
         assert_eq!(training.cycle_slow_mo(), 0.25);
         assert_eq!(training.cycle_slow_mo(), 1.0);
+    }
+
+    #[test]
+    fn dummy_recording_caps_at_300_frames_5s_at_60hz() {
+        assert_eq!(MAX_DUMMY_RECORD_FRAMES, 300);
+        let mut training = TrainingState::new();
+        training.toggle_record();
+        for _ in 0..320 {
+            training.resolve_p2_input(RawInput(RawInput::ATTACK_LIGHT));
+        }
+        assert_eq!(training.slots[0].len(), 300);
+        assert_eq!(training.mode, DummyMode::Manual);
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod replay_ui;
 pub mod session;
 pub mod settings;
 pub mod sfx_synth;
+pub mod solo_modes;
 pub mod tournament;
 pub mod training;
 pub mod tutorial;

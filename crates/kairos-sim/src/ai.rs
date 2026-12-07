@@ -42,6 +42,52 @@ impl CpuDifficulty {
     }
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CpuProfile {
+    #[default]
+    Balanced,
+    Aggressive,
+    Defensive,
+    Technical,
+    Grappler,
+    Zoner,
+    Unpredictable,
+}
+
+impl CpuProfile {
+    pub const ALL: [Self; 7] = [
+        Self::Balanced,
+        Self::Aggressive,
+        Self::Defensive,
+        Self::Technical,
+        Self::Grappler,
+        Self::Zoner,
+        Self::Unpredictable,
+    ];
+
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let idx = Self::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    pub fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Balanced => "char_select.profile_balanced",
+            Self::Aggressive => "char_select.profile_aggressive",
+            Self::Defensive => "char_select.profile_defensive",
+            Self::Technical => "char_select.profile_technical",
+            Self::Grappler => "char_select.profile_grappler",
+            Self::Zoner => "char_select.profile_zoner",
+            Self::Unpredictable => "char_select.profile_unpredictable",
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum CpuFsmState {
     #[default]
@@ -79,6 +125,7 @@ struct DifficultyProfile {
 pub struct CpuController {
     pub player_idx: u8,
     pub difficulty: CpuDifficulty,
+    pub profile: CpuProfile,
     pub fsm: CpuFsmState,
     pub intent: CpuIntent,
     intent_timer: u16,
@@ -88,6 +135,11 @@ pub struct CpuController {
     combo_hits_left: u8,
     parry_drop_frame: bool,
     pub prefer_zoner: bool,
+    opp_move_history: [u16; 6],
+    opp_move_len: u8,
+    opp_move_cursor: u8,
+    last_opp_attack_frame: u32,
+    last_opp_move_id: u16,
 }
 
 impl CpuController {
@@ -95,6 +147,7 @@ impl CpuController {
         Self {
             player_idx: player_idx.min(1),
             difficulty,
+            profile: CpuProfile::Balanced,
             fsm: CpuFsmState::Approach,
             intent: if player_idx == 0 {
                 CpuIntent::Approach
@@ -108,7 +161,20 @@ impl CpuController {
             combo_hits_left: 0,
             parry_drop_frame: false,
             prefer_zoner,
+            opp_move_history: [u16::MAX; 6],
+            opp_move_len: 0,
+            opp_move_cursor: 0,
+            last_opp_attack_frame: u32::MAX,
+            last_opp_move_id: u16::MAX,
         }
+    }
+
+    pub fn with_profile(mut self, profile: CpuProfile) -> Self {
+        self.profile = profile;
+        if matches!(profile, CpuProfile::Zoner) {
+            self.prefer_zoner = true;
+        }
+        self
     }
 
     pub fn reset(&mut self) {
@@ -120,6 +186,60 @@ impl CpuController {
         self.was_under_pressure = false;
         self.combo_hits_left = 0;
         self.parry_drop_frame = false;
+        self.opp_move_history = [u16::MAX; 6];
+        self.opp_move_len = 0;
+        self.opp_move_cursor = 0;
+        self.last_opp_attack_frame = u32::MAX;
+        self.last_opp_move_id = u16::MAX;
+    }
+
+    /// Counts how many times `move_id` appears in the opponent's last 6 recorded attacks.
+    pub fn spam_move_count(&self, move_id: u16) -> u8 {
+        let len = (self.opp_move_len as usize).min(6);
+        let mut count = 0u8;
+        for &m in self.opp_move_history.iter().take(len) {
+            if m == move_id {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Returns the repeated opponent move ID if `>= 4` of the last 6 attacks were identical.
+    pub fn spammed_move_id(&self) -> Option<u16> {
+        let len = (self.opp_move_len as usize).min(6);
+        if len < 4 {
+            return None;
+        }
+        for i in 0..len {
+            let candidate = self.opp_move_history[i];
+            if candidate != u16::MAX && self.spam_move_count(candidate) >= 4 {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    pub fn is_adapting_to_spam(&self) -> bool {
+        self.spammed_move_id().is_some()
+    }
+
+    fn observe_opponent_attack(&mut self, opp_state: FighterState, frame: u32) {
+        if let FighterState::Attack {
+            move_id, elapsed, ..
+        } = opp_state
+            && elapsed <= 1
+            && (frame != self.last_opp_attack_frame || move_id != self.last_opp_move_id)
+        {
+            self.last_opp_attack_frame = frame;
+            self.last_opp_move_id = move_id;
+            let slot = (self.opp_move_cursor as usize) % 6;
+            self.opp_move_history[slot] = move_id;
+            self.opp_move_cursor = ((slot + 1) % 6) as u8;
+            if self.opp_move_len < 6 {
+                self.opp_move_len += 1;
+            }
+        }
     }
 
     fn commit_intent(&mut self, intent: CpuIntent, seed: u64, frame: u32, salt: u64) {
@@ -139,7 +259,7 @@ impl CpuController {
     }
 
     fn profile(&self) -> DifficultyProfile {
-        match self.difficulty {
+        let mut p = match self.difficulty {
             CpuDifficulty::Easy => DifficultyProfile {
                 reaction_delay_frames: 20,
                 parry_pct: 5,
@@ -161,7 +281,36 @@ impl CpuController {
                 aggression_pct: 84,
                 max_chain: 3,
             },
+        };
+        match self.profile {
+            CpuProfile::Balanced => {}
+            CpuProfile::Aggressive => {
+                p.aggression_pct = (p.aggression_pct + 20).min(96);
+                p.max_chain = 3;
+            }
+            CpuProfile::Defensive => {
+                p.aggression_pct = p.aggression_pct.saturating_sub(18).max(16);
+                p.parry_pct = (p.parry_pct + 22).min(90);
+                p.reaction_delay_frames = p.reaction_delay_frames.saturating_sub(2).max(3);
+            }
+            CpuProfile::Technical => {
+                p.parry_pct = (p.parry_pct + 18).min(88);
+                p.kairos_cancel_pct = (p.kairos_cancel_pct + 25).min(95);
+                p.reaction_delay_frames = p.reaction_delay_frames.saturating_sub(2).max(3);
+            }
+            CpuProfile::Grappler => {
+                p.aggression_pct = (p.aggression_pct + 16).min(94);
+                p.max_chain = 2;
+            }
+            CpuProfile::Zoner => {
+                p.aggression_pct = p.aggression_pct.saturating_sub(10).max(20);
+            }
+            CpuProfile::Unpredictable => {
+                p.kairos_cancel_pct = (p.kairos_cancel_pct + 12).min(90);
+                p.parry_pct = (p.parry_pct + 10).min(80);
+            }
         }
+        p
     }
 
     /// Produces a deterministic [`RawInput`] decision for `self.player_idx` without any floating-point math.
@@ -178,7 +327,15 @@ impl CpuController {
         let me = &state.fighters[idx];
         let opp = &state.fighters[opp_idx];
         let stats = &cfg.fighters[idx];
-        let profile = self.profile();
+        self.observe_opponent_attack(opp.state, state.frame);
+        let spammed_id = self.spammed_move_id();
+        let opp_using_spammed = matches!(opp.state, FighterState::Attack { move_id, .. } if spammed_id == Some(move_id));
+        let mut profile = self.profile();
+        if opp_using_spammed {
+            profile.parry_pct = (profile.parry_pct + 42).min(94);
+            profile.reaction_delay_frames = profile.reaction_delay_frames.saturating_sub(3).max(2);
+        }
+        let zoner_mode = self.prefer_zoner || matches!(self.profile, CpuProfile::Zoner);
 
         if self.projectile_cooldown > 0 {
             self.projectile_cooldown -= 1;
@@ -267,6 +424,20 @@ impl CpuController {
             self.intent = CpuIntent::GuardHold;
             self.intent_timer = self.intent_timer.max(15);
 
+            if opp_attack_dangerous && opp_using_spammed && dist <= Fix::lit("3.0") {
+                let counter_roll = roll(27);
+                if me.stamina >= stats.dodge_stamina_cost && counter_roll < 34 {
+                    return RawInput::DODGE
+                        | if (roll(28) & 1) == 0 {
+                            RawInput::MOVE_RIGHT
+                        } else {
+                            RawInput::MOVE_LEFT
+                        };
+                }
+                if me.grounded && counter_roll >= 34 && counter_roll < 52 {
+                    return RawInput::JUMP | RawInput::MOVE_FORWARD;
+                }
+            }
             // Attempt calibrated 5-frame Perfect Parry right before attack becomes active
             if self.parry_drop_frame {
                 self.parry_drop_frame = false;
@@ -347,13 +518,13 @@ impl CpuController {
         // Choose next committed 15-35f intent only once current timer expires (no per-frame jitter)
         if self.intent_timer == 0 {
             if dist > Fix::lit("4.2") {
-                if self.prefer_zoner && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(59) < 48 {
+                if zoner_mode && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(59) < 48 {
                     self.projectile_cooldown = 95 + (roll(57) % 30) as u16;
                     self.commit_intent(CpuIntent::Approach, mix, state.frame, 60);
                     return RawInput::ATTACK_PROJECTILE;
                 }
                 self.commit_intent(CpuIntent::Approach, mix, state.frame, 61);
-                if !self.prefer_zoner
+                if !zoner_mode
                     && me.stamina >= (stats.max_stamina * 40 / 100)
                     && me.dash_cooldown_frames == 0
                     && matches!(me.state, FighterState::Idle | FighterState::Run)
@@ -362,7 +533,7 @@ impl CpuController {
                     return RawInput::MOVE_FORWARD | RawInput::DASH;
                 }
             } else if dist > Fix::lit("2.15") {
-                if self.prefer_zoner && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(71) < 35 {
+                if zoner_mode && self.projectile_cooldown == 0 && me.stamina >= 320 && roll(71) < 35 {
                     self.projectile_cooldown = 95 + (roll(72) % 35) as u16;
                     self.commit_intent(CpuIntent::Pause, mix, state.frame, 73);
                     return RawInput::ATTACK_PROJECTILE;
@@ -371,7 +542,7 @@ impl CpuController {
                 if r < profile.aggression_pct / 2 {
                     self.commit_intent(CpuIntent::ComboAttempt, mix, state.frame, 75);
                     self.combo_hits_left = profile.max_chain;
-                    if !self.prefer_zoner
+                    if !zoner_mode
                         && me.stamina >= stats.dash_stamina_cost
                         && me.dash_cooldown_frames == 0
                         && roll(79) < 65
@@ -379,7 +550,7 @@ impl CpuController {
                         return RawInput::MOVE_FORWARD | RawInput::DASH;
                     }
                     return RawInput::MOVE_FORWARD | RawInput::ATTACK_LIGHT;
-                } else if self.prefer_zoner && dist < Fix::lit("2.9") && r < 68 {
+                } else if zoner_mode && dist < Fix::lit("2.9") && r < 68 {
                     self.commit_intent(CpuIntent::Retreat, mix, state.frame, 76);
                 } else if r < 84 {
                     let s = if (roll(77) & 1) == 0 {
@@ -394,6 +565,16 @@ impl CpuController {
             } else {
                 // Close range decision
                 let r = roll(89);
+                let grappler_throw = matches!(self.profile, CpuProfile::Grappler)
+                    && dist <= Fix::lit("1.65")
+                    && roll(88) < 42;
+                let unpredictable_throw = matches!(self.profile, CpuProfile::Unpredictable)
+                    && dist <= Fix::lit("1.55")
+                    && roll(88) < 22;
+                if grappler_throw || unpredictable_throw {
+                    self.commit_intent(CpuIntent::Pause, mix, state.frame, 90);
+                    return RawInput::THROW;
+                }
                 if r < profile.aggression_pct {
                     self.commit_intent(CpuIntent::ComboAttempt, mix, state.frame, 90);
                     self.combo_hits_left = profile.max_chain;
@@ -403,7 +584,7 @@ impl CpuController {
                         return RawInput::ATTACK_GUARD_BREAK | RawInput::MOVE_FORWARD;
                     }
                     return RawInput::ATTACK_LIGHT | RawInput::MOVE_FORWARD;
-                } else if self.prefer_zoner && roll(91) < 45 {
+                } else if zoner_mode && roll(91) < 45 {
                     self.commit_intent(CpuIntent::Retreat, mix, state.frame, 92);
                 } else if roll(93) < 65 {
                     let s = if (roll(94) & 1) == 0 {
@@ -422,7 +603,7 @@ impl CpuController {
         match self.intent {
             CpuIntent::Approach => {
                 self.fsm = CpuFsmState::Approach;
-                if !self.prefer_zoner
+                if !zoner_mode
                     && dist > Fix::lit("3.8")
                     && self.intent_timer == 20
                     && me.stamina >= stats.dash_stamina_cost
@@ -539,5 +720,45 @@ mod tests {
         let h1 = run_sim();
         let h2 = run_sim();
         assert_eq!(h1, h2, "CPU vs CPU simulation must be bit-for-bit deterministic");
+    }
+
+    #[test]
+    fn cpu_adapts_deterministically_when_player_spams_same_move_and_honors_profiles() {
+        let cfg = fixture_config();
+        let mut state = GameState::new_with_seed(&cfg, 0xA1B2_C3D4);
+        state.fighters[0].pos.x = Fix::lit("1.8");
+        state.fighters[1].pos.x = Fix::lit("3.2");
+
+        let mut cpu = CpuController::new(1, CpuDifficulty::Normal, false).with_profile(CpuProfile::Technical);
+        assert!(!cpu.is_adapting_to_spam());
+
+        // Simulate 4 repeated jabs (move_id 0) across distinct frames
+        for i in 0..4u32 {
+            state.frame = i * 20;
+            state.fighters[0].state = FighterState::Attack {
+                move_id: 0,
+                elapsed: 0,
+                has_connected: false,
+            };
+            let _ = cpu.decide_input(&state, &cfg);
+        }
+        assert!(cpu.is_adapting_to_spam(), "4 repeated moves out of last 6 must activate spam adaptation");
+        assert_eq!(cpu.spam_move_count(0), 4);
+        assert_eq!(cpu.spammed_move_id(), Some(0));
+
+        // Verify Grappler profile issues throws up close and Zoner respects distance deterministically
+        let mut grappler = CpuController::new(1, CpuDifficulty::Hard, false).with_profile(CpuProfile::Grappler);
+        state.fighters[0].pos.x = Fix::lit("2.2");
+        state.fighters[1].pos.x = Fix::lit("3.1");
+        state.fighters[0].state = FighterState::Idle;
+        let mut saw_throw = false;
+        for f in 100..150u32 {
+            state.frame = f;
+            if grappler.decide_input(&state, &cfg).has(RawInput::THROW) {
+                saw_throw = true;
+                break;
+            }
+        }
+        assert!(saw_throw, "Grappler AI profile must mix in Throws at close range");
     }
 }

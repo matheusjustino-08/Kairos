@@ -9,7 +9,9 @@ use kairos_net::{
 };
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::CameraMode;
-use kairos_sim::{CpuController, CpuDifficulty, GameState, RawInput, SimConfig, SimEvent, SimEventKind};
+use kairos_sim::{
+    CpuController, CpuDifficulty, GameState, RawInput, SimConfig, SimEvent, SimEventKind,
+};
 
 use crate::editor::EditorState;
 use crate::fighter_select::FighterSelectUi;
@@ -18,6 +20,7 @@ use crate::input_router::GlobalShortcut;
 use crate::net_ui::OnlineUiState;
 use crate::replay_ui::{ReplayUiState, auto_save_replay_file};
 use crate::session::SyncTestRunner;
+use crate::solo_modes::{ArcadeState, ComboTrialSession, SurvivalState};
 use crate::tournament::{ParticipantControl, TournamentState};
 use crate::training::{TrainingState, TrainingUiAction};
 use crate::tutorial::TutorialState;
@@ -56,6 +59,11 @@ pub struct SessionCoordinator {
     pub cpu_p2: CpuController,
     pub watch_camera: CameraMode,
     pub tournament: Option<TournamentState>,
+    pub arcade: Option<ArcadeState>,
+    pub survival: Option<SurvivalState>,
+    pub combo_trials: Option<ComboTrialSession>,
+    pub solo_match_settled: bool,
+    pub pending_survival_best_save: Option<u32>,
     pub diagnostics_open: bool,
     pub pack: BaseModPack,
     pub watcher: Option<ModWatcher>,
@@ -95,6 +103,11 @@ impl SessionCoordinator {
             cpu_p2: CpuController::new(1, CpuDifficulty::Normal, prefer_zoner),
             watch_camera: CameraMode::Broadcast,
             tournament: None,
+            arcade: None,
+            survival: None,
+            combo_trials: None,
+            solo_match_settled: false,
+            pending_survival_best_save: None,
             diagnostics_open: false,
             pack,
             watcher: None,
@@ -195,6 +208,9 @@ impl SessionCoordinator {
             CameraMode::Broadcast | CameraMode::FreeOrbit { .. } => "hud.cam_broadcast",
         };
         self.ui_flow.tournament_snapshot = self.tournament.clone();
+        self.ui_flow.arcade_snapshot = self.arcade.clone();
+        self.ui_flow.survival_snapshot = self.survival.clone();
+        self.ui_flow.combo_trial_snapshot = self.combo_trials.clone();
         self.ui_flow.spectator_hud = self.spectator.as_ref().map(|spec| {
             let (sync_key, sync_frame) = match spec.status {
                 SpectatorSyncStatus::Buffering { .. } => ("hud.spectator_buffering", 0),
@@ -296,14 +312,22 @@ impl SessionCoordinator {
                 }
             }
             GlobalShortcut::ToggleReplay if !online_locked => {
-                self.replay_ui.open = !self.replay_ui.open;
-                if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.replay_ui.open {
-                    self.ui_flow.enter_screen(AppScreen::InMatch {
-                        paused: false,
-                        show_move_list: false,
-                        move_list_player: 0,
-                        pause_cursor: 0,
-                    });
+                if self.ui_flow.launch_mode == PendingLaunchMode::Training
+                    && matches!(self.ui_flow.screen, AppScreen::InMatch { paused: false, .. })
+                    && !self.training.open
+                {
+                    self.training.loop_playback = true;
+                    self.training.toggle_playback();
+                } else {
+                    self.replay_ui.open = !self.replay_ui.open;
+                    if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.replay_ui.open {
+                        self.ui_flow.enter_screen(AppScreen::InMatch {
+                            paused: false,
+                            show_move_list: false,
+                            move_list_player: 0,
+                            pause_cursor: 0,
+                        });
+                    }
                 }
             }
             GlobalShortcut::ToggleOnline => {
@@ -318,12 +342,19 @@ impl SessionCoordinator {
                 }
             }
             GlobalShortcut::ToggleFighterSelect if !online_locked => {
-                self.ui_flow.open_character_select(
-                    &self.pack,
-                    &self.fighter_select.p1_id,
-                    &self.fighter_select.p2_id,
-                    PendingLaunchMode::LocalVersus,
-                );
+                if self.ui_flow.launch_mode == PendingLaunchMode::Training
+                    && matches!(self.ui_flow.screen, AppScreen::InMatch { paused: false, .. })
+                    && !self.training.open
+                {
+                    self.training.toggle_record();
+                } else {
+                    self.ui_flow.open_character_select(
+                        &self.pack,
+                        &self.fighter_select.p1_id,
+                        &self.fighter_select.p2_id,
+                        PendingLaunchMode::LocalVersus,
+                    );
+                }
             }
             GlobalShortcut::SaveState if !online_locked => {
                 self.training.save_state(&self.runner.state, locale, i18n);
@@ -438,7 +469,26 @@ impl SessionCoordinator {
                 } else if self.cpu_enabled {
                     inputs[1] = self.cpu_p2.decide_input(&self.runner.state, &self.runner.cfg);
                 } else if !self.cpu_p1_enabled {
-                    inputs[1] = self.training.resolve_p2_input(inputs[1]);
+                    let recording = matches!(
+                        self.training.mode,
+                        crate::training::DummyMode::Recording { .. }
+                    );
+                    if recording && inputs[1] == RawInput::NONE {
+                        let p1_for_p2 = inputs[0];
+                        inputs[0] = RawInput::NONE;
+                        inputs[1] = self.training.resolve_p2_input(p1_for_p2);
+                    } else {
+                        inputs[1] = self.training.resolve_p2_input(inputs[1]);
+                    }
+                }
+                if let Some(ref trials) = self.combo_trials
+                    && trials.trial_idx == 3
+                    && self.runner.state.fighters[0].state.is_neutral()
+                    && self.runner.state.fighters[0].kairos_meter < kairos_sim::MAX_KAIROS_METER
+                {
+                    let mut st = self.runner.state.clone();
+                    st.fighters[0].kairos_meter = kairos_sim::MAX_KAIROS_METER;
+                    let _ = self.runner.reset_state(st);
                 }
                 let events = self.runner.step(inputs).unwrap_or_else(|err| {
                     panic!(
@@ -449,6 +499,9 @@ impl SessionCoordinator {
                 if self.tutorial.active {
                     self.tutorial
                         .observe_step(inputs[0], &self.runner.state, &events);
+                }
+                if let Some(ref mut trials) = self.combo_trials {
+                    trials.observe_step(&self.runner.state, &self.runner.cfg, &events);
                 }
                 self.training.observe_events(&events, &self.runner.state);
                 self.training
@@ -465,9 +518,26 @@ impl SessionCoordinator {
                             p1_rounds,
                             p2_rounds,
                         } => {
+                            if !self.solo_match_settled {
+                                self.solo_match_settled = true;
+                                if let Some(ref mut surv) = self.survival
+                                    && !surv.game_over
+                                {
+                                    if winner == Some(0) {
+                                        let best = surv.record_win(
+                                            self.runner.state.fighters[0].hp,
+                                            self.runner.cfg.fighters[0].max_hp,
+                                        );
+                                        self.pending_survival_best_save = Some(best);
+                                    } else {
+                                        surv.record_loss();
+                                    }
+                                }
+                            }
                             if !self.match_replay_saved
                                 && !self.tutorial.active
                                 && !self.training.show_frame_data
+                                && self.combo_trials.is_none()
                                 && auto_save_replay_file(
                                     &self.replay_ui.replays_dir,
                                     self.runner.state.seed,
@@ -692,7 +762,10 @@ impl SessionCoordinator {
         i18n: &I18n,
     ) -> UiActionBatch {
         let actions = self.ui_flow.drain_actions();
-        let mut batch = UiActionBatch::default();
+        let mut batch = UiActionBatch {
+            survival_best_streak: self.pending_survival_best_save.take(),
+            ..UiActionBatch::default()
+        };
         for action in actions {
             match action {
                 UiScreenAction::None => {}
@@ -705,19 +778,56 @@ impl SessionCoordinator {
                 }
                 UiScreenAction::EnterMatch {
                     p1_id,
-                    p2_id,
+                    mut p2_id,
                     arena_id,
                     rules_preset,
                     launch_mode,
-                    cpu_difficulty,
+                    mut cpu_difficulty,
                 } => {
                     let is_tutorial = launch_mode == PendingLaunchMode::Tutorial;
-                    let training = launch_mode == PendingLaunchMode::Training || is_tutorial;
+                    let is_trials = launch_mode == PendingLaunchMode::ComboTrials;
+                    let is_arcade = launch_mode == PendingLaunchMode::Arcade;
+                    let is_survival = launch_mode == PendingLaunchMode::Survival;
+                    let training = launch_mode == PendingLaunchMode::Training || is_tutorial || is_trials;
                     let cpu_p1 = launch_mode == PendingLaunchMode::CpuVsCpu;
                     let cpu_p2 = matches!(
                         launch_mode,
-                        PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
+                        PendingLaunchMode::CpuVersus
+                            | PendingLaunchMode::CpuVsCpu
+                            | PendingLaunchMode::Arcade
+                            | PendingLaunchMode::Survival
                     );
+                    let mut cpu_profile_p2 = self.ui_flow.cpu_profile;
+
+                    if is_arcade {
+                        let arcade = ArcadeState::new(&p1_id);
+                        if let Some(stage) = arcade.current_stage() {
+                            p2_id = stage.opponent_id.clone();
+                            cpu_difficulty = stage.difficulty;
+                            cpu_profile_p2 = stage.profile;
+                        }
+                        self.arcade = Some(arcade);
+                        self.survival = None;
+                        self.combo_trials = None;
+                    } else if is_survival {
+                        let surv = SurvivalState::new(&p1_id, self.ui_flow.survival_best_streak);
+                        let (opp, diff, prof) = surv.current_opponent();
+                        p2_id = opp;
+                        cpu_difficulty = diff;
+                        cpu_profile_p2 = prof;
+                        self.survival = Some(surv);
+                        self.arcade = None;
+                        self.combo_trials = None;
+                    } else if is_trials {
+                        self.combo_trials = Some(ComboTrialSession::new(&p1_id));
+                        self.arcade = None;
+                        self.survival = None;
+                    } else {
+                        self.arcade = None;
+                        self.survival = None;
+                        self.combo_trials = None;
+                    }
+
                     let prefer_zoner_p1 = p1_id == "kuro" || p1_id == "vex";
                     let prefer_zoner = p2_id == "kuro" || p2_id == "vex";
                     self.fighter_select.p1_id = p1_id;
@@ -728,10 +838,12 @@ impl SessionCoordinator {
                     self.editor.open = false;
                     self.replay_ui.open = false;
                     self.net_ui.open = false;
+                    self.solo_match_settled = false;
                     self.cpu_p1_enabled = cpu_p1;
                     self.cpu_p1 = CpuController::new(0, cpu_difficulty, prefer_zoner_p1);
                     self.cpu_enabled = cpu_p2;
-                    self.cpu_p2 = CpuController::new(1, cpu_difficulty, prefer_zoner);
+                    self.cpu_p2 = CpuController::new(1, cpu_difficulty, prefer_zoner)
+                        .with_profile(cpu_profile_p2);
                     if is_tutorial {
                         self.tutorial.start();
                     } else {
@@ -740,9 +852,13 @@ impl SessionCoordinator {
                     // Entering Training Mode drops straight into active arena combat with Frame Data HUD
                     // visible; `F2` toggles the interactive Dummy/Save-State configuration panel.
                     self.training.open = false;
-                    self.training.show_frame_data = training;
+                    self.training.show_frame_data = training && !is_trials;
                     let rules = if training {
                         kairos_sim::MatchRules::training()
+                    } else if is_survival {
+                        let mut r = rules_preset.to_match_rules(&self.pack);
+                        r.rounds_to_win = 1;
+                        r
                     } else {
                         rules_preset.to_match_rules(&self.pack)
                     };
@@ -858,10 +974,97 @@ impl SessionCoordinator {
                     let _ = self.runner.reset_state(fresh);
                     self.round_start_frames = vec![0];
                     self.match_replay_saved = false;
+                    self.solo_match_settled = false;
                     self.cpu_p1.reset();
                     self.cpu_p2.reset();
                     self.ui_flow.reset_match_hud();
                     batch.match_started = true;
+                }
+                UiScreenAction::AdvanceSoloNext { winner_side } => {
+                    if let Some(ref mut arcade) = self.arcade {
+                        arcade.record_match_result(winner_side);
+                        if arcade.completed || arcade.failed {
+                            let p1_id = arcade.fighter_id.clone();
+                            *arcade = ArcadeState::new(&p1_id);
+                        }
+                        if let Some(stage) = arcade.current_stage().cloned() {
+                            self.fighter_select.p2_id = stage.opponent_id;
+                            let prefer_zoner =
+                                self.fighter_select.p2_id == "kuro" || self.fighter_select.p2_id == "vex";
+                            self.cpu_enabled = true;
+                            self.cpu_p2 =
+                                CpuController::new(1, stage.difficulty, prefer_zoner)
+                                    .with_profile(stage.profile);
+                            self.solo_match_settled = false;
+                            let rules = kairos_sim::MatchRules::standard_bo3();
+                            self.apply_fighter_matchup_with_rules(
+                                renderer.as_deref_mut(),
+                                locale,
+                                i18n,
+                                rules,
+                            );
+                            self.cpu_p2.reset();
+                            self.ui_flow.reset_match_hud();
+                            batch.title_dirty = true;
+                            batch.match_started = true;
+                            batch.audio_reload = true;
+                        }
+                    } else if let Some(ref mut surv) = self.survival {
+                        if surv.game_over {
+                            let p1_id = surv.fighter_id.clone();
+                            *surv = SurvivalState::new(&p1_id, self.ui_flow.survival_best_streak);
+                        }
+                        let (opp, diff, prof) = surv.current_opponent();
+                        let carry_hp = surv.current_hp_carry;
+                        self.fighter_select.p2_id = opp;
+                        let prefer_zoner =
+                            self.fighter_select.p2_id == "kuro" || self.fighter_select.p2_id == "vex";
+                        self.cpu_enabled = true;
+                        self.cpu_p2 = CpuController::new(1, diff, prefer_zoner).with_profile(prof);
+                        self.solo_match_settled = false;
+                        let mut rules = kairos_sim::MatchRules::standard_bo3();
+                        rules.rounds_to_win = 1;
+                        self.apply_fighter_matchup_with_rules(
+                            renderer.as_deref_mut(),
+                            locale,
+                            i18n,
+                            rules,
+                        );
+                        if let Some(hp) = carry_hp {
+                            let mut st = self.runner.state.clone();
+                            st.fighters[0].hp = hp.min(self.runner.cfg.fighters[0].max_hp);
+                            let _ = self.runner.reset_state(st);
+                        }
+                        self.cpu_p2.reset();
+                        self.ui_flow.reset_match_hud();
+                        batch.title_dirty = true;
+                        batch.match_started = true;
+                        batch.audio_reload = true;
+                    }
+                }
+                UiScreenAction::SoloNextTrial => {
+                    if let Some(ref mut trials) = self.combo_trials {
+                        trials.next_trial();
+                        let seed = self.runner.state.seed.wrapping_add(1);
+                        let cfg = self.runner.cfg.clone();
+                        let mut fresh = GameState::new_match(&cfg, seed, kairos_sim::MatchRules::training());
+                        if trials.trial_idx == 3 {
+                            fresh.fighters[0].kairos_meter = kairos_sim::MAX_KAIROS_METER;
+                        }
+                        let _ = self.runner.reset_state(fresh);
+                    }
+                }
+                UiScreenAction::SoloPrevTrial => {
+                    if let Some(ref mut trials) = self.combo_trials {
+                        trials.prev_trial();
+                        let seed = self.runner.state.seed.wrapping_add(1);
+                        let cfg = self.runner.cfg.clone();
+                        let mut fresh = GameState::new_match(&cfg, seed, kairos_sim::MatchRules::training());
+                        if trials.trial_idx == 3 {
+                            fresh.fighters[0].kairos_meter = kairos_sim::MAX_KAIROS_METER;
+                        }
+                        let _ = self.runner.reset_state(fresh);
+                    }
                 }
                 UiScreenAction::OpenOnlineLobby => {
                     self.training.open = false;
@@ -944,4 +1147,5 @@ pub struct UiActionBatch {
     pub save_controls: bool,
     pub match_started: bool,
     pub audio_reload: bool,
+    pub survival_best_streak: Option<u32>,
 }

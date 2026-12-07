@@ -1,7 +1,9 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use kairos_mod::{BaseModPack, TriggerButton, TriggerContext};
 use kairos_render::camera::CameraMode;
-use kairos_sim::{CpuDifficulty, GameState, SimEvent, SimEventKind};
+use kairos_sim::{CpuDifficulty, CpuProfile, GameState, SimEvent, SimEventKind};
+
+use crate::solo_modes::{ArcadeState, ComboTrialSession, SurvivalState};
 
 use crate::fighter_select::RulesPreset;
 use crate::i18n::{I18n, Locale};
@@ -24,6 +26,9 @@ use crate::ui_widgets::{
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PendingLaunchMode {
     CpuVersus,
+    Arcade,
+    Survival,
+    ComboTrials,
     CpuVsCpu,
     LocalVersus,
     Tutorial,
@@ -84,6 +89,11 @@ pub enum UiScreenAction {
     AdvanceTournamentMatch {
         winner_side: Option<usize>,
     },
+    AdvanceSoloNext {
+        winner_side: Option<usize>,
+    },
+    SoloNextTrial,
+    SoloPrevTrial,
     OpenOnlineLobby,
     OpenReplays,
     Rematch,
@@ -212,11 +222,12 @@ pub struct UiFlowState {
     pub main_cursor: usize,
     pub launch_mode: PendingLaunchMode,
     pub cpu_difficulty: CpuDifficulty,
+    pub cpu_profile: CpuProfile,
     pub screen_enter_t: f32,
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
     pub char_select_cam_yaw: f32,
-    pub main_hover_anim: [f32; 11],
+    pub main_hover_anim: [f32; 14],
     pub arena_idx: usize,
     pub rules_preset: RulesPreset,
     pub awaiting_gamepad_rebind: Option<ControlAction>,
@@ -240,6 +251,10 @@ pub struct UiFlowState {
     pub in_tournament_match: bool,
     pub last_match_winner: Option<usize>,
     pub tournament_snapshot: Option<TournamentState>,
+    pub arcade_snapshot: Option<ArcadeState>,
+    pub survival_snapshot: Option<SurvivalState>,
+    pub combo_trial_snapshot: Option<ComboTrialSession>,
+    pub survival_best_streak: u32,
     pub spectator_hud: Option<SpectatorHudInfo>,
     pub pending_actions: Vec<UiScreenAction>,
 }
@@ -251,11 +266,14 @@ impl Default for UiFlowState {
             main_cursor: 0,
             launch_mode: PendingLaunchMode::CpuVersus,
             cpu_difficulty: CpuDifficulty::Normal,
+            cpu_profile: CpuProfile::Balanced,
             screen_enter_t: 0.0,
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
             char_select_cam_yaw: 1.24,
-            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            main_hover_anim: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ],
             arena_idx: 0,
             rules_preset: RulesPreset::Standard,
             awaiting_gamepad_rebind: None,
@@ -279,6 +297,10 @@ impl Default for UiFlowState {
             in_tournament_match: false,
             last_match_winner: None,
             tournament_snapshot: None,
+            arcade_snapshot: None,
+            survival_snapshot: None,
+            combo_trial_snapshot: None,
+            survival_best_streak: 0,
             spectator_hud: None,
             pending_actions: Vec::new(),
         }
@@ -411,7 +433,13 @@ impl UiFlowState {
             p1_idx,
             p2_idx,
             p1_ready: false,
-            p2_ready: mode == PendingLaunchMode::Training,
+            p2_ready: matches!(
+                mode,
+                PendingLaunchMode::Training
+                    | PendingLaunchMode::Arcade
+                    | PendingLaunchMode::Survival
+                    | PendingLaunchMode::ComboTrials
+            ),
             active_slot: 0,
         });
     }
@@ -498,7 +526,7 @@ impl UiFlowState {
             }
         }
 
-        for i in 0..11 {
+        for i in 0..14 {
             let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 18.0, dt);
 
@@ -563,8 +591,8 @@ impl UiFlowState {
 
         match &mut self.screen {
             AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 10) % 11,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 11,
+                NavAction::Up => self.main_cursor = (self.main_cursor + 13) % 14,
+                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 14,
                 NavAction::Confirm => {
                     self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
                 }
@@ -879,15 +907,18 @@ impl UiFlowState {
         self.in_tournament_match = false;
         match idx {
             0 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVersus),
-            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVsCpu),
-            2 => self.enter_screen(AppScreen::TournamentSetup {
+            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Arcade),
+            2 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Survival),
+            3 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::ComboTrials),
+            4 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVsCpu),
+            5 => self.enter_screen(AppScreen::TournamentSetup {
                 size: BracketSize::Four,
                 human_slots: 1,
                 difficulty: self.cpu_difficulty,
                 cursor: 0,
             }),
-            3 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
-            4 => {
+            6 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
+            7 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -909,8 +940,8 @@ impl UiFlowState {
                     cpu_difficulty: CpuDifficulty::Easy,
                 });
             }
-            5 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
-            6 => {
+            8 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
+            9 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -919,7 +950,7 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
             }
-            7 => {
+            10 => {
                 self.enter_screen(AppScreen::InMatch {
                     paused: false,
                     show_move_list: false,
@@ -928,7 +959,7 @@ impl UiFlowState {
                 });
                 self.pending_actions.push(UiScreenAction::OpenReplays);
             }
-            8 => {
+            11 => {
                 self.awaiting_gamepad_rebind = None;
                 self.enter_screen(AppScreen::Settings {
                     return_to_match: false,
@@ -937,7 +968,7 @@ impl UiFlowState {
                     awaiting_rebind: None,
                 });
             }
-            9 => self.pending_actions.push(UiScreenAction::CycleLocale),
+            12 => self.pending_actions.push(UiScreenAction::CycleLocale),
             _ => self.pending_actions.push(UiScreenAction::ExitApp),
         }
     }
@@ -986,6 +1017,10 @@ impl UiFlowState {
     ) {
         let winner_side = self.last_match_winner;
         let in_tourn = self.in_tournament_match;
+        let in_solo_ladder = matches!(
+            self.launch_mode,
+            PendingLaunchMode::Arcade | PendingLaunchMode::Survival
+        );
         self.reset_match_hud();
         if in_tourn {
             match idx {
@@ -1002,6 +1037,16 @@ impl UiFlowState {
                     self.in_tournament_match = false;
                     self.enter_screen(AppScreen::MainMenu);
                 }
+            }
+            return;
+        }
+        if in_solo_ladder {
+            match idx {
+                0 => self
+                    .pending_actions
+                    .push(UiScreenAction::AdvanceSoloNext { winner_side }),
+                1 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
+                _ => self.enter_screen(AppScreen::MainMenu),
             }
             return;
         }
@@ -1033,6 +1078,7 @@ impl UiFlowState {
         controls: &mut ControlsConfig,
         fps_ema: f32,
     ) {
+        self.survival_best_streak = settings.survival_best_streak;
         match self.screen {
             AppScreen::MainMenu => {
                 self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, gamepad_count, settings);
@@ -1062,6 +1108,9 @@ impl UiFlowState {
                         active_mode,
                         settings,
                     );
+                    if !paused {
+                        self.draw_solo_hud(ctx, locale, i18n, pack, settings);
+                    }
                 }
                 if paused {
                     if show_move_list {
@@ -1289,8 +1338,20 @@ impl UiFlowState {
                 });
             });
 
-            let items: [(&str, Option<String>, &str, Color32); 11] = [
+            let items: [(&str, Option<String>, &str, Color32); 14] = [
                 (i18n.get(locale, "menu.play_cpu"), None, "menu.desc_0", SIGNAL_ACCENT),
+                (i18n.get(locale, "menu.arcade"), None, "menu.desc_arcade", SIGNAL_ACCENT),
+                (
+                    i18n.get(locale, "menu.survival"),
+                    if settings.survival_best_streak > 0 {
+                        Some(format!("BEST {}", settings.survival_best_streak))
+                    } else {
+                        None
+                    },
+                    "menu.desc_survival",
+                    GUARD_AMBER,
+                ),
+                (i18n.get(locale, "menu.combo_trials"), None, "menu.desc_trials", STAMINA_CYAN),
                 (i18n.get(locale, "menu.watch_cpu"), None, "menu.desc_1", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.tournament"), None, "menu.desc_2", SIGNAL_ACCENT),
                 (i18n.get(locale, "menu.play_local"), None, "menu.desc_3", SIGNAL_ACCENT),
@@ -1309,14 +1370,14 @@ impl UiFlowState {
             ];
 
             let btn_w = 340.0_f32.min(screen.width() * 0.34);
-            let btn_h = 31.0;
-            let start_y = (screen.min.y + 148.0).min(screen.center().y - 196.0);
+            let btn_h = 26.0;
+            let start_y = (screen.min.y + 132.0).min(screen.center().y - 208.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
             for (i, (label, sub, _, accent)) in items.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 3.0)),
+                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 2.5)),
                     Vec2::new(btn_w, btn_h),
                 );
                 let (clicked, hovered) = draw_poster_nav_item(
@@ -1346,7 +1407,7 @@ impl UiFlowState {
             }
 
             // Bottom-right Mode Dossier Card: concise live telemetry & description for focused mode
-            let active_idx = self.main_cursor.min(10);
+            let active_idx = self.main_cursor.min(13);
             let (mode_title, _, desc_key, mode_acc) = &items[active_idx];
             let dossier_w = 388.0_f32.min(screen.width() * 0.42);
             let dossier_h = 116.0;
@@ -1788,6 +1849,25 @@ impl UiFlowState {
                     if resp.clicked() {
                         self.cpu_difficulty = *diff;
                     }
+                }
+                let profile_rect = Rect::from_center_size(
+                    Pos2::new(center_x, pill_y + 52.0),
+                    Vec2::new(diff_box_w, 30.0),
+                );
+                let prof_delta = draw_stepper_row(
+                    ui,
+                    "cs_cpu_profile",
+                    profile_rect,
+                    i18n.get(locale, "char_select.profile_label"),
+                    i18n.get(locale, self.cpu_profile.i18n_key()),
+                    false,
+                    STAMINA_CYAN,
+                )
+                .0;
+                if prof_delta > 0 {
+                    self.cpu_profile = self.cpu_profile.next();
+                } else if prof_delta < 0 {
+                    self.cpu_profile = self.cpu_profile.prev();
                 }
             }
 
@@ -2492,6 +2572,17 @@ impl UiFlowState {
                     SessionMode::Replay | SessionMode::ReplayTakeover => {
                         i18n.get(locale, "hud.replay_tag").to_owned()
                     }
+                    SessionMode::Local
+                        if self.launch_mode == PendingLaunchMode::ComboTrials =>
+                    {
+                        i18n.get(locale, "menu.combo_trials").to_uppercase()
+                    }
+                    SessionMode::Local if self.launch_mode == PendingLaunchMode::Arcade => {
+                        i18n.get(locale, "menu.arcade").to_uppercase()
+                    }
+                    SessionMode::Local if self.launch_mode == PendingLaunchMode::Survival => {
+                        i18n.get(locale, "menu.survival").to_uppercase()
+                    }
                     SessionMode::Local if self.watch_mode_active => {
                         i18n.get(locale, "hud.watch_tag").to_owned()
                     }
@@ -3039,6 +3130,18 @@ impl UiFlowState {
                 } else {
                     i18n.get(locale, "hud.tournament_next")
                 }
+            } else if self.launch_mode == PendingLaunchMode::Arcade {
+                if winner == Some(0) && !self.arcade_snapshot.as_ref().is_some_and(|a| a.stage_idx + 1 >= a.stages.len()) {
+                    i18n.get(locale, "solo.arcade_next")
+                } else {
+                    i18n.get(locale, "solo.arcade_restart")
+                }
+            } else if self.launch_mode == PendingLaunchMode::Survival {
+                if winner == Some(0) {
+                    i18n.get(locale, "solo.survival_next")
+                } else {
+                    i18n.get(locale, "solo.survival_retry")
+                }
             } else {
                 i18n.get(locale, "hud.rematch")
             };
@@ -3077,6 +3180,129 @@ impl UiFlowState {
         self.victory_cursor = cursor;
         if let Some(c) = clicked {
             self.trigger_victory_item(c, pack, p1_id, p2_id);
+        }
+    }
+
+    fn draw_solo_hud(
+        &mut self,
+        ctx: &egui::Context,
+        locale: Locale,
+        i18n: &I18n,
+        _pack: &BaseModPack,
+        settings: &AppSettings,
+    ) {
+        if let Some(ref arcade) = self.arcade_snapshot {
+            let msg = i18n.format(
+                locale,
+                "solo.arcade_stage",
+                &[
+                    ("cur", &(arcade.stage_idx + 1).to_string()),
+                    ("tot", &arcade.stages.len().to_string()),
+                ],
+            );
+            egui::Area::new(egui::Id::unique("kairos_arcade_hud"))
+                .order(egui::Order::Background)
+                .fixed_pos(Pos2::new(24.0, 114.0))
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(10, 13, 18, 210))
+                        .stroke(Stroke::new(1.0, SIGNAL_ACCENT))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(msg).monospace().color(SIGNAL_ACCENT));
+                        });
+                });
+        } else if let Some(ref surv) = self.survival_snapshot {
+            let best = surv.best_streak.max(settings.survival_best_streak);
+            let msg = i18n.format(
+                locale,
+                "solo.survival_hud",
+                &[
+                    ("streak", &surv.streak.to_string()),
+                    ("best", &best.to_string()),
+                ],
+            );
+            egui::Area::new(egui::Id::unique("kairos_survival_hud"))
+                .order(egui::Order::Background)
+                .fixed_pos(Pos2::new(24.0, 114.0))
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(10, 13, 18, 210))
+                        .stroke(Stroke::new(1.0, GUARD_AMBER))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(msg).monospace().color(GUARD_AMBER));
+                        });
+                });
+        } else if let Some(ref trials) = self.combo_trial_snapshot
+            && let Some(trial) = trials.current_trial()
+        {
+            let mut next_clicked = false;
+            let mut prev_clicked = false;
+            let header = i18n.format(
+                locale,
+                "solo.trial_header",
+                &[
+                    ("cur", &(trials.trial_idx + 1).to_string()),
+                    ("tot", &trials.trials.len().to_string()),
+                    ("done", &trials.completed_count().to_string()),
+                ],
+            );
+            egui::Area::new(egui::Id::unique("kairos_trials_hud"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(Pos2::new(24.0, 116.0))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(10, 13, 18, 224))
+                        .stroke(Stroke::new(1.0, STAMINA_CYAN))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_width(250.0);
+                            ui.label(
+                                egui::RichText::new(header)
+                                    .monospace()
+                                    .strong()
+                                    .color(STAMINA_CYAN),
+                            );
+                            ui.label(i18n.get(locale, trial.title_key));
+                            ui.separator();
+                            for (si, step) in trial.steps.iter().enumerate() {
+                                let done = trials.completed[trials.trial_idx]
+                                    || si < trials.current_step;
+                                let prefix = if done { "[OK]" } else { "[ ]" };
+                                let col = if done {
+                                    Color32::from_rgb(76, 224, 146)
+                                } else {
+                                    TEXT_PRIMARY
+                                };
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{prefix} {}",
+                                        i18n.get(locale, step.label_key)
+                                    ))
+                                    .monospace()
+                                    .color(col),
+                                );
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui.button(i18n.get(locale, "solo.trial_prev")).clicked() {
+                                    prev_clicked = true;
+                                }
+                                if ui.button(i18n.get(locale, "solo.trial_next")).clicked() {
+                                    next_clicked = true;
+                                }
+                            });
+                        });
+                });
+            if prev_clicked {
+                self.pending_actions.push(UiScreenAction::SoloPrevTrial);
+            }
+            if next_clicked {
+                self.pending_actions.push(UiScreenAction::SoloNextTrial);
+            }
         }
     }
 

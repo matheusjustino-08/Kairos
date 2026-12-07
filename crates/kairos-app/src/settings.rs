@@ -264,6 +264,8 @@ pub struct AppSettings {
     pub hud: HudSettings,
     #[serde(default)]
     pub network: kairos_net::NetworkIceConfig,
+    #[serde(default)]
+    pub survival_best_streak: u32,
 }
 
 impl AppSettings {

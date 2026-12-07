@@ -595,6 +595,14 @@ impl KairosApp {
                 .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
             played_confirm = true;
         }
+        if let Some(best) = batch.survival_best_streak
+            && best > self.settings.survival_best_streak
+        {
+            self.settings.survival_best_streak = best;
+            let _ = self
+                .settings
+                .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
+        }
         if batch.save_controls {
             let _ = self
                 .controls
