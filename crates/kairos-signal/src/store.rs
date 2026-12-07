@@ -176,19 +176,25 @@ fn supabase_agent() -> ureq::Agent {
         .new_agent()
 }
 
+#[inline]
+pub(crate) fn should_send_bearer_header(service_key: &str) -> bool {
+    !service_key.trim().starts_with("sb_")
+}
+
 fn load_from_supabase(
     base_url: &str,
     service_key: &str,
 ) -> Result<(BTreeMap<String, LeaderboardEntry>, Vec<MatchRecord>, u64), String> {
     let agent = supabase_agent();
-    let bearer = format!("Bearer {service_key}");
+    let send_bearer = should_send_bearer_header(service_key);
 
-    let mut lb_resp = agent
+    let mut lb_req = agent
         .get(&format!("{base_url}/rest/v1/signal_leaderboard?select=*"))
-        .header("apikey", service_key)
-        .header("Authorization", &bearer)
-        .call()
-        .map_err(|e| e.to_string())?;
+        .header("apikey", service_key);
+    if send_bearer {
+        lb_req = lb_req.header("Authorization", &format!("Bearer {service_key}"));
+    }
+    let mut lb_resp = lb_req.call().map_err(|e| e.to_string())?;
     let lb_body = lb_resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     let rows: Vec<SupabasePlayerRow> =
         serde_json::from_str(&lb_body).map_err(|e| e.to_string())?;
@@ -207,14 +213,15 @@ fn load_from_supabase(
         );
     }
 
-    let mut hist_resp = agent
+    let mut hist_req = agent
         .get(&format!(
             "{base_url}/rest/v1/signal_match_history?select=*&order=id.desc&limit=100"
         ))
-        .header("apikey", service_key)
-        .header("Authorization", &bearer)
-        .call()
-        .map_err(|e| e.to_string())?;
+        .header("apikey", service_key);
+    if send_bearer {
+        hist_req = hist_req.header("Authorization", &format!("Bearer {service_key}"));
+    }
+    let mut hist_resp = hist_req.call().map_err(|e| e.to_string())?;
     let hist_body = hist_resp
         .body_mut()
         .read_to_string()
@@ -249,7 +256,7 @@ fn push_to_supabase(
     rec: MatchRecord,
 ) -> Result<(), String> {
     let agent = supabase_agent();
-    let bearer = format!("Bearer {service_key}");
+    let send_bearer = should_send_bearer_header(service_key);
 
     let stats_rows: Vec<SupabasePlayerRow> = [p1, p2]
         .into_iter()
@@ -266,15 +273,17 @@ fn push_to_supabase(
     if !stats_rows.is_empty()
         && let Ok(payload) = serde_json::to_string(&stats_rows)
     {
-        let _ = agent
+        let mut req = agent
             .post(&format!(
                 "{base_url}/rest/v1/signal_leaderboard?on_conflict=player_key"
             ))
             .header("apikey", service_key)
-            .header("Authorization", &bearer)
             .header("Content-Type", "application/json")
-            .header("Prefer", "resolution=merge-duplicates")
-            .send(&payload);
+            .header("Prefer", "resolution=merge-duplicates");
+        if send_bearer {
+            req = req.header("Authorization", &format!("Bearer {service_key}"));
+        }
+        let _ = req.send(&payload);
     }
 
     let match_row = SupabaseMatchRow {
@@ -291,12 +300,26 @@ fn push_to_supabase(
         timestamp_unix: rec.timestamp_unix,
     };
     if let Ok(payload) = serde_json::to_string(&match_row) {
-        let _ = agent
+        let mut req = agent
             .post(&format!("{base_url}/rest/v1/signal_match_history"))
             .header("apikey", service_key)
-            .header("Authorization", &bearer)
-            .header("Content-Type", "application/json")
-            .send(&payload);
+            .header("Content-Type", "application/json");
+        if send_bearer {
+            req = req.header("Authorization", &format!("Bearer {service_key}"));
+        }
+        let _ = req.send(&payload);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_send_bearer_header;
+
+    #[test]
+    fn skips_bearer_header_for_modern_supabase_secret_keys_and_keeps_it_for_jwt_keys() {
+        assert!(!should_send_bearer_header("sb_secret_example_key"));
+        assert!(!should_send_bearer_header("sb_publishable_example_key"));
+        assert!(should_send_bearer_header("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig"));
+    }
 }
