@@ -1,0 +1,39 @@
+id = "void_meteor"
+kind = "Melee"
+air_ok = true
+ground_bounce = true
+tracking_frames = 6
+cancel_into_dash_on_hit = false
+startup_frames = 10
+active_frames = 4
+recovery_frames = 16
+damage = 96
+chip_damage = 14
+guard_damage = 190
+stamina_cost = 60
+hitstop_frames = 6
+hitstun_frames = 24
+blockstun_frames = 12
+pushback_on_hit = "0.48"
+pushback_on_block = "0.38"
+launch_vel_y = "0.00"
+hitbox_radius = "0.26"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "sky_barrage"
+
+[hitbox_a]
+x = "0.30"
+y = "0.85"
+z = "0.00"
+
+[hitbox_b]
+x = "1.42"
+y = "1.40"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

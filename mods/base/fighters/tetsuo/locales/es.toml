@@ -26,3 +26,28 @@ description = "Proyectil raso que presiona la distancia media y la barra de guar
 [moves.meteor_drop]
 name = "Caída Meteórica"
 description = "Golpe aéreo pesado con amplia cobertura descendente."
+
+
+[moves.throw]
+name = "Lanzamiento Coloso"
+description = "Agarre rápido de 6f que supera guardia; mantén Atrás para invertir lados."
+
+[moves.titan_suplex]
+name = "Suplex Titánico (Agarre Especial)"
+description = "Agarre especial inmune a Throw Tech; evádelo saltando o con Snap-Step."
+
+[moves.sky_upper]
+name = "Gancho Colosal"
+description = "Antiaéreo con inmunidad superior que lanza al oponente hacia arriba."
+
+[moves.crater_slam]
+name = "Impacto Cráter"
+description = "Golpe descendente sísmico que causa Ground Bounce (máx. 1 por combo)."
+
+[moves.ex_iron_juggernaut]
+name = "EX Coloso de Hierro"
+description = "Cuesta 25 de Kairós. Otorga 1 hit de armadura y embestida con rebote de pared."
+
+[moves.super_cataclysm_press]
+name = "SÚPER: Prensa Cataclismo"
+description = "Cuesta 100 de Kairós. Ataque devastador con Super Flash de 14f y gran daño."

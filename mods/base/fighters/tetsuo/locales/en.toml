@@ -26,3 +26,28 @@ description = "Ground-hugging shockwave projectile that controls midrange approa
 [moves.meteor_drop]
 name = "Meteor Drop"
 description = "Heavy aerial axe smash with wide downward hitbox coverage."
+
+
+[moves.throw]
+name = "Colossus Toss"
+description = "6-frame close throw bypassing guard; hold Back to swap sides and slam toward the wall."
+
+[moves.titan_suplex]
+name = "Titan Suplex (Command Grab)"
+description = "Untechable heavy Command Grab bypassing block and Throw Tech; evade with Jump or Snap-Step."
+
+[moves.sky_upper]
+name = "Colossus Upper"
+description = "Anti-air uppercut with upper-body immunity launching rivals skyward."
+
+[moves.crater_slam]
+name = "Crater Slam"
+description = "Seismic downward hammer smash causing Ground Bounce (max 1 per combo)."
+
+[moves.ex_iron_juggernaut]
+name = "EX Iron Juggernaut"
+description = "Costs 25 Kairós Meter. Gains 1-hit armor and delivers a wall-bouncing shoulder tackle."
+
+[moves.super_cataclysm_press]
+name = "SUPER: Cataclysm Press"
+description = "Costs 100 Kairós Meter. Earth-shattering Super with 14f Super Flash and massive damage."

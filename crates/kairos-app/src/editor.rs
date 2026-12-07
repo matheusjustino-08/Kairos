@@ -351,7 +351,12 @@ impl EditorState {
                                         egui::ComboBox::from_id_salt("kairos_move_kind")
                                             .selected_text(kind_txt)
                                             .show_ui(ui, |ui| {
-                                                for k in [MoveKind::Melee, MoveKind::Projectile] {
+                                                for k in [
+                                                    MoveKind::Melee,
+                                                    MoveKind::Projectile,
+                                                    MoveKind::Throw,
+                                                    MoveKind::CommandGrab,
+                                                ] {
                                                     let lbl = i18n.get(locale, kind_key(k));
                                                     if ui.selectable_value(&mut mv.kind, k, lbl).changed() {
                                                         move_changed = true;
@@ -588,6 +593,8 @@ fn kind_key(kind: MoveKind) -> &'static str {
     match kind {
         MoveKind::Melee => "editor.kind_melee",
         MoveKind::Projectile => "editor.kind_projectile",
+        MoveKind::Throw => "editor.kind_throw",
+        MoveKind::CommandGrab => "editor.kind_command_grab",
     }
 }
 

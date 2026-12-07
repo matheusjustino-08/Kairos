@@ -137,6 +137,7 @@ pub fn build_scene_lines_with_flags_into(
                 }
                 FighterState::Blockstun { .. } | FighterState::Guard => [1.00, 0.82, 0.15, 1.0],
                 FighterState::Dodge { .. } => [0.55, 1.00, 1.00, 1.0],
+                FighterState::Thrown { .. } => [0.95, 0.25, 0.90, 1.0],
                 _ => [0.12, 0.92, 0.98, 1.0],
             };
             push_capsule(verts, fighter.hurtbox_capsule(stats), hurtbox_color, 16);

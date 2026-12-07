@@ -1,0 +1,40 @@
+id = "ex_gale_blitz"
+kind = "Melee"
+air_ok = true
+wall_bounce = true
+kairos_cost = 25
+tracking_frames = 10
+cancel_into_dash_on_hit = true
+startup_frames = 6
+active_frames = 5
+recovery_frames = 14
+damage = 145
+chip_damage = 24
+guard_damage = 250
+stamina_cost = 0
+hitstop_frames = 7
+hitstun_frames = 26
+blockstun_frames = 14
+pushback_on_hit = "1.30"
+pushback_on_block = "0.60"
+launch_vel_y = "0.08"
+hitbox_radius = "0.30"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "flash_dash_strike"
+
+[hitbox_a]
+x = "0.25"
+y = "1.05"
+z = "0.00"
+
+[hitbox_b]
+x = "1.58"
+y = "1.50"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

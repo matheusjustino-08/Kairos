@@ -26,3 +26,24 @@ description = "Ataque veloz tras Snap-Step para castigar errores a distancia."
 [moves.sky_barrage]
 name = "Descarga Celeste"
 description = "Ráfaga aérea arcana que mantiene control vertical desde el aire."
+
+
+[moves.throw]
+name = "Vínculo Gravitacional"
+description = "Agarre rápido de 6f que supera guardia; mantén Atrás para invertir posiciones."
+
+[moves.astral_pillar]
+name = "Pilar Astral"
+description = "Antiaéreo arcano con inmunidad superior que lanza al oponente para juggle."
+
+[moves.void_meteor]
+name = "Meteoro del Vacío"
+description = "Remate descendente que provoca Ground Bounce (1x por combo)."
+
+[moves.ex_prism_barrage]
+name = "EX Ráfaga Prisma"
+description = "Cuesta 25 de Kairós. Dispara dos rayos astrales gemelos a través de la arena."
+
+[moves.super_singularity_ray]
+name = "SÚPER: Rayo Singularidad"
+description = "Cuesta 100 de Kairós. Súper haz arcano con Super Flash de 14f y rebote de pared."

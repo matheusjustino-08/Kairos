@@ -768,6 +768,19 @@ impl WireframeRenderer {
                     }
                 }
                 SimEventKind::ProjectileClash { .. } => self.camera.add_trauma(0.28),
+                SimEventKind::ExActivated { .. } => self.camera.add_trauma(0.25),
+                SimEventKind::ThrowTech { .. } => self.camera.add_trauma(0.26),
+                SimEventKind::ThrowCompleted { .. } | SimEventKind::GroundBounce { .. } => {
+                    self.camera.add_trauma(0.55);
+                }
+                SimEventKind::Trade { .. } => self.camera.add_trauma(0.40),
+                SimEventKind::SuperActivated { .. } => {
+                    self.camera.dramatic_zoom_timer = 0.45;
+                    self.camera.add_trauma(0.50);
+                    if impact_active && self.impact_frame_queue.is_empty() {
+                        self.impact_frame_queue.extend([1, 3, 2, 1]);
+                    }
+                }
                 SimEventKind::RoundKo { .. } | SimEventKind::TimeOver { .. } => {
                     self.ko_dramatic_timer = 0.80;
                     self.camera.dramatic_zoom_timer = 0.85;
@@ -969,6 +982,7 @@ impl WireframeRenderer {
                             | FighterState::Blockstun { .. }
                             | FighterState::GuardBreak { .. }
                             | FighterState::Knockdown { .. }
+                            | FighterState::Thrown { .. }
                     ) {
                     let phase = (state.frame as f32) * 2.3 + (p as f32) * 1.1;
                     Vec3::new(phase.sin() * 0.026, 0.0, phase.cos() * 0.018)

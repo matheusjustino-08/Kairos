@@ -26,3 +26,24 @@ description = "Golpe cercano especializado en romper la guardia del oponente."
 [moves.wind_kunai]
 name = "Kunai del Viento"
 description = "Proyectil veloz y económico para acortar distancias."
+
+
+[moves.throw]
+name = "Giro del Vendaval"
+description = "Agarre ágil de 6f que supera guardia; mantén Atrás para invertir lados."
+
+[moves.rising_fang]
+name = "Colmillo Ascendente"
+description = "Antiaéreo con inmunidad superior que lanza al oponente verticalmente."
+
+[moves.tempest_drop]
+name = "Caída Tempestad"
+description = "Golpe acrobático que provoca Ground Bounce (1x por combo)."
+
+[moves.ex_gale_blitz]
+name = "EX Blitz Vendaval"
+description = "Cuesta 25 de Kairós. Embestida veloz con rebote de pared al impactar."
+
+[moves.super_storm_requiem]
+name = "SÚPER: Réquiem de Tormenta"
+description = "Cuesta 100 de Kairós. Huracán carmesí con Super Flash de 14f."

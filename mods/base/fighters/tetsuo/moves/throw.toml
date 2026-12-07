@@ -1,0 +1,38 @@
+id = "throw"
+kind = "Throw"
+air_ok = false
+tracking_frames = 4
+cancel_into_dash_on_hit = false
+startup_frames = 6
+active_frames = 3
+recovery_frames = 18
+damage = 130
+chip_damage = 0
+guard_damage = 0
+stamina_cost = 0
+hitstop_frames = 5
+hitstun_frames = 24
+blockstun_frames = 0
+pushback_on_hit = "1.90"
+pushback_on_block = "0.40"
+launch_vel_y = "0.00"
+hitbox_radius = "0.30"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "jab"
+
+[hitbox_a]
+x = "0.20"
+y = "1.15"
+z = "0.00"
+
+[hitbox_b]
+x = "1.12"
+y = "1.40"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

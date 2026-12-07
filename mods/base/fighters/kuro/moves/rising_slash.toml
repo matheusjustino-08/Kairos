@@ -1,0 +1,40 @@
+id = "rising_slash"
+kind = "Melee"
+air_ok = false
+launcher = true
+anti_air = true
+tracking_frames = 6
+cancel_into_dash_on_hit = true
+startup_frames = 8
+active_frames = 4
+recovery_frames = 16
+damage = 96
+chip_damage = 14
+guard_damage = 180
+stamina_cost = 60
+hitstop_frames = 6
+hitstun_frames = 26
+blockstun_frames = 12
+pushback_on_hit = "0.35"
+pushback_on_block = "0.35"
+launch_vel_y = "0.22"
+hitbox_radius = "0.28"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "cross_slash"
+
+[hitbox_a]
+x = "0.30"
+y = "1.10"
+z = "0.00"
+
+[hitbox_b]
+x = "1.35"
+y = "1.95"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

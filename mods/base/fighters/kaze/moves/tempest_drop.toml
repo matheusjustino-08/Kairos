@@ -1,0 +1,39 @@
+id = "tempest_drop"
+kind = "Melee"
+air_ok = true
+ground_bounce = true
+tracking_frames = 6
+cancel_into_dash_on_hit = false
+startup_frames = 9
+active_frames = 4
+recovery_frames = 15
+damage = 92
+chip_damage = 12
+guard_damage = 180
+stamina_cost = 55
+hitstop_frames = 6
+hitstun_frames = 24
+blockstun_frames = 12
+pushback_on_hit = "0.42"
+pushback_on_block = "0.34"
+launch_vel_y = "0.00"
+hitbox_radius = "0.26"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "air_dive"
+
+[hitbox_a]
+x = "0.25"
+y = "0.85"
+z = "0.00"
+
+[hitbox_b]
+x = "1.28"
+y = "1.35"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

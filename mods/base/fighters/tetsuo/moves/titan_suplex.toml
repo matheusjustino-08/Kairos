@@ -1,0 +1,38 @@
+id = "titan_suplex"
+kind = "CommandGrab"
+air_ok = false
+tracking_frames = 6
+cancel_into_dash_on_hit = false
+startup_frames = 8
+active_frames = 3
+recovery_frames = 24
+damage = 195
+chip_damage = 0
+guard_damage = 0
+stamina_cost = 60
+hitstop_frames = 7
+hitstun_frames = 28
+blockstun_frames = 0
+pushback_on_hit = "2.10"
+pushback_on_block = "0.40"
+launch_vel_y = "0.00"
+hitbox_radius = "0.32"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "earth_shatter"
+
+[hitbox_a]
+x = "0.20"
+y = "1.10"
+z = "0.00"
+
+[hitbox_b]
+x = "1.22"
+y = "1.45"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

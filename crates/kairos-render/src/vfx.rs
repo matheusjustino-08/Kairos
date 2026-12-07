@@ -16,6 +16,7 @@ enum BurstKind {
     PerfectParry,
     GuardBreak,
     KairosCancel(KairosCancelKind),
+    SuperFlash,
     ProjClash,
 }
 
@@ -29,6 +30,7 @@ impl BurstKind {
             Self::PerfectParry => "perfect_parry",
             Self::GuardBreak => "guard_break",
             Self::KairosCancel(_) => "kairos_cancel",
+            Self::SuperFlash => "super_flash",
             Self::ProjClash => "proj_clash",
         }
     }
@@ -122,7 +124,7 @@ impl VfxSystem {
                 SimEventKind::AttackBlocked { .. } => {
                     self.push_burst(pos, BurstKind::Blocked, 0.22, evt.seq);
                 }
-                SimEventKind::PerfectParry { .. } => {
+                SimEventKind::PerfectParry { .. } | SimEventKind::ThrowTech { .. } => {
                     self.push_burst(pos + Vec3::new(0.0, 1.05, 0.0), BurstKind::PerfectParry, 0.34, evt.seq);
                 }
                 SimEventKind::GuardBroken { .. } => {
@@ -130,6 +132,22 @@ impl VfxSystem {
                 }
                 SimEventKind::KairosCancel { kind, .. } => {
                     self.push_burst(pos + Vec3::new(0.0, 0.95, 0.0), BurstKind::KairosCancel(kind), 0.38, evt.seq);
+                }
+                SimEventKind::ExActivated { .. } => {
+                    self.push_burst(
+                        pos + Vec3::new(0.0, 0.95, 0.0),
+                        BurstKind::KairosCancel(KairosCancelKind::Offensive),
+                        0.32,
+                        evt.seq,
+                    );
+                }
+                SimEventKind::SuperActivated { .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 1.05, 0.0), BurstKind::SuperFlash, 0.55, evt.seq);
+                }
+                SimEventKind::ThrowCompleted { .. }
+                | SimEventKind::GroundBounce { .. }
+                | SimEventKind::Trade { .. } => {
+                    self.push_burst(pos + Vec3::new(0.0, 0.85, 0.0), BurstKind::HeavyHit, 0.34, evt.seq);
                 }
                 SimEventKind::ProjectileClash { .. } => {
                     self.push_burst(pos, BurstKind::ProjClash, 0.26, evt.seq);
@@ -200,6 +218,7 @@ impl VfxSystem {
                     BurstKind::PerfectParry => (0.28 + t * 1.15) * scale,
                     BurstKind::GuardBreak => (0.30 + t * 1.65) * scale,
                     BurstKind::KairosCancel(_) => (0.32 + t * 1.55) * scale,
+                    BurstKind::SuperFlash => (0.45 + t * 2.15) * scale,
                     BurstKind::ProjClash => (0.20 + t * 0.85) * scale,
                 };
                 push_styled_burst(
@@ -278,6 +297,15 @@ impl VfxSystem {
                     push_ring(out, b.pos + Vec3::Y * (t * 0.35), ring_r * 0.65, 8, [0.96, 0.98, 1.0, alpha]);
                     let rays = ((10.0 * self.density).round() as usize).max(6);
                     push_radial_sparks(out, b.pos, 0.18, 0.50 + t * 1.25, rays, b.seed, primary);
+                }
+                BurstKind::SuperFlash => {
+                    let gold = [1.0, 0.86, 0.28, alpha];
+                    let crimson = [1.0, 0.22, 0.36, alpha];
+                    let ring_r = 0.45 + t * 2.15;
+                    push_ring(out, b.pos, ring_r, 12, gold);
+                    push_ring(out, b.pos + Vec3::Y * (t * 0.45), ring_r * 0.68, 10, crimson);
+                    let rays = ((14.0 * self.density).round() as usize).max(8);
+                    push_radial_sparks(out, b.pos, 0.22, 0.65 + t * 1.65, rays, b.seed, gold);
                 }
                 BurstKind::ProjClash => {
                     let r = 0.20 + t * 0.85;

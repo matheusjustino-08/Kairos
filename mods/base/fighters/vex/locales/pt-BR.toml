@@ -26,3 +26,24 @@ description = "Investida ágil durante o Snap-Step para punir golpes no vazio."
 [moves.sky_barrage]
 name = "Rajada Celeste"
 description = "Disparo aéreo arcano que mantém controle espacial durante saltos."
+
+
+[moves.throw]
+name = "Vínculo Gravitacional"
+description = "Agarrão rápido de 6f que vence guarda; segure Trás para inverter lados."
+
+[moves.astral_pillar]
+name = "Pilar Astral"
+description = "Antiaéreo arcano com imunidade superior que lança o oponente para juggle."
+
+[moves.void_meteor]
+name = "Meteoro do Vazio"
+description = "Impacto descendente que provoca Ground Bounce (1x por combo)."
+
+[moves.ex_prism_barrage]
+name = "EX Rajada Prisma"
+description = "Consome 25 de Kairós. Dispara dois raios astrais gêmeos pela arena."
+
+[moves.super_singularity_ray]
+name = "SUPER: Raio Singularidade"
+description = "Consome 100 de Kairós. Super feixe arcano com Super Flash de 14f e wall-bounce."

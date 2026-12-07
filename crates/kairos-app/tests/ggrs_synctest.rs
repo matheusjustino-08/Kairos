@@ -63,8 +63,8 @@ fn ggrs_synctest_core_pack_kuro_vs_kaze_1200_frames_zero_desyncs() {
         .expect("kuro vs kaze matchup must validate");
     assert_eq!(cfg.fighters[0].max_hp, 1000);
     assert_eq!(cfg.fighters[1].max_hp, 920);
-    assert_eq!(cfg.fighter_moves(0).len(), 6);
-    assert_eq!(cfg.fighter_moves(1).len(), 6);
+    assert!(cfg.fighter_moves(0).len() >= 11);
+    assert!(cfg.fighter_moves(1).len() >= 11);
 
     let mut runner_a = SyncTestRunner::new(cfg.clone(), 4).expect("runner A");
     let mut runner_b = SyncTestRunner::new(cfg, 4).expect("runner B");

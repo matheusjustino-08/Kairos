@@ -1,0 +1,41 @@
+id = "super_eclipse_drive"
+kind = "Melee"
+air_ok = false
+wall_bounce = true
+kairos_cost = 100
+super_flash_frames = 14
+tracking_frames = 12
+cancel_into_dash_on_hit = false
+startup_frames = 6
+active_frames = 6
+recovery_frames = 22
+damage = 290
+chip_damage = 45
+guard_damage = 400
+stamina_cost = 0
+hitstop_frames = 10
+hitstun_frames = 34
+blockstun_frames = 18
+pushback_on_hit = "1.40"
+pushback_on_block = "0.80"
+launch_vel_y = "0.14"
+hitbox_radius = "0.34"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "guard_crusher"
+
+[hitbox_a]
+x = "0.30"
+y = "1.05"
+z = "0.00"
+
+[hitbox_b]
+x = "1.75"
+y = "1.55"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

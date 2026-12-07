@@ -162,6 +162,7 @@ pub(crate) mod tests {
             root_motion,
             root_motion_len: 22,
             anim_tag: SimMoveData::encode_anim_tag("jab"),
+            ..SimMoveData::default()
         };
 
         let energy_blast = SimMoveData {
@@ -192,6 +193,7 @@ pub(crate) mod tests {
             root_motion: [Vec3Fix::ZERO; MAX_MOVE_FRAMES],
             root_motion_len: 0,
             anim_tag: SimMoveData::encode_anim_tag("energy_blast"),
+            ..SimMoveData::default()
         };
 
         SimConfig::from_parts(arena, [stats, stats], vec![jab, energy_blast])
@@ -1240,5 +1242,494 @@ pub(crate) mod tests {
         inf_b.advance_frame(&cfg, [RawInput(RawInput::KAIROS_CANCEL), RawInput::NONE]);
         assert_eq!(inf_a.fighters[0].kairos_meter, crate::state::MAX_KAIROS_METER);
         assert_eq!(inf_a.blake3_hash(), inf_b.blake3_hash());
+    }
+
+    fn combat_fixture_config() -> SimConfig {
+        let mut base = fixture_config();
+        let mut moves = base.movesets[0].moves.clone();
+        // index 2: Throw (6f startup, 3f active)
+        moves.push(SimMoveData {
+            kind: MoveKind::Throw,
+            startup_frames: 6,
+            active_frames: 3,
+            recovery_frames: 18,
+            damage: 115,
+            hitstop_frames: 4,
+            hitstun_frames: 24,
+            pushback_on_hit: Fix::lit("1.80"),
+            hitbox_radius: Fix::lit("0.28"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("1.15"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.05"), Fix::lit("1.35"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("throw"),
+            ..SimMoveData::default()
+        });
+        // index 3: CommandGrab (8f startup, 3f active)
+        moves.push(SimMoveData {
+            kind: MoveKind::CommandGrab,
+            startup_frames: 8,
+            active_frames: 3,
+            recovery_frames: 24,
+            damage: 190,
+            hitstop_frames: 6,
+            hitstun_frames: 28,
+            pushback_on_hit: Fix::lit("2.00"),
+            hitbox_radius: Fix::lit("0.30"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("1.10"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.20"), Fix::lit("1.45"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("command_grab"),
+            ..SimMoveData::default()
+        });
+        // index 4: Anti-air Launcher
+        moves.push(SimMoveData {
+            kind: MoveKind::Melee,
+            launcher: true,
+            anti_air: true,
+            startup_frames: 6,
+            active_frames: 4,
+            recovery_frames: 14,
+            damage: 95,
+            guard_damage: 180,
+            hitstop_frames: 5,
+            hitstun_frames: 26,
+            blockstun_frames: 12,
+            pushback_on_hit: Fix::lit("0.30"),
+            launch_vel_y: Fix::lit("0.22"),
+            hitbox_radius: Fix::lit("0.30"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("1.00"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.35"), Fix::lit("2.05"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("launcher"),
+            ..SimMoveData::default()
+        });
+        // index 5: Ground-bounce strike
+        moves.push(SimMoveData {
+            kind: MoveKind::Melee,
+            air_ok: true,
+            ground_bounce: true,
+            startup_frames: 6,
+            active_frames: 4,
+            recovery_frames: 14,
+            damage: 90,
+            guard_damage: 180,
+            hitstop_frames: 5,
+            hitstun_frames: 24,
+            blockstun_frames: 12,
+            pushback_on_hit: Fix::lit("0.35"),
+            hitbox_radius: Fix::lit("0.30"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("0.85"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.35"), Fix::lit("1.65"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("ground_bounce"),
+            ..SimMoveData::default()
+        });
+        // index 6: EX Special (cost 25, armor 1, wall_bounce)
+        moves.push(SimMoveData {
+            kind: MoveKind::Melee,
+            kairos_cost: crate::state::EX_SPECIAL_COST,
+            armor_hits: 1,
+            wall_bounce: true,
+            startup_frames: 6,
+            active_frames: 4,
+            recovery_frames: 12,
+            damage: 140,
+            guard_damage: 250,
+            hitstop_frames: 6,
+            hitstun_frames: 24,
+            blockstun_frames: 14,
+            pushback_on_hit: Fix::lit("1.30"),
+            hitbox_radius: Fix::lit("0.32"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("1.05"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.50"), Fix::lit("1.45"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("ex_strike"),
+            ..SimMoveData::default()
+        });
+        // index 7: Super (cost 100, super_flash_frames 14)
+        moves.push(SimMoveData {
+            kind: MoveKind::Melee,
+            kairos_cost: crate::state::SUPER_ATTACK_COST,
+            super_flash_frames: 14,
+            wall_bounce: true,
+            startup_frames: 5,
+            active_frames: 6,
+            recovery_frames: 18,
+            damage: 280,
+            guard_damage: 400,
+            hitstop_frames: 9,
+            hitstun_frames: 34,
+            blockstun_frames: 18,
+            pushback_on_hit: Fix::lit("1.40"),
+            hitbox_radius: Fix::lit("0.34"),
+            hitbox_a: Vec3Fix::new(Fix::lit("0.20"), Fix::lit("1.00"), Fix::ZERO),
+            hitbox_b: Vec3Fix::new(Fix::lit("1.65"), Fix::lit("1.55"), Fix::ZERO),
+            anim_tag: SimMoveData::encode_anim_tag("super_drive"),
+            ..SimMoveData::default()
+        });
+
+        let trigs = vec![
+            MoveTrigger {
+                button: TriggerButton::Light,
+                context: TriggerContext::Ground,
+                move_id: 0,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Projectile,
+                context: TriggerContext::Any,
+                move_id: 1,
+                from_move_id: None,
+                priority: 10,
+            },
+            MoveTrigger {
+                button: TriggerButton::Throw,
+                context: TriggerContext::Ground,
+                move_id: 2,
+                from_move_id: None,
+                priority: 24,
+            },
+            MoveTrigger {
+                button: TriggerButton::Throw,
+                context: TriggerContext::Dash,
+                move_id: 3,
+                from_move_id: None,
+                priority: 32,
+            },
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Ground,
+                move_id: 4,
+                from_move_id: None,
+                priority: 18,
+            },
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Combo,
+                move_id: 5,
+                from_move_id: Some(4),
+                priority: 32,
+            },
+            MoveTrigger {
+                button: TriggerButton::GuardBreak,
+                context: TriggerContext::Air,
+                move_id: 5,
+                from_move_id: None,
+                priority: 22,
+            },
+            MoveTrigger {
+                button: TriggerButton::ExSpecial,
+                context: TriggerContext::Any,
+                move_id: 6,
+                from_move_id: None,
+                priority: 35,
+            },
+            MoveTrigger {
+                button: TriggerButton::Super,
+                context: TriggerContext::Any,
+                move_id: 7,
+                from_move_id: None,
+                priority: 40,
+            },
+        ];
+
+        base.movesets[0] = FighterMoveSet::new(moves.clone(), trigs.clone());
+        base.movesets[1] = FighterMoveSet::new(moves, trigs);
+        base
+    }
+
+    #[test]
+    fn throw_beats_guard_back_throw_wall_splats_and_7f_throw_tech_resets() {
+        let cfg = combat_fixture_config();
+
+        // 1. Conventional throw beats active guard and deals damage; twin run matches BLAKE3.
+        let mut a = GameState::new(&cfg);
+        let mut b = GameState::new(&cfg);
+        a.fighters[0].pos.x = Fix::lit("-0.45");
+        a.fighters[1].pos.x = Fix::lit("0.45");
+        b.fighters[0].pos.x = Fix::lit("-0.45");
+        b.fighters[1].pos.x = Fix::lit("0.45");
+
+        let p2_guard = RawInput(RawInput::GUARD);
+        a.advance_frame(&cfg, [RawInput(RawInput::THROW), p2_guard]);
+        b.advance_frame(&cfg, [RawInput(RawInput::THROW), p2_guard]);
+        let mut saw_completed = false;
+        for _ in 0..30 {
+            let seq0 = a.events.total_emitted();
+            a.advance_frame(&cfg, [RawInput::NONE, p2_guard]);
+            b.advance_frame(&cfg, [RawInput::NONE, p2_guard]);
+            if a.events.iter().any(|e| {
+                e.seq >= seq0
+                    && matches!(
+                        e.kind,
+                        SimEventKind::ThrowCompleted {
+                            attacker: 0,
+                            defender: 1,
+                            back_throw: false,
+                            ..
+                        }
+                    )
+            }) {
+                saw_completed = true;
+            }
+        }
+        assert!(saw_completed, "throw must bypass guard and complete");
+        assert!(a.fighters[1].hp < 1000);
+        assert_eq!(a.blake3_hash(), b.blake3_hash());
+
+        // 2. Throw Tech within 7f window emits ThrowTech and avoids throw damage
+        let mut tech_st = GameState::new(&cfg);
+        tech_st.fighters[0].pos.x = Fix::lit("-0.45");
+        tech_st.fighters[1].pos.x = Fix::lit("0.45");
+        let hp_before = tech_st.fighters[1].hp;
+        tech_st.advance_frame(&cfg, [RawInput(RawInput::THROW), RawInput::NONE]);
+        let mut saw_started = false;
+        let mut saw_tech = false;
+        for _ in 0..20 {
+            let p2_in = if saw_started {
+                RawInput(RawInput::THROW)
+            } else {
+                RawInput::NONE
+            };
+            let seq0 = tech_st.events.total_emitted();
+            tech_st.advance_frame(&cfg, [RawInput::NONE, p2_in]);
+            if tech_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ThrowStarted { .. }))
+            {
+                saw_started = true;
+            }
+            if tech_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ThrowTech { .. }))
+            {
+                saw_tech = true;
+                break;
+            }
+        }
+        assert!(saw_tech, "pressing throw inside 7f tech window must trigger ThrowTech");
+        assert_eq!(tech_st.fighters[1].hp, hp_before);
+
+        // 3. Back-throw swaps sides and causes wall-splat near the arena edge
+        let mut wall_st = GameState::new(&cfg);
+        wall_st.fighters[0].pos.x = Fix::lit("-7.8");
+        wall_st.fighters[1].pos.x = Fix::lit("-6.9");
+        let mut saw_wall = false;
+        let mut saw_back = false;
+        wall_st.advance_frame(
+            &cfg,
+            [RawInput(RawInput::THROW | RawInput::MOVE_BACK), RawInput::NONE],
+        );
+        for _ in 0..25 {
+            let seq0 = wall_st.events.total_emitted();
+            wall_st.advance_frame(&cfg, [RawInput(RawInput::MOVE_BACK), RawInput::NONE]);
+            if wall_st.events.iter().any(|e| {
+                e.seq >= seq0
+                    && matches!(e.kind, SimEventKind::ThrowCompleted { back_throw: true, .. })
+            }) {
+                saw_back = true;
+            }
+            if wall_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::WallContact { player: 1, .. }))
+            {
+                saw_wall = true;
+            }
+        }
+        assert!(saw_back, "holding Back during throw must execute back_throw");
+        assert!(saw_wall, "back-throw near boundary must trigger WallContact splat");
+    }
+
+    #[test]
+    fn command_grab_ignores_throw_tech_and_whiffs_vs_jump_or_dodge() {
+        let cfg = combat_fixture_config();
+
+        // CommandGrab from Forward Dash + Throw beats P2 guarding, and pressing Throw after
+        // ThrowStarted cannot Throw-Tech out of it.
+        let mut grab_st = GameState::new(&cfg);
+        grab_st.fighters[0].pos.x = Fix::lit("-0.55");
+        grab_st.fighters[1].pos.x = Fix::lit("0.45");
+        grab_st.advance_frame(&cfg, [RawInput(RawInput::DASH | RawInput::MOVE_FORWARD), RawInput(RawInput::GUARD)]);
+        grab_st.advance_frame(&cfg, [RawInput(RawInput::THROW), RawInput(RawInput::GUARD)]);
+        let mut saw_started = false;
+        let mut completed = false;
+        let mut teched = false;
+        for _ in 0..35 {
+            let p2_in = if saw_started {
+                RawInput(RawInput::THROW)
+            } else {
+                RawInput(RawInput::GUARD)
+            };
+            let seq0 = grab_st.events.total_emitted();
+            grab_st.advance_frame(&cfg, [RawInput::NONE, p2_in]);
+            if grab_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ThrowStarted { command_grab: true, .. }))
+            {
+                saw_started = true;
+            }
+            if grab_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ThrowTech { .. }))
+            {
+                teched = true;
+            }
+            if grab_st
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ThrowCompleted { attacker: 0, .. }))
+            {
+                completed = true;
+            }
+        }
+        assert!(saw_started, "command grab must initiate throw");
+        assert!(!teched, "command grab must ignore Throw Tech");
+        assert!(completed, "command grab must connect deterministically");
+
+        // Jump evades CommandGrab
+        let mut evade_st = GameState::new(&cfg);
+        evade_st.fighters[0].pos.x = Fix::lit("-0.55");
+        evade_st.fighters[1].pos.x = Fix::lit("0.45");
+        let hp_before = evade_st.fighters[1].hp;
+        evade_st.advance_frame(&cfg, [RawInput(RawInput::DASH | RawInput::MOVE_FORWARD), RawInput(RawInput::JUMP)]);
+        evade_st.advance_frame(&cfg, [RawInput(RawInput::THROW), RawInput::NONE]);
+        for _ in 0..20 {
+            evade_st.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(evade_st.fighters[1].hp, hp_before, "airborne defender must avoid grounded command grab");
+    }
+
+    #[test]
+    fn launcher_anti_air_ground_bounce_priority_and_trade_behave_deterministically() {
+        let cfg = combat_fixture_config();
+
+        // 1. Launcher + Ground Bounce once per combo
+        let mut st = GameState::new(&cfg);
+        st.fighters[0].pos.x = Fix::lit("-0.45");
+        st.fighters[1].pos.x = Fix::lit("0.45");
+        st.advance_frame(&cfg, [RawInput(RawInput::ATTACK_GUARD_BREAK), RawInput::NONE]);
+        let mut saw_gb = 0u32;
+        for f in 0..45 {
+            let p1_in = if f == 8 {
+                RawInput(RawInput::ATTACK_GUARD_BREAK)
+            } else {
+                RawInput::NONE
+            };
+            let seq0 = st.events.total_emitted();
+            st.advance_frame(&cfg, [p1_in, RawInput::NONE]);
+            saw_gb += st
+                .events
+                .iter()
+                .filter(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::GroundBounce { player: 1 }))
+                .count() as u32;
+        }
+        assert_eq!(saw_gb, 1, "combo must emit GroundBounce at most once");
+
+        // 2. Priority Super (rank 4) beats Light (rank 1) cleanly on same-frame active hitboxes
+        let mut prio = GameState::new(&cfg);
+        prio.fighters[0].pos.x = Fix::lit("-0.45");
+        prio.fighters[1].pos.x = Fix::lit("0.45");
+        prio.fighters[0].kairos_meter = 100;
+        prio.advance_frame(&cfg, [RawInput(RawInput::SUPER_ATTACK), RawInput::NONE]);
+        for f in 0..25 {
+            let p2_in = if f == 12 {
+                RawInput(RawInput::ATTACK_LIGHT)
+            } else {
+                RawInput::NONE
+            };
+            prio.advance_frame(&cfg, [RawInput::NONE, p2_in]);
+        }
+        assert_eq!(prio.fighters[0].hp, 1000, "Super priority must win clash without taking P2 Light trade");
+        assert!(prio.fighters[1].hp < 1000);
+
+        // 3. Equal priority (Light vs Light) triggers Trade
+        let mut trade = GameState::new(&cfg);
+        trade.fighters[0].pos.x = Fix::lit("-0.45");
+        trade.fighters[1].pos.x = Fix::lit("0.45");
+        trade.advance_frame(&cfg, [RawInput(RawInput::ATTACK_LIGHT), RawInput(RawInput::ATTACK_LIGHT)]);
+        let mut saw_trade = false;
+        for _ in 0..15 {
+            let seq0 = trade.events.total_emitted();
+            trade.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            if trade
+                .events
+                .iter()
+                .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::Trade { .. }))
+            {
+                saw_trade = true;
+            }
+        }
+        assert!(saw_trade, "same-priority simultaneous hitboxes must trade");
+        assert!(trade.fighters[0].hp < 1000 && trade.fighters[1].hp < 1000);
+    }
+
+    #[test]
+    fn kairos_economy_25_50_100_super_freeze_and_round_carry() {
+        let cfg = combat_fixture_config();
+        let mut st = GameState::new(&cfg);
+        st.fighters[0].pos.x = Fix::lit("-0.55");
+        st.fighters[1].pos.x = Fix::lit("0.45");
+
+        // Below 25 meter: EX is blocked
+        st.fighters[0].kairos_meter = 24;
+        let seq0 = st.events.total_emitted();
+        st.advance_frame(&cfg, [RawInput(RawInput::EX_SPECIAL), RawInput::NONE]);
+        assert!(!st
+            .events
+            .iter()
+            .any(|e| e.seq >= seq0 && matches!(e.kind, SimEventKind::ExActivated { .. })));
+
+        // Exactly 25 meter: EX fires and consumes 25
+        st.fighters[0].kairos_meter = 25;
+        let seq1 = st.events.total_emitted();
+        st.advance_frame(&cfg, [RawInput(RawInput::EX_SPECIAL), RawInput::NONE]);
+        assert!(st
+            .events
+            .iter()
+            .any(|e| e.seq >= seq1 && matches!(e.kind, SimEventKind::ExActivated { player: 0, .. })));
+        assert_eq!(st.fighters[0].kairos_meter, 0);
+
+        // Super blocked at 99, fires at 100 with 14f super freeze and consumes 100
+        let mut blocked_sup = GameState::new(&cfg);
+        blocked_sup.fighters[0].pos.x = Fix::lit("-0.55");
+        blocked_sup.fighters[1].pos.x = Fix::lit("0.45");
+        blocked_sup.fighters[0].kairos_meter = 99;
+        let seq2 = blocked_sup.events.total_emitted();
+        blocked_sup.advance_frame(&cfg, [RawInput(RawInput::SUPER_ATTACK), RawInput::NONE]);
+        assert!(!blocked_sup
+            .events
+            .iter()
+            .any(|e| e.seq >= seq2 && matches!(e.kind, SimEventKind::SuperActivated { .. })));
+
+        let mut sup_a = GameState::new(&cfg);
+        let mut sup_b = GameState::new(&cfg);
+        sup_a.fighters[0].pos.x = Fix::lit("-0.55");
+        sup_a.fighters[1].pos.x = Fix::lit("0.45");
+        sup_b.fighters[0].pos.x = Fix::lit("-0.55");
+        sup_b.fighters[1].pos.x = Fix::lit("0.45");
+        sup_a.fighters[0].kairos_meter = 100;
+        sup_b.fighters[0].kairos_meter = 100;
+        let seq3 = sup_a.events.total_emitted();
+        sup_a.advance_frame(&cfg, [RawInput(RawInput::SUPER_ATTACK), RawInput::NONE]);
+        sup_b.advance_frame(&cfg, [RawInput(RawInput::SUPER_ATTACK), RawInput::NONE]);
+        assert!(sup_a.events.iter().any(|e| {
+            e.seq >= seq3
+                && matches!(
+                    e.kind,
+                    SimEventKind::SuperActivated {
+                        player: 0,
+                        flash_frames: 14,
+                        ..
+                    }
+                )
+        }));
+        assert_eq!(sup_a.super_freeze_remaining, 14);
+        assert_eq!(sup_a.fighters[0].kairos_meter, 0);
+        for _ in 0..25 {
+            sup_a.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+            sup_b.advance_frame(&cfg, [RawInput::NONE, RawInput::NONE]);
+        }
+        assert_eq!(sup_a.blake3_hash(), sup_b.blake3_hash());
     }
 }

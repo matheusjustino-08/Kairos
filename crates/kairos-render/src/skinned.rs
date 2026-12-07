@@ -971,6 +971,7 @@ impl SkinnedModelAsset {
                 };
                 (track, remaining as f32 / 60.0, false)
             }
+            FighterState::Thrown { remaining, .. } => ("hitstun", remaining as f32 / 60.0, true),
         }
     }
 
@@ -1322,6 +1323,7 @@ pub fn fallback_anim_track_name(fighter: &Fighter, cfg: &SimConfig, player_idx: 
         FighterState::Blockstun { .. } => "blockstun".to_owned(),
         FighterState::GuardBreak { .. } => "guard_break".to_owned(),
         FighterState::Knockdown { .. } => "knockdown".to_owned(),
+        FighterState::Thrown { .. } => "hitstun".to_owned(),
     }
 }
 

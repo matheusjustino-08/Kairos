@@ -665,6 +665,10 @@ impl InputRouter {
             p1.set(RawInput::KAIROS_CANCEL, true);
         }
 
+        if self.is_bound_pressed(controls, ControlAction::Throw) {
+            p1.set(RawInput::THROW, true);
+        }
+
         let yaw_step = quantize_yaw_step(rel_yaw_deg);
         p1.with_yaw_step(yaw_step)
     }
@@ -708,6 +712,9 @@ impl InputRouter {
         }
         if self.pressed_keys.contains(&KeyCode::ControlRight) {
             p2.set(RawInput::KAIROS_CANCEL, true);
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyY) {
+            p2.set(RawInput::THROW, true);
         }
         p2
     }
@@ -878,6 +885,9 @@ fn sample_gamepad_with_controls(
     }
     if pad_action_pressed(pad, controls, ControlAction::Guard, Button::LeftTrigger2) {
         raw.set(RawInput::GUARD, true);
+    }
+    if pad_action_pressed(pad, controls, ControlAction::Throw, Button::LeftThumb) {
+        raw.set(RawInput::THROW, true);
     }
     if pad.is_pressed(Button::East) {
         raw.set(RawInput::DODGE, true);

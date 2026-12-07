@@ -1,14 +1,16 @@
 use kairos_math::{Capsule3D, Fix, Vec2Fix, Vec3Fix, cos_deg, sin_deg};
 
 use crate::SimConfig;
-use crate::input::{CleanInput, RawInput};
+use crate::arena::EdgeProp;
+use crate::input::{CleanInput, RawInput, TriggerButton};
 use crate::script::{NoopScriptHost, SimHook, SimScriptHost};
 use crate::state::{
-    COMBO_DECAY_KNOCKDOWN_LIMIT, Fighter, FighterMatchStats, FighterMoveSet, FighterSimStats,
-    FighterState, GameState, KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP, KNOCKDOWN_FRAMES,
-    KairosCancelKind, MAX_COMBO_HITS_BEFORE_KNOCKDOWN, MAX_KAIROS_METER, MAX_PROJECTILES,
-    MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase, SimEventKind,
-    SimEventQueue, SimMoveData, TriggerContext, WAKEUP_INVULN_FRAMES,
+    COMBO_DECAY_KNOCKDOWN_LIMIT, EX_SPECIAL_COST, Fighter, FighterMatchStats, FighterMoveSet,
+    FighterSimStats, FighterState, GameState, KAIROS_CANCEL_COST_MAIN, KAIROS_CANCEL_COST_STEP,
+    KNOCKDOWN_FRAMES, KairosCancelKind, MAX_COMBO_HITS_BEFORE_KNOCKDOWN, MAX_KAIROS_METER,
+    MAX_PROJECTILES, MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase,
+    SUPER_ATTACK_COST, SimEventKind, SimEventQueue, SimMoveData, THROW_TECH_WINDOW_FRAMES,
+    TriggerContext, WAKEUP_INVULN_FRAMES,
 };
 
 const ENGAGEMENT_RADIUS: Fix = Fix::lit("3.25");
@@ -18,6 +20,7 @@ struct StrikePayload {
     atk_idx: usize,
     def_idx: usize,
     move_id: u16,
+    priority_rank: u8,
     damage: i32,
     chip_damage: i32,
     guard_damage: i32,
@@ -26,6 +29,8 @@ struct StrikePayload {
     pushback_on_hit: Fix,
     pushback_on_block: Fix,
     launch_vel_y: Fix,
+    ground_bounce: bool,
+    wall_bounce: bool,
     contact_point: Vec3Fix,
 }
 
@@ -61,6 +66,8 @@ impl GameState {
             frame: 0,
             active_tick: 0,
             hitstop_remaining: 0,
+            super_freeze_remaining: 0,
+            super_freeze_owner: 0,
             rules,
             round_phase,
             round_timer_frames: rules.round_time_frames,
@@ -200,6 +207,13 @@ impl GameState {
         self.fighters[0].input_buffer.push_at_tick(clean[0], active_tick);
         self.fighters[1].input_buffer.push_at_tick(clean[1], active_tick);
 
+        // 1.5 Super Flash Freeze pauses combat physics/timers for dramatic focus while preserving buffered inputs.
+        if self.super_freeze_remaining > 0 {
+            self.super_freeze_remaining -= 1;
+            self.frame += 1;
+            return;
+        }
+
         // 2. Hitstop freezes physics/timers while keeping input buffers non-expiring (`active_tick` paused).
         //    Offensive Kairós Cancel and Defensive Guard Push remain responsive even during hitstop freeze.
         if self.hitstop_remaining > 0 {
@@ -291,7 +305,7 @@ impl GameState {
             }
         }
 
-        // Reset active combo streak & decay cleanly once defender leaves Hitstun / Knockdown.
+        // Reset active combo streak, decay & bounce tracking cleanly once defender leaves Hitstun / Knockdown.
         for p in 0..2 {
             if !matches!(
                 self.fighters[p].state,
@@ -299,6 +313,8 @@ impl GameState {
             ) {
                 self.fighters[p].combo_hits_taken = 0;
                 self.fighters[p].combo_decay_accum = Fix::ZERO;
+                self.fighters[p].ground_bounce_used_in_combo = false;
+                self.fighters[p].pending_ground_bounce = false;
                 self.match_stats[1 - p].current_combo = 0;
             }
         }
@@ -341,6 +357,8 @@ impl GameState {
         self.fighters[1].kairos_meter = kairos_carry[1];
         self.projectiles = [Projectile::default(); MAX_PROJECTILES];
         self.hitstop_remaining = 0;
+        self.super_freeze_remaining = 0;
+        self.super_freeze_owner = 0;
         self.idle_regen_ticks = [0, 0];
         self.current_round = self.current_round.saturating_add(1);
         self.round_timer_frames = self.rules.round_time_frames;
@@ -572,7 +590,8 @@ impl GameState {
                 | FighterState::Hitstun { .. }
                 | FighterState::Blockstun { .. }
                 | FighterState::GuardBreak { .. }
-                | FighterState::Knockdown { .. } => {
+                | FighterState::Knockdown { .. }
+                | FighterState::Thrown { .. } => {
                     f.tracking_locked = false;
                 }
                 FighterState::Attack {
@@ -621,12 +640,19 @@ impl GameState {
         let moveset = &cfg.movesets[p];
         let moves = moveset.moves.as_slice();
         let mut spawn_req: Option<(u16, Vec3Fix, Vec3Fix)> = None;
+        let mut ground_bounced = false;
+        let mut throw_tech_req: Option<u8> = None;
+        let mut throw_finish_req: Option<(u8, u16, bool)> = None;
 
         if self.try_process_kairos_cancel(p, cfg, lock_dir, frame, active_tick, false) {
             let f = &mut self.fighters[p];
-            step_air_gravity_only(f, &stats, rule_grav);
+            if step_air_gravity_only(f, &stats, rule_grav) {
+                let bpos = f.pos;
+                self.events
+                    .push(frame, SimEventKind::GroundBounce { player: p as u8 }, bpos);
+            }
             if self.rules.infinite_kairos {
-                f.kairos_meter = MAX_KAIROS_METER;
+                self.fighters[p].kairos_meter = MAX_KAIROS_METER;
             }
             return;
         }
@@ -716,6 +742,7 @@ impl GameState {
 
                     let total = mv.total_frames();
                     if elapsed + 1 >= total {
+                        f.armor_remaining = 0;
                         f.state = if f.grounded {
                             FighterState::Idle
                         } else {
@@ -748,7 +775,17 @@ impl GameState {
                         if mv.kind == MoveKind::Projectile && next_elapsed == mv.startup_frames {
                             spawn_req = Some((move_id, f.pos, f.facing));
                         }
-                        step_air_gravity_only(f, &stats, rule_grav);
+                        if step_air_gravity_only(f, &stats, rule_grav) {
+                            ground_bounced = true;
+                        }
+                        let bpos = f.pos;
+                        if ground_bounced {
+                            self.events.push(
+                                frame,
+                                SimEventKind::GroundBounce { player: p as u8 },
+                                bpos,
+                            );
+                        }
                         if let Some((mid, pos, facing)) = spawn_req {
                             self.spawn_projectile_from_move(p, cfg, mid, pos, facing, opp_snap.0, frame);
                         }
@@ -802,7 +839,14 @@ impl GameState {
                         f.state = FighterState::Hitstun {
                             remaining: remaining - 1,
                         };
-                        step_air_gravity_only(f, &stats, rule_grav);
+                        if step_air_gravity_only(f, &stats, rule_grav) {
+                            let bpos = f.pos;
+                            self.events.push(
+                                frame,
+                                SimEventKind::GroundBounce { player: p as u8 },
+                                bpos,
+                            );
+                        }
                         return;
                     }
                 }
@@ -837,16 +881,58 @@ impl GameState {
                     if f.grounded {
                         decay_ground_slide(f, stats.run_speed * Fix::lit("0.45"));
                     }
-                    step_air_gravity_only(f, &stats, rule_grav);
+                    if step_air_gravity_only(f, &stats, rule_grav) {
+                        ground_bounced = true;
+                    }
                     if remaining == 0 && f.grounded {
                         f.state = FighterState::Idle;
                         f.wakeup_invuln_frames = WAKEUP_INVULN_FRAMES;
                         f.combo_hits_taken = 0;
                         f.combo_decay_accum = Fix::ZERO;
+                        f.ground_bounce_used_in_combo = false;
+                        f.pending_ground_bounce = false;
                         finish_action_early = true;
                     } else {
                         f.state = FighterState::Knockdown {
                             remaining: remaining.saturating_sub(1),
+                        };
+                        let bpos = f.pos;
+                        if ground_bounced {
+                            self.events.push(
+                                frame,
+                                SimEventKind::GroundBounce { player: p as u8 },
+                                bpos,
+                            );
+                        }
+                        return;
+                    }
+                }
+                FighterState::Thrown {
+                    by,
+                    move_id,
+                    techable,
+                    tech_window,
+                    remaining,
+                    back_throw,
+                } => {
+                    if techable && tech_window > 0 && f.input_buffer.consume_buffered_throw(active_tick)
+                    {
+                        throw_tech_req = Some(by);
+                    } else if remaining == 0 {
+                        throw_finish_req = Some((by, move_id, back_throw));
+                    } else {
+                        let hold = opp_snap.0 + opp_snap.1 * Fix::lit("0.85");
+                        f.pos.x = hold.x;
+                        f.pos.z = hold.z;
+                        f.vel = Vec3Fix::ZERO;
+                        f.facing = lock_dir;
+                        f.state = FighterState::Thrown {
+                            by,
+                            move_id,
+                            techable,
+                            tech_window: tech_window.saturating_sub(1),
+                            remaining: remaining - 1,
+                            back_throw,
                         };
                         return;
                     }
@@ -1004,6 +1090,108 @@ impl GameState {
             let _ = finish_action_early;
         }
 
+        if let Some(by) = throw_tech_req {
+            let thrower_idx = (by as usize).min(1);
+            for idx in [p, thrower_idx] {
+                self.fighters[idx].state = FighterState::Idle;
+                self.fighters[idx].vel = Vec3Fix::ZERO;
+                self.fighters[idx].tracking_locked = false;
+                self.fighters[idx].armor_remaining = 0;
+            }
+            self.apply_pushback_with_wall_transfer(cfg, thrower_idx, p, Fix::lit("0.95"), frame);
+            self.hitstop_remaining = self.hitstop_remaining.max(6);
+            let mid_pos = self.fighters[p].pos;
+            self.events.push(
+                frame,
+                SimEventKind::ThrowTech {
+                    p1: by,
+                    p2: p as u8,
+                },
+                mid_pos,
+            );
+            return;
+        }
+
+        if let Some((by, move_id, back_throw)) = throw_finish_req {
+            let thrower_idx = (by as usize).min(1);
+            let base_dmg = cfg
+                .fighter_move(thrower_idx, move_id)
+                .map(|m| m.damage)
+                .unwrap_or(110);
+            let mut dmg = if self.rules.damage_scale != Fix::ONE && base_dmg > 0 {
+                (Fix::from_num(base_dmg) * self.rules.damage_scale)
+                    .to_num::<i32>()
+                    .max(1)
+            } else {
+                base_dmg
+            };
+            if self.rules.one_hit_ko && base_dmg > 0 {
+                dmg = self.fighters[p].hp.max(1);
+            }
+
+            let thrower_pos = self.fighters[thrower_idx].pos;
+            let base_dir = self.fighters[thrower_idx].lock_dir;
+            let throw_dir = if back_throw { -base_dir } else { base_dir };
+            let target_xz = thrower_pos.xz() + throw_dir.xz() * Fix::lit("1.85");
+            let contact = cfg
+                .arena
+                .constrain_circle(target_xz, cfg.fighters[p].pushbox_radius);
+
+            self.fighters[thrower_idx].kairos_meter =
+                (self.fighters[thrower_idx].kairos_meter + 15).min(MAX_KAIROS_METER);
+            if matches!(self.fighters[thrower_idx].state, FighterState::Attack { .. }) {
+                self.fighters[thrower_idx].state = FighterState::Idle;
+                self.fighters[thrower_idx].tracking_locked = false;
+            }
+
+            let def = &mut self.fighters[p];
+            def.hp = (def.hp - dmg).max(0);
+            def.pos.x = contact.constrained_pos.x;
+            def.pos.z = contact.constrained_pos.z;
+            def.pos.y = Fix::ZERO;
+            def.vel = Vec3Fix::ZERO;
+            def.grounded = true;
+            def.facing = -throw_dir;
+            def.combo_hits_taken = 0;
+            def.combo_decay_accum = Fix::ZERO;
+            def.ground_bounce_used_in_combo = false;
+            def.pending_ground_bounce = false;
+
+            let wall_splat = contact.wall_correction != Vec2Fix::ZERO
+                && matches!(contact.touched_edge, Some((_, EdgeProp::WallSplat)));
+            def.state = if wall_splat {
+                FighterState::Hitstun { remaining: 28 }
+            } else {
+                FighterState::Knockdown {
+                    remaining: KNOCKDOWN_FRAMES,
+                }
+            };
+            let end_pos = def.pos;
+            if wall_splat {
+                self.events.push(
+                    frame,
+                    SimEventKind::WallContact {
+                        player: p as u8,
+                        prop: EdgeProp::WallSplat,
+                    },
+                    end_pos,
+                );
+            }
+            self.events.push(
+                frame,
+                SimEventKind::ThrowCompleted {
+                    attacker: by,
+                    defender: p as u8,
+                    move_id,
+                    damage: dmg,
+                    back_throw,
+                },
+                end_pos,
+            );
+            self.hitstop_remaining = self.hitstop_remaining.max(6);
+            return;
+        }
+
         // Neutral / Guard state action triggers
         let (is_neutral_or_guard, grounded, stamina) = {
             let f = &self.fighters[p];
@@ -1155,14 +1343,33 @@ impl GameState {
         active_tick: u32,
         in_hitstop: bool,
     ) -> bool {
+        if self.fighters[p].kairos_meter >= SUPER_ATTACK_COST
+            && self.fighters[p]
+                .input_buffer
+                .has_buffered_button(active_tick, TriggerButton::Super)
+        {
+            return false;
+        }
         let stats = cfg.fighters[p];
         let mut chain_dash: Option<Vec3Fix> = None;
-        let cancelled = match self.fighters[p].state {
+        let can_offensive_cancel = match self.fighters[p].state {
             FighterState::Attack {
-                has_connected: true,
-                ..
-            } if self.fighters[p].kairos_meter >= KAIROS_CANCEL_COST_MAIN
-                && self.fighters[p].input_buffer.has_buffered_kairos_cancel(active_tick) =>
+                move_id,
+                elapsed,
+                has_connected,
+            } => {
+                has_connected
+                    || cfg
+                        .fighter_move(p, move_id)
+                        .is_some_and(|mv| elapsed >= mv.startup_frames + mv.active_frames)
+            }
+            _ => false,
+        };
+        let cancelled = match self.fighters[p].state {
+            FighterState::Attack { .. }
+                if can_offensive_cancel
+                    && self.fighters[p].kairos_meter >= KAIROS_CANCEL_COST_MAIN
+                    && self.fighters[p].input_buffer.has_buffered_kairos_cancel(active_tick) =>
             {
                 let f = &mut self.fighters[p];
                 let wish = wish_direction(f.input_buffer.latest(), lock_dir, lock_dir.perp_right_xz());
@@ -1339,6 +1546,8 @@ impl GameState {
         let opp_stats = &cfg.fighters[1 - p];
         let f = &mut self.fighters[p];
         f.stamina = (f.stamina - mv.stamina_cost).max(0);
+        f.kairos_meter = (f.kairos_meter - mv.kairos_cost).max(0);
+        f.armor_remaining = mv.armor_hits;
         let dist = (opp_pos.xz() - f.pos.xz()).length();
         let rush_special =
             mv.kind == MoveKind::Melee && mv.stamina_cost >= 60 && mv.startup_frames <= 8;
@@ -1365,8 +1574,10 @@ impl GameState {
         } else {
             MAX_LUNGE_GAP
         };
-        let lunge_speed = if mv.kind == MoveKind::Melee
-            && f.grounded
+        let lunge_speed = if matches!(
+            mv.kind,
+            MoveKind::Melee | MoveKind::Throw | MoveKind::CommandGrab
+        ) && f.grounded
             && dist > eff_reach
             && in_engage
         {
@@ -1390,6 +1601,9 @@ impl GameState {
             f.vel.z = Fix::ZERO;
         }
         f.tracking_locked = mv.tracking_frames == 0;
+        if mv.super_flash_frames > 0 {
+            f.wakeup_invuln_frames = f.wakeup_invuln_frames.max(mv.startup_frames + 2);
+        }
         apply_baked_root_motion(f, mv, 0);
         f.state = FighterState::Attack {
             move_id,
@@ -1398,6 +1612,28 @@ impl GameState {
         };
         let pos = f.pos;
         let facing = f.facing;
+        if mv.super_flash_frames > 0 {
+            self.super_freeze_remaining = mv.super_flash_frames;
+            self.super_freeze_owner = p as u8;
+            self.events.push(
+                frame,
+                SimEventKind::SuperActivated {
+                    player: p as u8,
+                    move_id,
+                    flash_frames: mv.super_flash_frames,
+                },
+                pos,
+            );
+        } else if mv.kairos_cost >= EX_SPECIAL_COST {
+            self.events.push(
+                frame,
+                SimEventKind::ExActivated {
+                    player: p as u8,
+                    move_id,
+                },
+                pos,
+            );
+        }
         self.events.push(
             frame,
             SimEventKind::AttackStarted {
@@ -1463,6 +1699,40 @@ impl GameState {
             },
             spawn_pos,
         );
+
+        if mv.dual_projectile
+            && let Some(slot2) = self.projectiles.iter().position(|pr| !pr.active)
+        {
+            let spawn2 = spawn_pos + right * Fix::lit("0.32");
+            let id2 = self.next_projectile_id;
+            self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
+            self.projectiles[slot2] = Projectile {
+                active: true,
+                id: id2,
+                owner: owner_idx as u8,
+                move_id,
+                pos: spawn2,
+                vel: dir * (mv.projectile_speed * Fix::lit("1.06")),
+                radius: mv.projectile_radius,
+                damage: (mv.damage * 2) / 3,
+                chip_damage: mv.chip_damage,
+                guard_damage: mv.guard_damage,
+                hitstop_frames: mv.hitstop_frames,
+                hitstun_frames: mv.hitstun_frames,
+                blockstun_frames: mv.blockstun_frames,
+                pushback_on_hit: mv.pushback_on_hit,
+                pushback_on_block: mv.pushback_on_block,
+                remaining_frames: mv.projectile_lifetime_frames,
+            };
+            self.events.push(
+                frame,
+                SimEventKind::ProjectileSpawned {
+                    owner: owner_idx as u8,
+                    proj_id: id2,
+                },
+                spawn2,
+            );
+        }
     }
 
     fn resolve_pushboxes_and_arena(&mut self, cfg: &SimConfig, frame: u32) {
@@ -1531,6 +1801,108 @@ impl GameState {
             self.fighters[1].hurtbox_capsule(&cfg.fighters[1]),
         ];
 
+        // 1. Resolve Throws and Command Grabs first (beat grounded Guard/Idle/Run/Dash/Attack).
+        let mut grab_hits: [Option<(u16, bool, Vec3Fix)>; 2] = [None, None];
+        for atk_idx in 0..2 {
+            let def_idx = 1 - atk_idx;
+            let def = &self.fighters[def_idx];
+            if !def.grounded
+                || def.is_invulnerable(&cfg.fighters[def_idx])
+                || matches!(
+                    def.state,
+                    FighterState::Hitstun { .. }
+                        | FighterState::Blockstun { .. }
+                        | FighterState::Knockdown { .. }
+                        | FighterState::Thrown { .. }
+                )
+            {
+                continue;
+            }
+            let FighterState::Attack {
+                move_id,
+                has_connected,
+                ..
+            } = self.fighters[atk_idx].state
+            else {
+                continue;
+            };
+            if has_connected {
+                continue;
+            }
+            let moves = cfg.fighter_moves(atk_idx);
+            let Some(mv) = moves.get(move_id as usize) else {
+                continue;
+            };
+            if !matches!(mv.kind, MoveKind::Throw | MoveKind::CommandGrab) {
+                continue;
+            }
+            let Some(hitbox) = self.fighters[atk_idx].active_hitbox_capsule(moves) else {
+                continue;
+            };
+            if let Some(collision) = hitbox.collide(&hurtboxes[def_idx]) {
+                grab_hits[atk_idx] = Some((
+                    move_id,
+                    mv.kind == MoveKind::CommandGrab,
+                    collision.contact_point,
+                ));
+            }
+        }
+
+        // Simultaneous normal throws tech cleanly on contact.
+        if let (Some((_, cmd0, pos0)), Some((_, cmd1, _))) = (grab_hits[0], grab_hits[1])
+            && !cmd0
+            && !cmd1
+        {
+            for idx in 0..2 {
+                self.fighters[idx].state = FighterState::Idle;
+                self.fighters[idx].vel = Vec3Fix::ZERO;
+                self.fighters[idx].tracking_locked = false;
+            }
+            self.apply_pushback_with_wall_transfer(cfg, 0, 1, Fix::lit("0.95"), frame);
+            self.hitstop_remaining = self.hitstop_remaining.max(6);
+            self.events
+                .push(frame, SimEventKind::ThrowTech { p1: 0, p2: 1 }, pos0);
+            return;
+        }
+
+        for atk_idx in 0..2 {
+            let Some((move_id, command_grab, contact_pos)) = grab_hits[atk_idx] else {
+                continue;
+            };
+            let def_idx = 1 - atk_idx;
+            let back_throw = self.fighters[atk_idx].input_buffer.latest().forward_axis() < 0;
+            if let FighterState::Attack {
+                ref mut has_connected,
+                ..
+            } = self.fighters[atk_idx].state
+            {
+                *has_connected = true;
+            }
+            let techable = !command_grab;
+            self.fighters[def_idx].state = FighterState::Thrown {
+                by: atk_idx as u8,
+                move_id,
+                techable,
+                tech_window: if techable { THROW_TECH_WINDOW_FRAMES } else { 0 },
+                remaining: 12,
+                back_throw,
+            };
+            self.fighters[def_idx].vel = Vec3Fix::ZERO;
+            self.fighters[def_idx].guard_frames = 0;
+            self.events.push(
+                frame,
+                SimEventKind::ThrowStarted {
+                    attacker: atk_idx as u8,
+                    defender: def_idx as u8,
+                    move_id,
+                    command_grab,
+                },
+                contact_pos,
+            );
+            return;
+        }
+
+        // 2. Collect active Melee strike collisions.
         let mut pending: [Option<StrikePayload>; 2] = [None, None];
         for atk_idx in 0..2 {
             let def_idx = 1 - atk_idx;
@@ -1549,16 +1921,35 @@ impl GameState {
                 continue;
             }
             let moves = cfg.fighter_moves(atk_idx);
+            let Some(mv) = moves.get(move_id as usize) else {
+                continue;
+            };
+            if mv.kind != MoveKind::Melee {
+                continue;
+            }
+            // Defender performing an active anti-air is immune to airborne jumping attacks.
+            if !self.fighters[atk_idx].grounded
+                && let FighterState::Attack {
+                    move_id: def_mid,
+                    elapsed: def_el,
+                    ..
+                } = self.fighters[def_idx].state
+                && let Some(def_mv) = cfg.fighter_move(def_idx, def_mid)
+                && def_mv.anti_air
+                && def_el < def_mv.startup_frames + def_mv.active_frames
+            {
+                continue;
+            }
             let Some(hitbox) = self.fighters[atk_idx].active_hitbox_capsule(moves) else {
                 continue;
             };
 
             if let Some(collision) = hitbox.collide(&hurtboxes[def_idx]) {
-                let mv = &moves[move_id as usize];
                 pending[atk_idx] = Some(StrikePayload {
                     atk_idx,
                     def_idx,
                     move_id,
+                    priority_rank: mv.priority_rank(),
                     damage: mv.damage,
                     chip_damage: mv.chip_damage,
                     guard_damage: mv.guard_damage,
@@ -1567,8 +1958,28 @@ impl GameState {
                     pushback_on_hit: mv.pushback_on_hit,
                     pushback_on_block: mv.pushback_on_block,
                     launch_vel_y: mv.launch_vel_y,
+                    ground_bounce: mv.ground_bounce,
+                    wall_bounce: mv.wall_bounce,
                     contact_point: collision.contact_point,
                 });
+            }
+        }
+
+        // 3. Deterministic Priority & Simultaneous Trade resolution (`Super > Heavy/EX > Medium > Light`).
+        let mut traded_pair: Option<(u16, u16, i32, i32, Vec3Fix)> = None;
+        if let (Some(s0), Some(s1)) = (&pending[0], &pending[1]) {
+            if s0.priority_rank > s1.priority_rank {
+                pending[1] = None;
+            } else if s1.priority_rank > s0.priority_rank {
+                pending[0] = None;
+            } else {
+                traded_pair = Some((
+                    s0.move_id,
+                    s1.move_id,
+                    s0.damage,
+                    s1.damage,
+                    s0.contact_point,
+                ));
             }
         }
 
@@ -1584,6 +1995,19 @@ impl GameState {
                 *has_connected = true;
             }
             self.apply_strike_to_defender(cfg, strike, frame);
+        }
+
+        if let Some((m0, m1, d0, d1, cpos)) = traded_pair {
+            self.events.push(
+                frame,
+                SimEventKind::Trade {
+                    p1_move: m0,
+                    p2_move: m1,
+                    p1_damage: d0,
+                    p2_damage: d1,
+                },
+                cpos,
+            );
         }
     }
 
@@ -1676,12 +2100,17 @@ impl GameState {
                 {
                     *has_connected = true;
                 }
+                let priority_rank = cfg
+                    .fighter_move(atk_idx, pr.move_id)
+                    .map(|m| m.priority_rank())
+                    .unwrap_or(2);
                 self.apply_strike_to_defender(
                     cfg,
                     StrikePayload {
                         atk_idx,
                         def_idx,
                         move_id: pr.move_id,
+                        priority_rank,
                         damage: pr.damage,
                         chip_damage: pr.chip_damage,
                         guard_damage: pr.guard_damage,
@@ -1690,6 +2119,8 @@ impl GameState {
                         pushback_on_hit: pr.pushback_on_hit,
                         pushback_on_block: pr.pushback_on_block,
                         launch_vel_y: Fix::ZERO,
+                        ground_bounce: false,
+                        wall_bounce: false,
                         contact_point: collision.contact_point,
                     },
                     frame,
@@ -1742,6 +2173,26 @@ impl GameState {
         }
 
         let is_blocking = can_block(&self.fighters[def_idx]);
+        // Super attacks break normal EX armor cleanly (`priority_rank == 4`).
+        if !is_blocking && self.fighters[def_idx].armor_remaining > 0 && strike.priority_rank < 4 {
+            let def = &mut self.fighters[def_idx];
+            def.armor_remaining -= 1;
+            let armor_dmg = (strike.damage / 2).max(1);
+            def.hp = (def.hp - armor_dmg).max(0);
+            def.kairos_meter = (def.kairos_meter + 5).min(MAX_KAIROS_METER);
+            self.hitstop_remaining = self.hitstop_remaining.max(4);
+            self.events.push(
+                frame,
+                SimEventKind::AttackHit {
+                    attacker: atk_idx as u8,
+                    defender: def_idx as u8,
+                    move_id: strike.move_id,
+                    damage: armor_dmg,
+                },
+                strike.contact_point,
+            );
+            return;
+        }
         let max_guard = cfg.fighters[def_idx].max_guard_gauge;
         let remaining_guard = self.fighters[def_idx]
             .guard_gauge
@@ -1760,6 +2211,7 @@ impl GameState {
         self.fighters[atk_idx].kairos_meter =
             (self.fighters[atk_idx].kairos_meter + meter_gain).min(MAX_KAIROS_METER);
 
+        let mut immediate_bounce = false;
         let pushback_mag = if is_blocking {
             let def = &mut self.fighters[def_idx];
             def.hp = (def.hp - strike.chip_damage).max(0);
@@ -1799,6 +2251,8 @@ impl GameState {
             let (prorated_damage, scaled_pushback, forced_kd) = {
                 let def = &mut self.fighters[def_idx];
                 def.combo_hits_taken = def.combo_hits_taken.saturating_add(1);
+                def.armor_remaining = 0;
+                def.kairos_meter = (def.kairos_meter + 5).min(MAX_KAIROS_METER);
                 let decay_step = Fix::lit("0.12")
                     + if !def.grounded {
                         Fix::lit("0.04")
@@ -1828,7 +2282,7 @@ impl GameState {
 
                 let stun_scale = (Fix::ONE - Fix::lit("0.08") * Fix::from_num(decay_steps))
                     .max(Fix::lit("0.35"));
-                let scaled_hitstun = if decay_steps > 0 {
+                let mut scaled_hitstun = if decay_steps > 0 {
                     ((Fix::from_num(strike.hitstun_frames as i32) * stun_scale).to_num::<i32>())
                         .max(4) as u16
                 } else {
@@ -1851,6 +2305,21 @@ impl GameState {
                     def.vel.y = strike.launch_vel_y * launch_scale;
                     def.grounded = false;
                 }
+                if strike.ground_bounce && !def.ground_bounce_used_in_combo {
+                    if def.grounded {
+                        def.vel.y = Fix::lit("0.22");
+                        def.grounded = false;
+                        def.ground_bounce_used_in_combo = true;
+                        def.pending_ground_bounce = false;
+                        scaled_hitstun = scaled_hitstun.max(26);
+                        immediate_bounce = true;
+                    } else {
+                        def.pending_ground_bounce = true;
+                        if strike.launch_vel_y <= Fix::ZERO {
+                            def.vel.y = -Fix::lit("0.22");
+                        }
+                    }
+                }
                 def.guard_frames = 0;
 
                 let forced_kd = hits >= MAX_COMBO_HITS_BEFORE_KNOCKDOWN
@@ -1859,6 +2328,7 @@ impl GameState {
                     def.state = FighterState::Knockdown {
                         remaining: KNOCKDOWN_FRAMES,
                     };
+                    def.pending_ground_bounce = false;
                     def.vel.y = def.vel.y.min(Fix::lit("0.08"));
                     scaled_pushback = scaled_pushback.max(Fix::lit("0.65"));
                 } else {
@@ -1882,10 +2352,36 @@ impl GameState {
                 },
                 strike.contact_point,
             );
+            if immediate_bounce {
+                self.events.push(
+                    frame,
+                    SimEventKind::GroundBounce {
+                        player: def_idx as u8,
+                    },
+                    self.fighters[def_idx].pos,
+                );
+            }
             scaled_pushback
         };
 
-        self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
+        let touched_wall =
+            self.apply_pushback_with_wall_transfer(cfg, atk_idx, def_idx, pushback_mag, frame);
+        if strike.wall_bounce
+            && touched_wall
+            && !is_blocking
+            && matches!(self.fighters[def_idx].state, FighterState::Hitstun { .. })
+        {
+            let back_dir = (self.fighters[atk_idx].pos.xz() - self.fighters[def_idx].pos.xz())
+                .normalize_or(Vec2Fix::UNIT_X);
+            let def = &mut self.fighters[def_idx];
+            def.vel = Vec3Fix::new(
+                back_dir.x * Fix::lit("0.12"),
+                Fix::lit("0.16"),
+                back_dir.z * Fix::lit("0.12"),
+            );
+            def.grounded = false;
+            def.state = FighterState::Hitstun { remaining: 28 };
+        }
         if self.fighters[def_idx].hp <= 0 {
             self.hitstop_remaining = self.hitstop_remaining.max(12);
         }
@@ -1900,9 +2396,9 @@ impl GameState {
         def_idx: usize,
         pushback: Fix,
         frame: u32,
-    ) {
+    ) -> bool {
         if pushback <= Fix::ZERO {
-            return;
+            return false;
         }
 
         let push_dir = (self.fighters[def_idx].pos.xz() - self.fighters[atk_idx].pos.xz())
@@ -1914,7 +2410,8 @@ impl GameState {
         self.fighters[def_idx].pos.x = def_contact.constrained_pos.x;
         self.fighters[def_idx].pos.z = def_contact.constrained_pos.z;
 
-        if def_contact.wall_correction != Vec2Fix::ZERO {
+        let touched_wall = def_contact.wall_correction != Vec2Fix::ZERO;
+        if touched_wall {
             if let Some((_, prop)) = def_contact.touched_edge {
                 self.events.push(
                     frame,
@@ -1938,6 +2435,7 @@ impl GameState {
             self.fighters[idx].pos.x = c.constrained_pos.x;
             self.fighters[idx].pos.z = c.constrained_pos.z;
         }
+        touched_wall
     }
 }
 
@@ -1986,7 +2484,7 @@ fn choose_triggered_attack(
             continue;
         }
         if trigger_is_usable(f, moves, trig.move_id, trig.button, frame) {
-            f.input_buffer.consume_buffered_button(frame, trig.button);
+            consume_trigger_chord_slots(f, trig.button, frame);
             return Some(trig.move_id);
         }
     }
@@ -2011,12 +2509,32 @@ fn choose_triggered_attack(
             continue;
         }
         if trigger_is_usable(f, moves, trig.move_id, trig.button, frame) {
-            f.input_buffer.consume_buffered_button(frame, trig.button);
+            consume_trigger_chord_slots(f, trig.button, frame);
             return Some(trig.move_id);
         }
     }
 
     None
+}
+
+#[inline]
+fn consume_trigger_chord_slots(f: &mut Fighter, btn: TriggerButton, frame: u32) {
+    f.input_buffer.consume_buffered_button(frame, btn);
+    match btn {
+        TriggerButton::Throw => {
+            f.input_buffer.consume_buffered_attack_light(frame);
+        }
+        TriggerButton::ExSpecial => {
+            f.input_buffer.consume_buffered_projectile(frame);
+            f.input_buffer.consume_buffered_guard_break(frame);
+            f.input_buffer.consume_buffered_dash(frame);
+        }
+        TriggerButton::Super => {
+            f.input_buffer.consume_buffered_projectile(frame);
+            f.input_buffer.consume_buffered_kairos_cancel(frame);
+        }
+        _ => {}
+    }
 }
 
 #[inline]
@@ -2034,6 +2552,9 @@ fn trigger_is_usable(
         return false;
     }
     if f.stamina < mv.stamina_cost {
+        return false;
+    }
+    if f.kairos_meter < mv.kairos_cost {
         return false;
     }
     f.input_buffer.has_buffered_button(frame, button)
@@ -2128,9 +2649,9 @@ fn step_air_physics(f: &mut Fighter, stats: &FighterSimStats, wish: Vec3Fix, rul
     step_air_gravity_only(f, stats, rule_grav);
 }
 
-fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fix) {
+fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fix) -> bool {
     if f.grounded && f.vel.y <= Fix::ZERO {
-        return;
+        return false;
     }
     let was_grounded = f.grounded;
     let combo_grav = if f.combo_hits_taken >= 2 {
@@ -2146,6 +2667,15 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fi
     f.vel.y -= stats.gravity * grav_scale;
     f.pos += f.vel;
     if f.pos.y <= Fix::ZERO {
+        if f.pending_ground_bounce && !f.ground_bounce_used_in_combo {
+            f.pos.y = Fix::lit("0.02");
+            f.vel.y = Fix::lit("0.22");
+            f.grounded = false;
+            f.pending_ground_bounce = false;
+            f.ground_bounce_used_in_combo = true;
+            f.state = FighterState::Hitstun { remaining: 24 };
+            return true;
+        }
         f.pos.y = Fix::ZERO;
         f.vel = Vec3Fix::ZERO;
         f.grounded = true;
@@ -2156,6 +2686,7 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fi
             f.landing_frames = 3;
         }
     }
+    false
 }
 
 /// Deterministically rotates unit XZ vector `current` toward `target` by up to `max_step_deg`

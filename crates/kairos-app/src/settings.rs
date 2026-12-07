@@ -303,11 +303,12 @@ pub enum ControlAction {
     SkillGuardBreak,
     SkillProjectile,
     KairosCancel,
+    Throw,
     LockOnToggle,
 }
 
 impl ControlAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::MoveForward,
         Self::MoveBack,
         Self::MoveLeft,
@@ -319,6 +320,7 @@ impl ControlAction {
         Self::SkillGuardBreak,
         Self::SkillProjectile,
         Self::KairosCancel,
+        Self::Throw,
         Self::LockOnToggle,
     ];
 
@@ -335,6 +337,7 @@ impl ControlAction {
             Self::SkillGuardBreak => "controls.act_guard_break",
             Self::SkillProjectile => "controls.act_projectile",
             Self::KairosCancel => "controls.act_kairos_cancel",
+            Self::Throw => "controls.act_throw",
             Self::LockOnToggle => "controls.act_lock_on",
         }
     }
@@ -352,6 +355,7 @@ impl ControlAction {
             "SkillGuardBreak" => Some(Self::SkillGuardBreak),
             "SkillProjectile" => Some(Self::SkillProjectile),
             "KairosCancel" => Some(Self::KairosCancel),
+            "Throw" => Some(Self::Throw),
             "LockOnToggle" => Some(Self::LockOnToggle),
             _ => None,
         }
@@ -542,6 +546,7 @@ fn default_gamepad_bindings() -> BTreeMap<ControlAction, String> {
     m.insert(ControlAction::SkillGuardBreak, "RightTrigger".into());
     m.insert(ControlAction::SkillProjectile, "North".into());
     m.insert(ControlAction::KairosCancel, "LeftTrigger".into());
+    m.insert(ControlAction::Throw, "LeftThumb".into());
     m.insert(ControlAction::LockOnToggle, "RightThumb".into());
     m
 }
@@ -559,6 +564,7 @@ fn default_bindings() -> BTreeMap<ControlAction, InputBinding> {
     m.insert(ControlAction::SkillGuardBreak, InputBinding::Key("KeyF".into()));
     m.insert(ControlAction::SkillProjectile, InputBinding::Key("KeyE".into()));
     m.insert(ControlAction::KairosCancel, InputBinding::Key("KeyQ".into()));
+    m.insert(ControlAction::Throw, InputBinding::Key("KeyG".into()));
     m.insert(ControlAction::LockOnToggle, InputBinding::Key("Tab".into()));
     m
 }

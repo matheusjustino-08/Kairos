@@ -1,0 +1,40 @@
+id = "rising_fang"
+kind = "Melee"
+air_ok = false
+launcher = true
+anti_air = true
+tracking_frames = 6
+cancel_into_dash_on_hit = true
+startup_frames = 7
+active_frames = 4
+recovery_frames = 15
+damage = 90
+chip_damage = 12
+guard_damage = 170
+stamina_cost = 55
+hitstop_frames = 5
+hitstun_frames = 26
+blockstun_frames = 11
+pushback_on_hit = "0.32"
+pushback_on_block = "0.32"
+launch_vel_y = "0.23"
+hitbox_radius = "0.28"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "cyclone_combo"
+
+[hitbox_a]
+x = "0.25"
+y = "1.00"
+z = "0.00"
+
+[hitbox_b]
+x = "1.30"
+y = "1.95"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

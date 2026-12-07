@@ -260,6 +260,24 @@ pub struct MoveDef {
     pub projectile_lifetime_frames: u16,
     #[serde(deserialize_with = "deserialize_vec3_fix")]
     pub projectile_spawn_offset: Vec3Fix,
+    #[serde(default)]
+    pub launcher: bool,
+    #[serde(default)]
+    pub anti_air: bool,
+    #[serde(default)]
+    pub ground_bounce: bool,
+    #[serde(default)]
+    pub kairos_cost: i32,
+    #[serde(default)]
+    pub super_flash_frames: u16,
+    #[serde(default)]
+    pub armor_hits: u8,
+    #[serde(default)]
+    pub wall_bounce: bool,
+    #[serde(default)]
+    pub dual_projectile: bool,
+    #[serde(default)]
+    pub anim_clip: Option<String>,
 }
 
 impl MoveDef {
@@ -680,9 +698,14 @@ impl FighterPack {
         let mut move_index_by_id = BTreeMap::<String, u16>::new();
 
         for (i, m) in self.moves.iter().enumerate() {
+            let clip_key = m.anim_clip.as_deref().unwrap_or(&m.id);
             let mut root_motion = [Vec3Fix::ZERO; MAX_MOVE_FRAMES];
             let mut root_motion_len = 0u16;
-            if let Some(deltas) = self.baked_motion.get(&m.id) {
+            if let Some(deltas) = self
+                .baked_motion
+                .get(clip_key)
+                .or_else(|| self.baked_motion.get(&m.id))
+            {
                 let count = deltas.len().min(MAX_MOVE_FRAMES);
                 for (k, d) in deltas.iter().take(count).enumerate() {
                     root_motion[k] = *d;
@@ -694,6 +717,12 @@ impl FighterPack {
                 air_ok: m.air_ok,
                 tracking_frames: m.tracking_frames,
                 cancel_into_dash_on_hit: m.cancel_into_dash_on_hit,
+                launcher: m.launcher,
+                anti_air: m.anti_air,
+                ground_bounce: m.ground_bounce,
+                wall_bounce: m.wall_bounce,
+                dual_projectile: m.dual_projectile,
+                armor_hits: m.armor_hits,
                 startup_frames: m.startup_frames,
                 active_frames: m.active_frames,
                 recovery_frames: m.recovery_frames,
@@ -701,6 +730,8 @@ impl FighterPack {
                 chip_damage: m.chip_damage,
                 guard_damage: m.guard_damage,
                 stamina_cost: m.stamina_cost,
+                kairos_cost: m.kairos_cost,
+                super_flash_frames: m.super_flash_frames,
                 hitstop_frames: m.hitstop_frames,
                 hitstun_frames: m.hitstun_frames,
                 blockstun_frames: m.blockstun_frames,
@@ -716,7 +747,7 @@ impl FighterPack {
                 projectile_spawn_offset: m.projectile_spawn_offset,
                 root_motion,
                 root_motion_len,
-                anim_tag: SimMoveData::encode_anim_tag(&m.id),
+                anim_tag: SimMoveData::encode_anim_tag(clip_key),
             });
             move_index_by_id.insert(m.id.clone(), i as u16);
         }
@@ -1457,7 +1488,37 @@ pub fn serialize_move_toml(m: &MoveDef) -> String {
     let kind_str = match m.kind {
         MoveKind::Melee => "Melee",
         MoveKind::Projectile => "Projectile",
+        MoveKind::Throw => "Throw",
+        MoveKind::CommandGrab => "CommandGrab",
     };
+    let mut extra = String::new();
+    if m.launcher {
+        extra.push_str("launcher = true\n");
+    }
+    if m.anti_air {
+        extra.push_str("anti_air = true\n");
+    }
+    if m.ground_bounce {
+        extra.push_str("ground_bounce = true\n");
+    }
+    if m.kairos_cost != 0 {
+        extra.push_str(&format!("kairos_cost = {}\n", m.kairos_cost));
+    }
+    if m.super_flash_frames != 0 {
+        extra.push_str(&format!("super_flash_frames = {}\n", m.super_flash_frames));
+    }
+    if m.armor_hits != 0 {
+        extra.push_str(&format!("armor_hits = {}\n", m.armor_hits));
+    }
+    if m.wall_bounce {
+        extra.push_str("wall_bounce = true\n");
+    }
+    if m.dual_projectile {
+        extra.push_str("dual_projectile = true\n");
+    }
+    if let Some(ref clip) = m.anim_clip {
+        extra.push_str(&format!("anim_clip = \"{}\"\n", clip));
+    }
     format!(
         "id = \"{}\"\n\
 kind = \"{}\"\n\
@@ -1481,6 +1542,7 @@ hitbox_radius = \"{}\"\n\
 projectile_speed = \"{}\"\n\
 projectile_radius = \"{}\"\n\
 projectile_lifetime_frames = {}\n\
+{}\
 \n\
 [hitbox_a]\n\
 x = \"{}\"\n\
@@ -1518,6 +1580,7 @@ z = \"{}\"\n",
         m.projectile_speed,
         m.projectile_radius,
         m.projectile_lifetime_frames,
+        extra,
         m.hitbox_a.x,
         m.hitbox_a.y,
         m.hitbox_a.z,
@@ -1672,7 +1735,7 @@ mod tests {
         assert_eq!(pack.moves[1].id, "energy_blast");
 
         let cfg = pack.to_sim_config().expect("arena validates");
-        assert_eq!(cfg.fighter_moves(0).len(), 6);
+        assert!(cfg.fighter_moves(0).len() >= 11);
         let vs_cfg = pack
             .to_sim_config_for("kuro", "kaze")
             .expect("kuro vs kaze validates");

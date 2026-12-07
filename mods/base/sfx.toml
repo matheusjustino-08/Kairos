@@ -56,6 +56,11 @@ path = "audio/sfx/kairos_cancel.wav"
 gain = 1.12
 pitch = 1.00
 
+[entries.super_flash]
+path = "audio/sfx/fight_slash.wav"
+gain = 1.18
+pitch = 0.88
+
 [entries.round_announce]
 path = "audio/sfx/round_announce.wav"
 gain = 0.95

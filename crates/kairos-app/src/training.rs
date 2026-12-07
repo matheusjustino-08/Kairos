@@ -182,7 +182,8 @@ impl TrainingState {
             FighterState::Hitstun { remaining }
             | FighterState::Blockstun { remaining }
             | FighterState::GuardBreak { remaining }
-            | FighterState::Knockdown { remaining } => (remaining as i32) + 1,
+            | FighterState::Knockdown { remaining }
+            | FighterState::Thrown { remaining, .. } => (remaining as i32) + 1,
             _ => 0,
         }
     }
@@ -787,7 +788,8 @@ fn classify_timeline_phase(
         FighterState::Hitstun { .. }
         | FighterState::Blockstun { .. }
         | FighterState::GuardBreak { .. }
-        | FighterState::Knockdown { .. } => TimelinePhase::Stun,
+        | FighterState::Knockdown { .. }
+        | FighterState::Thrown { .. } => TimelinePhase::Stun,
     }
 }
 
@@ -828,6 +830,15 @@ fn format_input_bits(bits: u32) -> String {
     }
     if bits & RawInput::DODGE != 0 {
         parts.push("DDG");
+    }
+    if bits & RawInput::THROW != 0 {
+        parts.push("THW");
+    }
+    if bits & RawInput::EX_SPECIAL != 0 {
+        parts.push("EX");
+    }
+    if bits & RawInput::SUPER_ATTACK != 0 {
+        parts.push("SUP");
     }
     if parts.is_empty() {
         "-".to_owned()
@@ -875,6 +886,11 @@ fn format_fighter_state(fs: FighterState, locale: Locale, i18n: &I18n) -> String
         FighterState::Knockdown { remaining } => i18n.format(
             locale,
             "training.state_knockdown",
+            &[("rem", &remaining.to_string())],
+        ),
+        FighterState::Thrown { remaining, .. } => i18n.format(
+            locale,
+            "training.state_thrown",
             &[("rem", &remaining.to_string())],
         ),
     }

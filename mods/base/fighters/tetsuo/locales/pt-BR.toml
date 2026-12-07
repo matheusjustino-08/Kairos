@@ -26,3 +26,28 @@ description = "Projétil terrestre de curto alcance para punir aproximações ap
 [moves.meteor_drop]
 name = "Queda Meteórica"
 description = "Golpe aéreo pesado com grande cobertura abaixo do lutador."
+
+
+[moves.throw]
+name = "Arremesso Colosso"
+description = "Agarrão rápido de 6f que ignora guarda; segure Trás para inverter o lado."
+
+[moves.titan_suplex]
+name = "Suplex Titânico (Agarrão Especial)"
+description = "Agarrão especial impossível de escapar com Throw Tech; desvie com Pulo ou Snap-Step."
+
+[moves.sky_upper]
+name = "Gancho Colossal"
+description = "Antiaéreo com imunidade superior que lança o oponente para cima."
+
+[moves.crater_slam]
+name = "Esmagamento Cratera"
+description = "Impacto descendente sísmico que gera Ground Bounce (máx. 1 por combo)."
+
+[moves.ex_iron_juggernaut]
+name = "EX Colosso de Ferro"
+description = "Consome 25 de Kairós. Ganha 1 hit de armadura e aplica investida com wall-bounce."
+
+[moves.super_cataclysm_press]
+name = "SUPER: Prensa Cataclismo"
+description = "Consome 100 de Kairós. Golpe devastador com Super Flash de 14f e dano massivo."

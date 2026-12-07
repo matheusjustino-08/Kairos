@@ -5,7 +5,7 @@ pub const INPUT_BUFFER_CAPACITY: usize = 60;
 /// Input buffer tolerance window in frames for discrete combat actions.
 pub const BUFFER_TOLERANCE_FRAMES: usize = 9;
 
-const ACTION_SLOTS: usize = 7;
+const ACTION_SLOTS: usize = 10;
 const SLOT_ATTACK_LIGHT: usize = 0;
 const SLOT_ATTACK_PROJECTILE: usize = 1;
 const SLOT_JUMP: usize = 2;
@@ -13,6 +13,9 @@ const SLOT_DASH: usize = 3;
 const SLOT_DODGE: usize = 4;
 const SLOT_ATTACK_GUARD_BREAK: usize = 5;
 const SLOT_KAIROS_CANCEL: usize = 6;
+const SLOT_THROW: usize = 7;
+const SLOT_EX_SPECIAL: usize = 8;
+const SLOT_SUPER: usize = 9;
 
 /// Discrete attack button mapped in declarative move trigger tables.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -20,6 +23,9 @@ pub enum TriggerButton {
     Light,
     Projectile,
     GuardBreak,
+    Throw,
+    ExSpecial,
+    Super,
 }
 
 impl TriggerButton {
@@ -29,6 +35,9 @@ impl TriggerButton {
             Self::Light => RawInput::ATTACK_LIGHT,
             Self::Projectile => RawInput::ATTACK_PROJECTILE,
             Self::GuardBreak => RawInput::ATTACK_GUARD_BREAK,
+            Self::Throw => RawInput::THROW,
+            Self::ExSpecial => RawInput::EX_SPECIAL,
+            Self::Super => RawInput::SUPER_ATTACK,
         }
     }
 
@@ -38,6 +47,9 @@ impl TriggerButton {
             Self::Light => SLOT_ATTACK_LIGHT,
             Self::Projectile => SLOT_ATTACK_PROJECTILE,
             Self::GuardBreak => SLOT_ATTACK_GUARD_BREAK,
+            Self::Throw => SLOT_THROW,
+            Self::ExSpecial => SLOT_EX_SPECIAL,
+            Self::Super => SLOT_SUPER,
         }
     }
 }
@@ -63,6 +75,9 @@ impl RawInput {
     pub const DODGE: u32 = 1 << 9;
     pub const ATTACK_GUARD_BREAK: u32 = 1 << 10;
     pub const KAIROS_CANCEL: u32 = 1 << 11;
+    pub const THROW: u32 = 1 << 12;
+    pub const EX_SPECIAL: u32 = 1 << 13;
+    pub const SUPER_ATTACK: u32 = 1 << 14;
     pub const YAW_STEP_SHIFT: u32 = 16;
     pub const YAW_STEP_MASK: u32 = 0b0001_1111 << 16;
 
@@ -111,7 +126,9 @@ impl RawInput {
     }
 
     /// Applies Simultaneous Opposing Cardinal Direction (SOCD) cleaning on 360° axes:
-    /// `MOVE_FORWARD + MOVE_BACK -> 0`, `MOVE_LEFT + MOVE_RIGHT -> 0`.
+    /// `MOVE_FORWARD + MOVE_BACK -> 0`, `MOVE_LEFT + MOVE_RIGHT -> 0`,
+    /// and deterministically synthesizes 2-button combat chords (`LMB+RMB -> THROW`,
+    /// `Shift+E` / `E+F -> EX_SPECIAL`, `E+Q -> SUPER_ATTACK`).
     #[inline]
     pub const fn clean_socd(self) -> CleanInput {
         let mut bits = self.0;
@@ -120,6 +137,18 @@ impl RawInput {
         }
         if (bits & Self::MOVE_LEFT) != 0 && (bits & Self::MOVE_RIGHT) != 0 {
             bits &= !(Self::MOVE_LEFT | Self::MOVE_RIGHT);
+        }
+        if (bits & Self::ATTACK_LIGHT) != 0 && (bits & Self::GUARD) != 0 {
+            bits |= Self::THROW;
+            bits &= !(Self::GUARD | Self::ATTACK_LIGHT);
+        }
+        if ((bits & Self::DASH) != 0 && (bits & Self::ATTACK_PROJECTILE) != 0)
+            || ((bits & Self::ATTACK_PROJECTILE) != 0 && (bits & Self::ATTACK_GUARD_BREAK) != 0)
+        {
+            bits |= Self::EX_SPECIAL;
+        }
+        if (bits & Self::ATTACK_PROJECTILE) != 0 && (bits & Self::KAIROS_CANCEL) != 0 {
+            bits |= Self::SUPER_ATTACK;
         }
         CleanInput(bits)
     }
@@ -349,6 +378,16 @@ impl InputBuffer {
 
     pub fn consume_buffered_kairos_cancel(&mut self, current_frame: u32) -> bool {
         self.consume_buffered_flag(current_frame, RawInput::KAIROS_CANCEL, SLOT_KAIROS_CANCEL)
+    }
+
+    #[inline]
+    pub fn has_buffered_throw(&self, current_frame: u32) -> bool {
+        self.find_buffered_edge_seq(current_frame, RawInput::THROW, SLOT_THROW)
+            .is_some()
+    }
+
+    pub fn consume_buffered_throw(&mut self, current_frame: u32) -> bool {
+        self.consume_buffered_flag(current_frame, RawInput::THROW, SLOT_THROW)
     }
 
     pub fn hash_into(&self, hasher: &mut blake3::Hasher) {

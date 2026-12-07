@@ -1,0 +1,40 @@
+id = "ex_kinetic_surge"
+kind = "Projectile"
+air_ok = true
+dual_projectile = true
+kairos_cost = 25
+tracking_frames = 10
+cancel_into_dash_on_hit = false
+startup_frames = 7
+active_frames = 2
+recovery_frames = 12
+damage = 135
+chip_damage = 22
+guard_damage = 240
+stamina_cost = 0
+hitstop_frames = 6
+hitstun_frames = 22
+blockstun_frames = 14
+pushback_on_hit = "0.70"
+pushback_on_block = "0.50"
+launch_vel_y = "0.00"
+hitbox_radius = "0.10"
+projectile_speed = "0.42"
+projectile_radius = "0.24"
+projectile_lifetime_frames = 90
+anim_clip = "energy_blast"
+
+[hitbox_a]
+x = "0.60"
+y = "1.25"
+z = "0.00"
+
+[hitbox_b]
+x = "0.90"
+y = "1.25"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.75"
+y = "1.25"
+z = "0.00"

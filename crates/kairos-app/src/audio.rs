@@ -39,12 +39,13 @@ pub enum SfxId {
     RoundAnnounce,
     FightSlash,
     KoBoom,
+    SuperFlash,
     UiHover,
     UiConfirm,
 }
 
 impl SfxId {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Whoosh,
         Self::WhooshHeavy,
         Self::HitLight,
@@ -58,6 +59,7 @@ impl SfxId {
         Self::RoundAnnounce,
         Self::FightSlash,
         Self::KoBoom,
+        Self::SuperFlash,
         Self::UiHover,
         Self::UiConfirm,
     ];
@@ -77,6 +79,7 @@ impl SfxId {
             Self::RoundAnnounce => "sfx_round_announce",
             Self::FightSlash => "sfx_fight_slash",
             Self::KoBoom => "sfx_ko_boom",
+            Self::SuperFlash => "sfx_super_flash",
             Self::UiHover => "sfx_ui_hover",
             Self::UiConfirm => "sfx_ui_confirm",
         }
@@ -97,6 +100,7 @@ impl SfxId {
             Self::RoundAnnounce => &["round_announce", "sfx_round_announce"],
             Self::FightSlash => &["fight_slash", "sfx_fight_slash"],
             Self::KoBoom => &["ko_boom", "sfx_ko_boom"],
+            Self::SuperFlash => &["super_flash", "sfx_super_flash"],
             Self::UiHover => &["ui_hover", "sfx_ui_hover"],
             Self::UiConfirm => &["ui_confirm", "sfx_ui_confirm"],
         }
@@ -117,8 +121,9 @@ impl SfxId {
             Self::RoundAnnounce => 10,
             Self::FightSlash => 11,
             Self::KoBoom => 12,
-            Self::UiHover => 13,
-            Self::UiConfirm => 14,
+            Self::SuperFlash => 13,
+            Self::UiHover => 14,
+            Self::UiConfirm => 15,
         }
     }
 
@@ -137,7 +142,8 @@ impl SfxId {
             | Self::KairosCancel
             | Self::RoundAnnounce
             | Self::FightSlash
-            | Self::KoBoom => (0.03, 0.04),
+            | Self::KoBoom
+            | Self::SuperFlash => (0.03, 0.04),
             Self::UiHover | Self::UiConfirm => (0.015, 0.02),
         }
     }
@@ -145,7 +151,11 @@ impl SfxId {
     pub const fn triggers_bgm_duck(self) -> bool {
         matches!(
             self,
-            Self::PerfectParry | Self::GuardBreak | Self::KairosCancel | Self::KoBoom
+            Self::PerfectParry
+                | Self::GuardBreak
+                | Self::KairosCancel
+                | Self::KoBoom
+                | Self::SuperFlash
         )
     }
 }
@@ -157,9 +167,9 @@ struct AudioClip {
 }
 
 struct SfxBank {
-    clips: [AudioClip; 15],
-    gains: [f32; 15],
-    pitches: [f32; 15],
+    clips: [AudioClip; 16],
+    gains: [f32; 16],
+    pitches: [f32; 16],
 }
 
 impl SfxBank {
@@ -183,11 +193,12 @@ impl SfxBank {
                 clip(synth_round_announce()),
                 clip(synth_fight_slash()),
                 clip(synth_ko_boom()),
+                clip(synth_kairos_cancel()),
                 clip(synth_ui_hover()),
                 clip(synth_ui_confirm()),
             ],
-            gains: [1.0; 15],
-            pitches: [1.0; 15],
+            gains: [1.0; 16],
+            pitches: [1.0; 16],
         }
     }
 
@@ -212,8 +223,8 @@ impl SfxBank {
     ) -> Self {
         let mut out = Self {
             clips: self.clips.clone(),
-            gains: [1.0; 15],
-            pitches: [1.0; 15],
+            gains: [1.0; 16],
+            pitches: [1.0; 16],
         };
         let target_sr = target_sample_rate.max(8_000);
         for id in SfxId::ALL {
@@ -910,12 +921,21 @@ impl AudioEngine {
             SimEventKind::AttackBlocked { .. } | SimEventKind::ProjectileClash { .. } => {
                 Some((SfxId::Block, 1.0))
             }
-            SimEventKind::PerfectParry { .. } => Some((SfxId::PerfectParry, 1.0)),
-            SimEventKind::GuardBroken { .. } => Some((SfxId::GuardBreak, 1.0)),
-            SimEventKind::DashStarted { .. } | SimEventKind::DodgeStarted { .. } => {
-                Some((SfxId::SnapStep, 1.0))
+            SimEventKind::PerfectParry { .. } | SimEventKind::ThrowTech { .. } => {
+                Some((SfxId::PerfectParry, 1.0))
             }
-            SimEventKind::KairosCancel { .. } => Some((SfxId::KairosCancel, 1.0)),
+            SimEventKind::GuardBroken { .. } => Some((SfxId::GuardBreak, 1.0)),
+            SimEventKind::DashStarted { .. }
+            | SimEventKind::DodgeStarted { .. }
+            | SimEventKind::ThrowStarted { .. } => Some((SfxId::SnapStep, 1.0)),
+            SimEventKind::KairosCancel { .. } | SimEventKind::ExActivated { .. } => {
+                Some((SfxId::KairosCancel, 1.0))
+            }
+            SimEventKind::SuperActivated { .. } => Some((SfxId::SuperFlash, 1.0)),
+            SimEventKind::ThrowCompleted { .. } | SimEventKind::GroundBounce { .. } => {
+                Some((SfxId::HitHeavy, 1.0))
+            }
+            SimEventKind::Trade { .. } => Some((SfxId::HitMedium, 1.0)),
             SimEventKind::RoundStart { .. } => Some((SfxId::RoundAnnounce, 1.0)),
             SimEventKind::FightStart { .. } => Some((SfxId::FightSlash, 1.0)),
             SimEventKind::RoundKo { .. } | SimEventKind::TimeOver { .. } => {

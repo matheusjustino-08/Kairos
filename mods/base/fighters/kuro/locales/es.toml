@@ -26,3 +26,24 @@ description = "Golpe pesado diseñado para drenar masivamente la barra de guardi
 [moves.energy_blast]
 name = "Disparo Cinético"
 description = "Proyectil 3D con costo de stamina capaz de chocar en el aire y presionar la guardia."
+
+
+[moves.throw]
+name = "Proyección Centinela"
+description = "Agarre rápido de 6f que vence guardia común; mantén Atrás para invertir lado y causar wall-splat."
+
+[moves.rising_slash]
+name = "Creciente Ascendente"
+description = "Antiaéreo con inmunidad superior que lanza al rival para continuar en el aire."
+
+[moves.meteor_heel]
+name = "Talón Meteoro"
+description = "Remate descendente que provoca Ground Bounce (máx. 1 por combo)."
+
+[moves.ex_kinetic_surge]
+name = "EX Oleada Cinética"
+description = "Cuesta 25 de Kairós. Dispara dos proyectiles veloces con gran presión."
+
+[moves.super_eclipse_drive]
+name = "SÚPER: Impulso Eclipse"
+description = "Cuesta 100 de Kairós. Ataque cinematográfico con Super Flash de 14f y wall-bounce."

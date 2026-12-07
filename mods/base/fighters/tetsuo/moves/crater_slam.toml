@@ -1,0 +1,39 @@
+id = "crater_slam"
+kind = "Melee"
+air_ok = true
+ground_bounce = true
+tracking_frames = 6
+cancel_into_dash_on_hit = false
+startup_frames = 11
+active_frames = 4
+recovery_frames = 18
+damage = 115
+chip_damage = 16
+guard_damage = 230
+stamina_cost = 70
+hitstop_frames = 7
+hitstun_frames = 26
+blockstun_frames = 14
+pushback_on_hit = "0.50"
+pushback_on_block = "0.40"
+launch_vel_y = "0.00"
+hitbox_radius = "0.30"
+projectile_speed = "0.00"
+projectile_radius = "0.00"
+projectile_lifetime_frames = 0
+anim_clip = "meteor_drop"
+
+[hitbox_a]
+x = "0.30"
+y = "0.85"
+z = "0.00"
+
+[hitbox_b]
+x = "1.45"
+y = "1.45"
+z = "0.00"
+
+[projectile_spawn_offset]
+x = "0.00"
+y = "0.00"
+z = "0.00"

@@ -58,3 +58,11 @@ shape = "diamond"
 scale = 1.22
 duration_scale = 1.10
 impact_frame_intensity = 1.15
+
+[styles.super_flash]
+primary_color = "#FFD166"
+secondary_color = "#FF2E4C"
+shape = "starburst"
+scale = 1.45
+duration_scale = 1.25
+impact_frame_intensity = 1.35

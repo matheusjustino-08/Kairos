@@ -162,7 +162,7 @@ fn gate_3_input_buffer_fires_next_hit_when_pressed_during_hitstop() {
 #[test]
 fn gate_4_streamlined_controls_map_and_trigger_exact_actions() {
     let controls = ControlsConfig::default();
-    assert_eq!(controls.bindings.len(), 12);
+    assert_eq!(controls.bindings.len(), 13);
     for legacy in [KeyCode::KeyZ, KeyCode::KeyX, KeyCode::KeyC, KeyCode::KeyV] {
         let legacy_bind = InputBinding::from_key_code(legacy).unwrap();
         assert!(
@@ -177,6 +177,7 @@ fn gate_4_streamlined_controls_map_and_trigger_exact_actions() {
     assert_eq!(controls.binding_for(ControlAction::SkillGuardBreak), Some(&InputBinding::Key("KeyF".into())));
     assert_eq!(controls.binding_for(ControlAction::SkillProjectile), Some(&InputBinding::Key("KeyE".into())));
     assert_eq!(controls.binding_for(ControlAction::KairosCancel), Some(&InputBinding::Key("KeyQ".into())));
+    assert_eq!(controls.binding_for(ControlAction::Throw), Some(&InputBinding::Key("KeyG".into())));
     assert_eq!(controls.binding_for(ControlAction::Dash), Some(&InputBinding::Key("ShiftLeft".into())));
     assert_eq!(controls.binding_for(ControlAction::Jump), Some(&InputBinding::Key("Space".into())));
     assert_eq!(controls.binding_for(ControlAction::LockOnToggle), Some(&InputBinding::Key("Tab".into())));

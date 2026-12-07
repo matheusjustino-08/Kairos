@@ -26,3 +26,24 @@ description = "Swift Snap-Step lunging stab to punish whiffed pokes."
 [moves.sky_barrage]
 name = "Sky Barrage"
 description = "Airborne arcane volley preserving aerial momentum while zoning from above."
+
+
+[moves.throw]
+name = "Gravity Bind"
+description = "Quick 6-frame spatial throw breaking guard; steer Back to reverse positions."
+
+[moves.astral_pillar]
+name = "Astral Pillar"
+description = "Anti-air arcane pillar with upper-body immunity launching rivals into juggle state."
+
+[moves.void_meteor]
+name = "Void Meteor"
+description = "Downward arcane drop triggering Ground Bounce once per combo."
+
+[moves.ex_prism_barrage]
+name = "EX Prism Barrage"
+description = "Costs 25 Kairós Meter. Fires twin converging astral bolts across the arena."
+
+[moves.super_singularity_ray]
+name = "SUPER: Singularity Ray"
+description = "Costs 100 Kairós Meter. Full-beam arcane Super with 14f Super Flash and wall-bounce."

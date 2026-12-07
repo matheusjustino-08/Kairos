@@ -26,3 +26,24 @@ description = "Close-range palm strike specialized in shattering opponent guard 
 [moves.wind_kunai]
 name = "Wind Kunai"
 description = "Low-cost high-velocity projectile poke for closing space."
+
+
+[moves.throw]
+name = "Gale Flip"
+description = "Quick 6-frame throw defeating guard; steer Back to reverse positions."
+
+[moves.rising_fang]
+name = "Rising Gale Fang"
+description = "Anti-air kick with upper-body immunity launching rivals vertically."
+
+[moves.tempest_drop]
+name = "Tempest Drop"
+description = "Acrobatic smash triggering Ground Bounce once per combo."
+
+[moves.ex_gale_blitz]
+name = "EX Gale Blitz"
+description = "Costs 25 Kairós Meter. Blinding rushdown strike causing wall-bounce on hit."
+
+[moves.super_storm_requiem]
+name = "SUPER: Storm Requiem"
+description = "Costs 100 Kairós Meter. High-speed crimson hurricane with 14f Super Flash."

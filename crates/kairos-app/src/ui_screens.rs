@@ -130,7 +130,8 @@ impl DiagnosticsOverlayData<'_> {
             kairos_sim::FighterState::Hitstun { remaining }
             | kairos_sim::FighterState::Blockstun { remaining }
             | kairos_sim::FighterState::GuardBreak { remaining }
-            | kairos_sim::FighterState::Knockdown { remaining } => remaining,
+            | kairos_sim::FighterState::Knockdown { remaining }
+            | kairos_sim::FighterState::Thrown { remaining, .. } => remaining,
             _ => 0,
         };
         let f2f = |v: kairos_math::Fix| (v.to_bits() as f32) / 65536.0;
@@ -3328,6 +3329,9 @@ impl UiFlowState {
                         TriggerButton::Light => i18n.get(locale, "movelist.btn_light"),
                         TriggerButton::Projectile => i18n.get(locale, "movelist.btn_projectile"),
                         TriggerButton::GuardBreak => i18n.get(locale, "movelist.btn_guard_break"),
+                        TriggerButton::Throw => i18n.get(locale, "movelist.btn_throw"),
+                        TriggerButton::ExSpecial => i18n.get(locale, "movelist.btn_ex_special"),
+                        TriggerButton::Super => i18n.get(locale, "movelist.btn_super"),
                     };
                     let trigger_badge = if let Some(ref from_id) = trig.from_move {
                         let from_name = pack.move_display_name_for(fid, from_id, lang);

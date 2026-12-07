@@ -13,17 +13,23 @@ pub const MAX_MOVE_FRAMES: usize = 128;
 /// Maximum simultaneous 3D projectiles stored flat inside [`GameState`].
 pub const MAX_PROJECTILES: usize = 8;
 /// Maximum moves registered per fighter in [`FighterMoveSet`].
-pub const MAX_SIM_MOVES: usize = 12;
+pub const MAX_SIM_MOVES: usize = 16;
 /// Maximum declarative move trigger entries per fighter in [`FighterMoveSet`].
-pub const MAX_MOVE_TRIGGERS: usize = 24;
+pub const MAX_MOVE_TRIGGERS: usize = 32;
 /// Fixed-length ASCII buffer storing the animation clip name for each move.
 pub const MOVE_TAG_LEN: usize = 24;
 /// Maximum universal Kairós meter capacity.
 pub const MAX_KAIROS_METER: i32 = 100;
+/// Kairós meter cost for EX Specials.
+pub const EX_SPECIAL_COST: i32 = 25;
 /// Kairós meter cost for Offensive and Defensive (Guard Push) cancels.
 pub const KAIROS_CANCEL_COST_MAIN: i32 = 50;
 /// Kairós meter cost for Neutral Snap-Step cancels.
 pub const KAIROS_CANCEL_COST_STEP: i32 = 25;
+/// Kairós meter cost for Super Attacks.
+pub const SUPER_ATTACK_COST: i32 = 100;
+/// Deterministic Throw Tech window in frames after throw contact.
+pub const THROW_TECH_WINDOW_FRAMES: u8 = 7;
 /// Fresh guard activation window (in frames) granting a risk-free Perfect Parry.
 pub const PERFECT_PARRY_WINDOW_FRAMES: u16 = 5;
 /// Maximum consecutive unblocked hits before forced hard knockdown ends the combo.
@@ -48,6 +54,8 @@ pub enum KairosCancelKind {
 pub enum MoveKind {
     Melee,
     Projectile,
+    Throw,
+    CommandGrab,
 }
 
 /// Copy-only fighter configuration extracted from `FighterStats` at match startup.
@@ -107,6 +115,14 @@ pub struct SimMoveData {
     pub projectile_radius: Fix,
     pub projectile_lifetime_frames: u16,
     pub projectile_spawn_offset: Vec3Fix,
+    pub launcher: bool,
+    pub anti_air: bool,
+    pub ground_bounce: bool,
+    pub kairos_cost: i32,
+    pub super_flash_frames: u16,
+    pub armor_hits: u8,
+    pub wall_bounce: bool,
+    pub dual_projectile: bool,
     pub root_motion: [Vec3Fix; MAX_MOVE_FRAMES],
     pub root_motion_len: u16,
     pub anim_tag: [u8; MOVE_TAG_LEN],
@@ -139,6 +155,14 @@ impl Default for SimMoveData {
             projectile_radius: Fix::ZERO,
             projectile_lifetime_frames: 0,
             projectile_spawn_offset: Vec3Fix::ZERO,
+            launcher: false,
+            anti_air: false,
+            ground_bounce: false,
+            kairos_cost: 0,
+            super_flash_frames: 0,
+            armor_hits: 0,
+            wall_bounce: false,
+            dual_projectile: false,
             root_motion: [Vec3Fix::ZERO; MAX_MOVE_FRAMES],
             root_motion_len: 0,
             anim_tag: [0u8; MOVE_TAG_LEN],
@@ -150,6 +174,23 @@ impl SimMoveData {
     #[inline]
     pub const fn total_frames(&self) -> u16 {
         self.startup_frames + self.active_frames + self.recovery_frames
+    }
+
+    /// Deterministic attack clash priority (`4`=Super, `3`=Heavy/EX, `2`=Medium, `1`=Light).
+    #[inline]
+    pub const fn priority_rank(&self) -> u8 {
+        if self.kairos_cost >= SUPER_ATTACK_COST || self.super_flash_frames > 0 {
+            4
+        } else if self.kairos_cost >= EX_SPECIAL_COST
+            || self.damage >= 110
+            || self.guard_damage >= 220
+        {
+            3
+        } else if self.damage >= 85 {
+            2
+        } else {
+            1
+        }
     }
 
     /// Encodes up to `MOVE_TAG_LEN` UTF-8/ASCII bytes of an animation clip tag.
@@ -235,8 +276,33 @@ impl FighterMoveSet {
         let mut triggers = Vec::new();
         let mut has_light = false;
         let mut has_proj = false;
+        let mut has_throw = false;
+        let mut has_ex = false;
+        let mut has_super = false;
 
         for (idx, mv) in moves.iter().enumerate() {
+            if mv.kairos_cost >= SUPER_ATTACK_COST && !has_super {
+                triggers.push(MoveTrigger {
+                    button: TriggerButton::Super,
+                    context: TriggerContext::Any,
+                    move_id: idx as u16,
+                    from_move_id: None,
+                    priority: 50,
+                });
+                has_super = true;
+                continue;
+            }
+            if mv.kairos_cost >= EX_SPECIAL_COST && !has_ex {
+                triggers.push(MoveTrigger {
+                    button: TriggerButton::ExSpecial,
+                    context: TriggerContext::Any,
+                    move_id: idx as u16,
+                    from_move_id: None,
+                    priority: 40,
+                });
+                has_ex = true;
+                continue;
+            }
             match mv.kind {
                 MoveKind::Melee if !has_light => {
                     triggers.push(MoveTrigger {
@@ -257,6 +323,16 @@ impl FighterMoveSet {
                         priority: 10,
                     });
                     has_proj = true;
+                }
+                MoveKind::Throw | MoveKind::CommandGrab if !has_throw => {
+                    triggers.push(MoveTrigger {
+                        button: TriggerButton::Throw,
+                        context: TriggerContext::Ground,
+                        move_id: idx as u16,
+                        from_move_id: None,
+                        priority: 35,
+                    });
+                    has_throw = true;
                 }
                 _ => {}
             }
@@ -298,6 +374,14 @@ pub enum FighterState {
     },
     Knockdown {
         remaining: u16,
+    },
+    Thrown {
+        by: u8,
+        move_id: u16,
+        techable: bool,
+        tech_window: u8,
+        remaining: u16,
+        back_throw: bool,
     },
 }
 
@@ -362,6 +446,18 @@ impl FighterState {
                 hasher.update(&[10u8]);
                 hasher.update(&remaining.to_le_bytes());
             }
+            Self::Thrown {
+                by,
+                move_id,
+                techable,
+                tech_window,
+                remaining,
+                back_throw,
+            } => {
+                hasher.update(&[11u8, by, techable as u8, tech_window, back_throw as u8]);
+                hasher.update(&move_id.to_le_bytes());
+                hasher.update(&remaining.to_le_bytes());
+            }
         }
     }
 }
@@ -385,6 +481,9 @@ pub struct Fighter {
     pub dash_cooldown_frames: u16,
     pub combo_hits_taken: u16,
     pub combo_decay_accum: Fix,
+    pub ground_bounce_used_in_combo: bool,
+    pub pending_ground_bounce: bool,
+    pub armor_remaining: u8,
     pub wakeup_invuln_frames: u16,
     pub state: FighterState,
     pub tracking_locked: bool,
@@ -411,6 +510,9 @@ impl Fighter {
             dash_cooldown_frames: 0,
             combo_hits_taken: 0,
             combo_decay_accum: Fix::ZERO,
+            ground_bounce_used_in_combo: false,
+            pending_ground_bounce: false,
+            armor_remaining: 0,
             wakeup_invuln_frames: 0,
             state: FighterState::Idle,
             tracking_locked: false,
@@ -421,7 +523,12 @@ impl Fighter {
 
     #[inline]
     pub fn is_invulnerable(&self, stats: &FighterSimStats) -> bool {
-        if self.wakeup_invuln_frames > 0 || matches!(self.state, FighterState::Knockdown { .. }) {
+        if self.wakeup_invuln_frames > 0
+            || matches!(
+                self.state,
+                FighterState::Knockdown { .. } | FighterState::Thrown { .. }
+            )
+        {
             return true;
         }
         match self.state {
@@ -460,7 +567,10 @@ impl Fighter {
             return None;
         };
         let mv = moves.get(move_id as usize)?;
-        if mv.kind != MoveKind::Melee {
+        if !matches!(
+            mv.kind,
+            MoveKind::Melee | MoveKind::Throw | MoveKind::CommandGrab
+        ) {
             return None;
         }
         if elapsed < mv.startup_frames || elapsed >= mv.startup_frames + mv.active_frames {
@@ -497,6 +607,11 @@ impl Fighter {
         hasher.update(&self.dash_cooldown_frames.to_le_bytes());
         hasher.update(&self.combo_hits_taken.to_le_bytes());
         hasher.update(&self.combo_decay_accum.to_bits().to_le_bytes());
+        hasher.update(&[
+            self.ground_bounce_used_in_combo as u8,
+            self.pending_ground_bounce as u8,
+            self.armor_remaining,
+        ]);
         hasher.update(&self.wakeup_invuln_frames.to_le_bytes());
         self.state.hash_into(hasher);
         hasher.update(&[self.tracking_locked as u8]);
@@ -624,6 +739,41 @@ pub enum SimEventKind {
         p1_rounds: u8,
         p2_rounds: u8,
     },
+    ThrowStarted {
+        attacker: u8,
+        defender: u8,
+        move_id: u16,
+        command_grab: bool,
+    },
+    ThrowTech {
+        p1: u8,
+        p2: u8,
+    },
+    ThrowCompleted {
+        attacker: u8,
+        defender: u8,
+        move_id: u16,
+        damage: i32,
+        back_throw: bool,
+    },
+    GroundBounce {
+        player: u8,
+    },
+    Trade {
+        p1_move: u16,
+        p2_move: u16,
+        p1_damage: i32,
+        p2_damage: i32,
+    },
+    ExActivated {
+        player: u8,
+        move_id: u16,
+    },
+    SuperActivated {
+        player: u8,
+        move_id: u16,
+        flash_frames: u16,
+    },
 }
 
 impl SimEventKind {
@@ -729,6 +879,57 @@ impl SimEventKind {
                 p2_rounds,
             } => {
                 hasher.update(&[18u8, winner.unwrap_or(255), p1_rounds, p2_rounds]);
+            }
+            Self::ThrowStarted {
+                attacker,
+                defender,
+                move_id,
+                command_grab,
+            } => {
+                hasher.update(&[19u8, attacker, defender, command_grab as u8]);
+                hasher.update(&move_id.to_le_bytes());
+            }
+            Self::ThrowTech { p1, p2 } => {
+                hasher.update(&[20u8, p1, p2]);
+            }
+            Self::ThrowCompleted {
+                attacker,
+                defender,
+                move_id,
+                damage,
+                back_throw,
+            } => {
+                hasher.update(&[21u8, attacker, defender, back_throw as u8]);
+                hasher.update(&move_id.to_le_bytes());
+                hasher.update(&damage.to_le_bytes());
+            }
+            Self::GroundBounce { player } => {
+                hasher.update(&[22u8, player]);
+            }
+            Self::Trade {
+                p1_move,
+                p2_move,
+                p1_damage,
+                p2_damage,
+            } => {
+                hasher.update(&[23u8]);
+                hasher.update(&p1_move.to_le_bytes());
+                hasher.update(&p2_move.to_le_bytes());
+                hasher.update(&p1_damage.to_le_bytes());
+                hasher.update(&p2_damage.to_le_bytes());
+            }
+            Self::ExActivated { player, move_id } => {
+                hasher.update(&[24u8, player]);
+                hasher.update(&move_id.to_le_bytes());
+            }
+            Self::SuperActivated {
+                player,
+                move_id,
+                flash_frames,
+            } => {
+                hasher.update(&[25u8, player]);
+                hasher.update(&move_id.to_le_bytes());
+                hasher.update(&flash_frames.to_le_bytes());
             }
         }
     }
@@ -996,6 +1197,8 @@ pub struct GameState {
     pub frame: u32,
     pub active_tick: u32,
     pub hitstop_remaining: u16,
+    pub super_freeze_remaining: u16,
+    pub super_freeze_owner: u8,
     pub rules: MatchRules,
     pub round_phase: RoundPhase,
     pub round_timer_frames: u16,
@@ -1018,6 +1221,8 @@ impl GameState {
         hasher.update(&self.frame.to_le_bytes());
         hasher.update(&self.active_tick.to_le_bytes());
         hasher.update(&self.hitstop_remaining.to_le_bytes());
+        hasher.update(&self.super_freeze_remaining.to_le_bytes());
+        hasher.update(&[self.super_freeze_owner]);
         self.rules.hash_into(&mut hasher);
         self.round_phase.hash_into(&mut hasher);
         hasher.update(&self.round_timer_frames.to_le_bytes());
