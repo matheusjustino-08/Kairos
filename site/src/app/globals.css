@@ -23,6 +23,7 @@ body {
   background-color: #090a0c;
   color: #f4f3ef;
   font-family: var(--font-sans);
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   text-rendering: geometricPrecision;
 }

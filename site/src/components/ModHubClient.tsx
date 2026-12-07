@@ -327,24 +327,26 @@ export function ModHubClient({
         {/* Editorial Masthead */}
         <section className="relative overflow-hidden border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-12">
           <div
-            className="pointer-events-none select-none absolute right-6 top-2 font-display text-[8rem] leading-none text-[#171A21]"
+            className="pointer-events-none select-none absolute right-6 top-2 font-display text-[clamp(4rem,10vw,8rem)] leading-none text-[#171A21]"
             aria-hidden="true"
           >
-            VFS
+            MODS
           </div>
           <div className="relative z-10 grid lg:grid-cols-12 gap-6 items-end">
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
-                {hub.badge} // {mods.length} PACKAGES
+                {hub.badge} · {mods.length} {hub.packagesLabel}
               </div>
-              <h1 className="mt-2 font-display text-[clamp(3.2rem,6vw,5.4rem)] uppercase leading-[0.88] text-[#F4F3EF]">
+              <h1 className="mt-2 font-display text-[clamp(2.4rem,5.4vw,4.8rem)] uppercase leading-[0.9] text-[#F4F3EF]">
                 {hub.heading}
               </h1>
               <p className="mt-4 max-w-2xl text-sm sm:text-base text-[#A8AFBC]">{hub.sub}</p>
             </div>
-            <div className="lg:col-span-4 space-y-3">
-              <div className="border border-[#242832] bg-[#090A0C] p-4 font-mono text-[11px] text-[#8A919E]">
-                <div className="text-[#FF4F17] uppercase tracking-[0.14em] font-bold">R2 / VFS</div>
+            <div className="min-w-0 lg:col-span-4 space-y-3">
+              <div className="border border-[#242832] bg-[#090A0C] p-4 text-xs text-[#8A919E]">
+                <div className="font-mono text-[11px] text-[#FF4F17] uppercase tracking-[0.14em] font-bold">
+                  {hub.uploadBoxTitle}
+                </div>
                 <div className="mt-1.5 leading-relaxed">{hub.r2StatusNote}</div>
               </div>
               <button
@@ -374,7 +376,7 @@ export function ModHubClient({
               className="w-full md:max-w-md border border-[#242832] bg-[#111318] px-4 py-2.5 font-mono text-xs text-[#F4F3EF] placeholder:text-[#8A919E] focus:border-[#FF4F17] focus:outline-none"
             />
             <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E]">
-              {filteredMods.length} / {mods.length} // {siteConfig.project}
+              {filteredMods.length} / {mods.length} {hub.packagesLabel}
             </div>
           </div>
 
@@ -406,22 +408,22 @@ export function ModHubClient({
               {hub.emptyResult}
             </div>
           ) : (
-            <div className="grid gap-5 md:grid-cols-2">
-              {filteredMods.map((entry, idx) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredMods.map((entry) => {
                 const isLogic = entry.modType === "logic";
                 const copied = copiedId === entry.id;
                 return (
                   <article
                     key={entry.id}
-                    className="border border-[#242832] bg-[#111318] p-6 flex flex-col justify-between gap-6 hover:border-[#3A4152] transition-colors"
+                    className="min-w-0 border border-[#242832] bg-[#111318] p-6 flex flex-col justify-between gap-6 hover:border-[#3A4152] transition-colors"
                   >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">
                         <span className="text-[#8A919E]">
-                          0{idx + 1} // {entry.category} //{" "}
+                          {entry.category} ·{" "}
                           {entry.previousVersion
-                            ? `V${entry.previousVersion} → V${entry.version}`
-                            : `V${entry.version}`}
+                            ? `v${entry.previousVersion} → v${entry.version}`
+                            : `v${entry.version}`}
                         </span>
                         <span
                           className={`border px-2 py-0.5 ${
@@ -495,25 +497,30 @@ export function ModHubClient({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-[10px]">
-                        <span className="text-[#8A919E] truncate">
-                          {hub.logicHashLabel}:{" "}
-                          <strong className="text-[#F4F3EF]">
-                            {entry.blake3LogicHash.slice(0, 18)}…
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyHash(entry)}
-                          className={`shrink-0 border px-2 py-0.5 uppercase cursor-pointer transition-colors ${
-                            copied
-                              ? "border-[#18D26E] text-[#18D26E]"
-                              : "border-[#242832] text-[#8A919E] hover:text-[#F4F3EF]"
-                          }`}
-                        >
-                          {copied ? hub.copiedHash : hub.copyHash}
-                        </button>
-                      </div>
+                      <details className="border border-[#242832] bg-[#090A0C] px-3 py-2 font-mono text-[10px]">
+                        <summary className="cursor-pointer select-none uppercase tracking-[0.12em] text-[#8A919E] hover:text-[#F4F3EF]">
+                          {hub.techDetailsLabel}
+                        </summary>
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#242832] pt-2">
+                          <span className="text-[#8A919E] truncate">
+                            {hub.logicHashLabel}:{" "}
+                            <strong className="text-[#F4F3EF]">
+                              {entry.blake3LogicHash.slice(0, 18)}…
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyHash(entry)}
+                            className={`shrink-0 border px-2 py-0.5 uppercase cursor-pointer transition-colors ${
+                              copied
+                                ? "border-[#18D26E] text-[#18D26E]"
+                                : "border-[#242832] text-[#8A919E] hover:text-[#F4F3EF]"
+                            }`}
+                          >
+                            {copied ? hub.copiedHash : hub.copyHash}
+                          </button>
+                        </div>
+                      </details>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap gap-2">

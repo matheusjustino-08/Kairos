@@ -77,6 +77,7 @@ export interface SiteDictionary {
     infrastructure: string;
     github: string;
     langSwitchAria: string;
+    menuToggle: string;
   };
   hero: {
     phaseTag: string;
@@ -92,6 +93,8 @@ export interface SiteDictionary {
     mediaSlotTag: string;
     mediaSlotTitle: string;
     mediaSlotBody: string;
+    showcaseBadge: string;
+    showcaseSub: string;
     specs: { label: string; value: string }[];
   };
   openArena: {
@@ -317,6 +320,9 @@ export interface SiteDictionary {
     viewSourceRepo: string;
     cliTitle: string;
     r2StatusNote: string;
+    uploadBoxTitle: string;
+    packagesLabel: string;
+    techDetailsLabel: string;
     submitModBtn: string;
     submitModalTitle: string;
     submitModName: string;

@@ -158,7 +158,7 @@ export function DownloadClient({
             </div>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-6xl uppercase leading-[0.94] text-[#F4F3EF] max-w-4xl">
+          <h1 className="font-display text-[clamp(2.2rem,5vw,4.5rem)] uppercase leading-[0.94] text-[#F4F3EF] max-w-4xl">
             {dl.heading}
           </h1>
           <p className="mt-4 max-w-2xl text-sm sm:text-base text-[#8A919E]">{dl.sub}</p>
@@ -179,14 +179,14 @@ export function DownloadClient({
 
           <div className="mt-8 grid gap-6 lg:grid-cols-12">
             {/* Primary: KAIROS Launcher */}
-            <div className="lg:col-span-7 border border-[#FF4F17] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
+            <div className="min-w-0 lg:col-span-7 border border-[#FF4F17] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
               <div>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="border border-[#FF4F17] bg-[#FF4F17]/15 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.18em] text-[#FF4F17]">
                     {dl.recommendedBadge}
                   </span>
                   <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#18D26E]">
-                    WIN + LINUX // PORTABLE SUITE
+                    WINDOWS · LINUX
                   </span>
                 </div>
                 <h2 className="mt-4 font-display text-3xl sm:text-4xl uppercase text-[#F4F3EF]">
@@ -231,7 +231,7 @@ export function DownloadClient({
             </div>
 
             {/* Secondary: Portable + GitHub Releases */}
-            <div className="lg:col-span-5 border border-[#242832] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
+            <div className="min-w-0 lg:col-span-5 border border-[#242832] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#8A919E]">
                   {itchConfigured ? "GITHUB RELEASES + ITCH.IO MIRROR" : "GITHUB RELEASES"}
@@ -281,9 +281,9 @@ export function DownloadClient({
           <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17] mb-6">
             {dl.stepsTitle}
           </p>
-          <div className="grid gap-6 md:grid-cols-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {dl.steps.map((s) => (
-              <div key={s.num} className="border border-[#242832] bg-[#111318] p-6">
+              <div key={s.num} className="min-w-0 border border-[#242832] bg-[#111318] p-6">
                 <span className="font-mono text-xs font-bold tracking-[0.2em] text-[#FF4F17]">
                   {s.num}
                 </span>

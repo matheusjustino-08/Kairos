@@ -29,6 +29,7 @@ export function SiteHeader({
   rightBadge,
 }: SiteHeaderProps) {
   const [authOpen, setAuthOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<KairosAuthUser | null>(null);
 
   useEffect(() => {
@@ -146,8 +147,90 @@ export function SiteHeader({
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((prev) => !prev)}
+              aria-expanded={mobileOpen}
+              aria-label={dict.nav.menuToggle}
+              className="md:hidden border border-[#242832] bg-[#111318] p-2 text-[#F4F3EF] hover:border-[#FF4F17] hover:text-[#FF4F17] cursor-pointer"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                {mobileOpen ? (
+                  <path d="M6 6l12 12M18 6L6 18" />
+                ) : (
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                )}
+              </svg>
+            </button>
           </div>
         </div>
+
+        {mobileOpen && (
+          <nav
+            aria-label="Mobile Navigation"
+            className="md:hidden border-t border-[#242832] bg-[#0B0C10] px-5 py-4 space-y-2 font-mono text-xs uppercase tracking-[0.14em]"
+          >
+            <a
+              href={`${homeHref}#fighters`}
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-[#F4F3EF] hover:text-[#FF4F17]"
+            >
+              {dict.nav.game}
+            </a>
+            <a
+              href={modsHref}
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-[#F4F3EF] hover:text-[#FF4F17]"
+            >
+              {dict.nav.mods}
+            </a>
+            <a
+              href={`${homeHref}#online`}
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-[#F4F3EF] hover:text-[#FF4F17]"
+            >
+              {dict.nav.online}
+            </a>
+            <a
+              href={`${homeHref}#devlog`}
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-[#F4F3EF] hover:text-[#FF4F17]"
+            >
+              {dict.nav.devlog}
+            </a>
+            <a
+              href={downloadHref}
+              onClick={() => setMobileOpen(false)}
+              className="block border border-[#FF4F17] bg-[#FF4F17]/15 px-3 py-2.5 text-center font-bold text-[#FF4F17]"
+            >
+              {dict.nav.download}
+            </a>
+            {user && (
+              <div className="pt-2 border-t border-[#242832] flex items-center justify-between text-[11px]">
+                <span className="text-[#18D26E] truncate">{user.displayName}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveSession(null);
+                    setUser(null);
+                    setMobileOpen(false);
+                  }}
+                  className="text-[#8A919E] hover:text-[#FF4F17] cursor-pointer"
+                >
+                  {dict.nav.signOut}
+                </button>
+              </div>
+            )}
+          </nav>
+        )}
       </header>
 
       <AuthModal
