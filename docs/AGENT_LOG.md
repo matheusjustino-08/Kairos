@@ -784,3 +784,20 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Servidor + banco de ELO/histórico/contas no ar. Resta apenas autenticar o `gh` CLI (`gh auth refresh -h github.com`) e rodar `tools/auto_deploy.ps1` se o usuário quiser gravar `NEXT_PUBLIC_SUPABASE_*` / `VITE_SUPABASE_*` nas variáveis do GitHub Actions e gerar a release `v1.0.1` com o instalador `.exe`.
+
+---
+
+## [2026-12-07] — Publicação do Devlog Trilíngue v1.0.1 & Arquitetura 100% Sem Cartão
+
+### 1. O que foi feito
+
+- Adicionadas as novas entradas trilíngues no Devlog do site ([`pt-BR`](../site/content/devlog/2026-12-07-combat-economy-solo-and-v1-production.pt-BR.md), [`en`](../site/content/devlog/2026-12-07-combat-economy-solo-and-v1-production.en.md), [`es`](../site/content/devlog/2026-12-07-combat-economy-solo-and-v1-production.es.md)) com data `2026-12-07`, passando a figurar como post principal aberto na landing page (`KairosLandingClient`).
+- Limpo o bloco Cloudflare R2 em `.env.deploy.local` por decisão do usuário de manter o ecossistema 100% sem cadastro de cartão de crédito, operando com GitHub Pages, GitHub Releases, GitHub Issues pré-preenchidas no `/mods`, Supabase e Render free tier.
+
+### 2. Resultados medidos
+
+- `npm --prefix site run typecheck && npm --prefix site run build`: compilado sem erros com `34/34` rotas estáticas exportadas.
+
+### 3. Opinião técnica honesta
+
+- Sem cartão na Cloudflare, o fluxo gratuito completo continua funcional de ponta a ponta (os mods enviados no `/mods` abrem Issue pré-preenchida e os `.kpack` oficiais já são entregues estaticamente no site e via GitHub Releases).
