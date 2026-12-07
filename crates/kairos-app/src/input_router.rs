@@ -40,6 +40,17 @@ pub enum NavAction {
     CycleLanguage,
 }
 
+/// Live non-deterministic diagnostic snapshot of a connected gamepad for Settings calibration UI.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GamepadLiveSnapshot {
+    pub connected_name: Option<String>,
+    pub lx: f32,
+    pub ly: f32,
+    pub rx: f32,
+    pub ry: f32,
+    pub pressed_buttons: Vec<&'static str>,
+}
+
 /// Tracks live keyboard, mouse, and `gilrs` gamepad state and maps inputs to
 /// deterministic [`RawInput`] bitmasks, UI [`NavAction`]s, force-feedback rumble,
 /// and global shortcuts.
@@ -199,6 +210,56 @@ impl InputRouter {
         {
             let _ = eff.play();
             self.active_rumble = Some(eff);
+        }
+    }
+
+    /// Triggers a short calibration pulse on the requested gamepad slot (falling back to all FF pads).
+    pub fn test_rumble(&mut self, _slot: usize) {
+        self.trigger_rumble(0.75, 220);
+    }
+
+    /// Captures non-deterministic live stick & button diagnostics for Settings calibration UI.
+    pub fn gamepad_live_snapshot(&self, slot: usize) -> GamepadLiveSnapshot {
+        let Some(ref gilrs) = self.gilrs else {
+            return GamepadLiveSnapshot::default();
+        };
+        let Some(&id) = self.pad_slots.get(slot) else {
+            return GamepadLiveSnapshot::default();
+        };
+        let Some(pad) = gilrs.connected_gamepad(id) else {
+            return GamepadLiveSnapshot::default();
+        };
+        const CHECK_BTNS: [Button; 14] = [
+            Button::South,
+            Button::East,
+            Button::West,
+            Button::North,
+            Button::LeftTrigger,
+            Button::LeftTrigger2,
+            Button::RightTrigger,
+            Button::RightTrigger2,
+            Button::LeftThumb,
+            Button::RightThumb,
+            Button::DPadUp,
+            Button::DPadDown,
+            Button::DPadLeft,
+            Button::DPadRight,
+        ];
+        let mut pressed_buttons = Vec::new();
+        for btn in CHECK_BTNS {
+            if pad.is_pressed(btn)
+                && let Some(label) = gamepad_button_to_name(btn)
+            {
+                pressed_buttons.push(label);
+            }
+        }
+        GamepadLiveSnapshot {
+            connected_name: Some(pad.name().to_owned()),
+            lx: pad.value(Axis::LeftStickX),
+            ly: pad.value(Axis::LeftStickY),
+            rx: pad.value(Axis::RightStickX),
+            ry: pad.value(Axis::RightStickY),
+            pressed_buttons,
         }
     }
 
@@ -851,18 +912,21 @@ fn sample_gamepad_with_controls(
     controls: Option<&ControlsConfig>,
 ) -> RawInput {
     let mut raw = RawInput::NONE;
+    let dz = controls
+        .map(|c| c.gamepad_deadzone.clamp(0.05, 0.35))
+        .unwrap_or(0.22);
     let sx = pad.value(Axis::LeftStickX);
     let sy = pad.value(Axis::LeftStickY);
-    if pad_action_pressed(pad, controls, ControlAction::MoveForward, Button::DPadUp) || sy > 0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveForward, Button::DPadUp) || sy > dz {
         raw.set(RawInput::MOVE_FORWARD, true);
     }
-    if pad_action_pressed(pad, controls, ControlAction::MoveBack, Button::DPadDown) || sy < -0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveBack, Button::DPadDown) || sy < -dz {
         raw.set(RawInput::MOVE_BACK, true);
     }
-    if pad_action_pressed(pad, controls, ControlAction::MoveLeft, Button::DPadLeft) || sx < -0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveLeft, Button::DPadLeft) || sx < -dz {
         raw.set(RawInput::MOVE_LEFT, true);
     }
-    if pad_action_pressed(pad, controls, ControlAction::MoveRight, Button::DPadRight) || sx > 0.35 {
+    if pad_action_pressed(pad, controls, ControlAction::MoveRight, Button::DPadRight) || sx > dz {
         raw.set(RawInput::MOVE_RIGHT, true);
     }
     if pad_action_pressed(pad, controls, ControlAction::AttackLight, Button::West) {

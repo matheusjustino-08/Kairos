@@ -463,6 +463,8 @@ where
 pub struct ControlsConfig {
     #[serde(default = "default_mouse_sens")]
     pub mouse_sensitivity: f32,
+    #[serde(default = "default_gamepad_deadzone")]
+    pub gamepad_deadzone: f32,
     #[serde(default)]
     pub invert_mouse_y: bool,
     #[serde(default = "default_true")]
@@ -483,6 +485,7 @@ impl Default for ControlsConfig {
     fn default() -> Self {
         Self {
             mouse_sensitivity: default_mouse_sens(),
+            gamepad_deadzone: default_gamepad_deadzone(),
             invert_mouse_y: false,
             rumble_enabled: true,
             bindings: default_bindings(),
@@ -498,6 +501,7 @@ impl ControlsConfig {
         };
         let mut parsed: Self = toml::from_str(&txt).unwrap_or_default();
         parsed.mouse_sensitivity = parsed.mouse_sensitivity.clamp(0.1, 3.0);
+        parsed.gamepad_deadzone = parsed.gamepad_deadzone.clamp(0.05, 0.35);
         for (k, v) in default_bindings() {
             parsed.bindings.entry(k).or_insert(v);
         }
@@ -510,6 +514,7 @@ impl ControlsConfig {
     pub fn save_to_path(&self, path: &Path) -> Result<(), std::io::Error> {
         let mut copy = self.clone();
         copy.mouse_sensitivity = copy.mouse_sensitivity.clamp(0.1, 3.0);
+        copy.gamepad_deadzone = copy.gamepad_deadzone.clamp(0.05, 0.35);
         let text = toml::to_string_pretty(&copy).unwrap_or_default();
         fs::write(path, text)
     }
@@ -697,6 +702,9 @@ const fn default_hud_scale() -> f32 {
 const fn default_mouse_sens() -> f32 {
     1.0
 }
+const fn default_gamepad_deadzone() -> f32 {
+    0.22
+}
 fn default_lang() -> String {
     "en".to_owned()
 }
@@ -740,10 +748,12 @@ mod tests {
         assert_eq!(controls.gamepad_binding_for(ControlAction::Jump), Some("South"));
         controls.set_binding(ControlAction::SkillProjectile, InputBinding::Key("KeyR".into()));
         controls.set_gamepad_binding(ControlAction::Jump, "North".into());
+        controls.gamepad_deadzone = 0.14;
         controls.rumble_enabled = false;
         controls.save_to_path(&controls_path).expect("save controls");
         let loaded_ctrl = ControlsConfig::load_or_default(&controls_path);
         assert!(!loaded_ctrl.rumble_enabled);
+        assert!((loaded_ctrl.gamepad_deadzone - 0.14).abs() < 1e-4);
         assert_eq!(
             loaded_ctrl.binding_for(ControlAction::SkillProjectile),
             Some(&InputBinding::Key("KeyR".into()))

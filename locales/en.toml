@@ -477,6 +477,11 @@ act_kairos_cancel = "Kairos Cancel (Universal)"
 act_throw = "Throw / Throw Tech"
 rumble = "Gamepad Rumble"
 press_gamepad = "PRESS GAMEPAD BUTTON..."
+deadzone = "Stick Deadzone"
+gamepad_calib = "Gamepad Live"
+gamepad_none = "No gamepad connected"
+gamepad_buttons = "Active"
+test_rumble = "Test Rumble"
 
 [diag]
 title = "LIVE DIAGNOSTICS (F12)"

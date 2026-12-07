@@ -1,6 +1,9 @@
-target_height = 1.88
+target_height = 1.96
+width_scale = 1.24
 yaw_offset_deg = 90.0
-attachments = ["Barbarian_Hat", "Barbarian_Cape", "1H_Axe", "Barbarian_Round_Shield"]
+palette_tint = [1.0, 0.62, 0.56]
+palette_tint_strength = 0.38
+attachments = ["Barbarian_Hat", "Barbarian_Cape", "2H_Axe", "Barbarian_Round_Shield"]
 
 [aliases]
 Idle = "idle"

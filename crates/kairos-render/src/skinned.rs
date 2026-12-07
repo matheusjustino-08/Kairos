@@ -432,12 +432,23 @@ impl SkinnedModelAsset {
                         .as_ref()
                         .and_then(|cs| cs.get(i).copied())
                         .unwrap_or([1.0, 1.0, 1.0, 1.0]);
-                    let color = [
+                    let tint_rgb = anim_map.and_then(|m| m.palette_tint).unwrap_or([1.0, 1.0, 1.0]);
+                    let tint_strength = anim_map
+                        .and_then(|m| m.palette_tint_strength)
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    let mut color = [
                         tex_c[0] * base_factor[0] * vc[0],
                         tex_c[1] * base_factor[1] * vc[1],
                         tex_c[2] * base_factor[2] * vc[2],
                         tex_c[3] * base_factor[3] * vc[3],
                     ];
+                    if tint_strength > 0.0 {
+                        for c in 0..3 {
+                            let target = (color[c] * tint_rgb[c].clamp(0.0, 2.0)).clamp(0.0, 1.0);
+                            color[c] = color[c] * (1.0 - tint_strength) + target * tint_strength;
+                        }
+                    }
                     if (color[0] - 1.0).abs() > 0.02
                         || (color[1] - 1.0).abs() > 0.02
                         || (color[2] - 1.0).abs() > 0.02
@@ -1219,8 +1230,12 @@ fn compute_rig_correction(
     anim_map: Option<&AnimMapConfig>,
 ) -> Mat4 {
     let target_h = anim_map.and_then(|m| m.target_height).filter(|h| *h > 0.05);
+    let width_scale = anim_map
+        .and_then(|m| m.width_scale)
+        .map(|w| w.clamp(0.6, 1.6))
+        .unwrap_or(1.0);
     let yaw_deg = anim_map.and_then(|m| m.yaw_offset_deg);
-    if target_h.is_none() && yaw_deg.is_none() {
+    if target_h.is_none() && yaw_deg.is_none() && (width_scale - 1.0).abs() <= 1e-4 {
         return Mat4::IDENTITY;
     }
 
@@ -1235,12 +1250,19 @@ fn compute_rig_correction(
         .collect();
 
     let mut mat = Mat4::IDENTITY;
-    if let Some(th) = target_h {
+    let uniform_y = if let Some(th) = target_h {
         let (min_b, max_b) = eval_bounds_with_rig(vertices, &bind_joints, Mat4::IDENTITY);
         let cur_h = (max_b.y - min_b.y).max(0.1);
-        let scale = th / cur_h;
-        mat = Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_translation(Vec3::new(0.0, -min_b.y, 0.0));
-    }
+        mat = Mat4::from_translation(Vec3::new(0.0, -min_b.y, 0.0));
+        th / cur_h
+    } else {
+        1.0
+    };
+    mat = Mat4::from_scale(Vec3::new(
+        uniform_y * width_scale,
+        uniform_y,
+        uniform_y * width_scale,
+    )) * mat;
     if let Some(deg) = yaw_deg {
         mat = Mat4::from_rotation_y(deg.to_radians()) * mat;
     }
@@ -1536,8 +1558,8 @@ mod tests {
         let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
         for (fighter_id, min_h, max_h) in [
             ("kuro", 1.72_f32, 1.84_f32),
-            ("kaze", 1.67_f32, 1.79_f32),
-            ("tetsuo", 1.80_f32, 1.94_f32),
+            ("kaze", 1.62_f32, 1.74_f32),
+            ("tetsuo", 1.88_f32, 2.02_f32),
             ("vex", 1.65_f32, 1.78_f32),
         ] {
             let glb_path = mod_dir.join(format!("fighters/{fighter_id}/model.glb"));

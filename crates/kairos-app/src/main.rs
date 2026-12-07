@@ -159,6 +159,9 @@ fn main() {
 
     kairos_app::crash::install_crash_hook(PathBuf::from("logs"));
     let profile_flag = parse_str_flag(&args, "--profile");
+    let mod_flag = parse_str_flag(&args, "--mod");
+    let mode_flag = parse_str_flag(&args, "--mode");
+    let fighter_flag = parse_str_flag(&args, "--fighter");
     let uri_flag = parse_str_flag(&args, "--uri");
     let user_flag = parse_str_flag(&args, "--user");
     let gui_smoke_frames = args
@@ -171,7 +174,7 @@ fn main() {
                 .and_then(|v| v.parse::<u32>().ok())
         });
 
-    let (pack, cfg) = load_mod_and_config(locale, &i18n, profile_flag.as_deref());
+    let (pack, cfg) = load_mod_and_config(locale, &i18n, profile_flag.as_deref(), mod_flag.as_deref());
     let mut session = SessionCoordinator::new(
         pack,
         cfg,
@@ -184,6 +187,51 @@ fn main() {
             i18n.format(locale, "errors.synctest_init", &[("err", &err.to_string())])
         )
     });
+
+    if let Some(fighter) = fighter_flag.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && session.pack.fighter_ids().iter().any(|&id| id == fighter)
+    {
+        session.fighter_select.p1_id = fighter.to_owned();
+        if let Ok(updated_cfg) = session.pack.to_sim_config_with_arena(
+            &session.fighter_select.p1_id,
+            &session.fighter_select.p2_id,
+            &session.fighter_select.arena_id,
+        ) {
+            session.runner.cfg = updated_cfg.clone();
+            session.online.cfg = updated_cfg;
+        }
+    }
+
+    if let Some(mode_str) = mode_flag.as_deref().map(str::trim) {
+        let launch_mode = match mode_str.to_ascii_lowercase().as_str() {
+            "training" | "treino" => Some(kairos_app::ui_screens::PendingLaunchMode::Training),
+            "versus" | "cpu" => Some(kairos_app::ui_screens::PendingLaunchMode::CpuVersus),
+            "arcade" => Some(kairos_app::ui_screens::PendingLaunchMode::Arcade),
+            "survival" => Some(kairos_app::ui_screens::PendingLaunchMode::Survival),
+            "trials" | "combo_trials" => Some(kairos_app::ui_screens::PendingLaunchMode::ComboTrials),
+            _ => None,
+        };
+        if let Some(launch_mode) = launch_mode {
+            session.ui_flow.launch_mode = launch_mode;
+            session.ui_flow.pending_actions.push(
+                kairos_app::ui_screens::UiScreenAction::EnterMatch {
+                    p1_id: session.fighter_select.p1_id.clone(),
+                    p2_id: session.fighter_select.p2_id.clone(),
+                    arena_id: session.fighter_select.arena_id.clone(),
+                    rules_preset: session.fighter_select.rules_preset,
+                    launch_mode,
+                    cpu_difficulty: session.ui_flow.cpu_difficulty,
+                },
+            );
+            session.ui_flow.enter_screen(AppScreen::InMatch {
+                paused: false,
+                show_move_list: false,
+                move_list_player: 0,
+                pause_cursor: 0,
+            });
+            let _ = session.apply_ui_actions(None, locale, &i18n);
+        }
+    }
 
     if let Some(user) = user_flag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         session.ui_flow.user_tag = Some(user.to_owned());
@@ -264,8 +312,33 @@ fn load_mod_and_config(
     locale: Locale,
     i18n: &I18n,
     profile_name: Option<&str>,
+    mod_dir: Option<&str>,
 ) -> (BaseModPack, SimConfig) {
-    let pack = if let Some(name) = profile_name {
+    let pack = if let Some(dir) = mod_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        let mod_path = PathBuf::from(dir);
+        let base_path = Path::new("mods/base");
+        let overlay_dirs: Vec<&Path> = if mod_path == base_path || !base_path.is_dir() {
+            vec![mod_path.as_path()]
+        } else {
+            vec![base_path, mod_path.as_path()]
+        };
+        if let Ok(vfs) = ModVfs::from_mod_dirs(&overlay_dirs)
+            && let Ok(mounted) = BaseModPack::load_from_vfs(&vfs, &kairos_mod::BudgetConfig::default())
+        {
+            mounted
+        } else if let Ok(vfs) = ModVfs::from_mod_dirs(&[mod_path.as_path()])
+            && let Ok(mounted) = BaseModPack::load_from_vfs(&vfs, &kairos_mod::BudgetConfig::default())
+        {
+            mounted
+        } else {
+            BaseModPack::load_default().unwrap_or_else(|err| {
+                panic!(
+                    "{}",
+                    i18n.format(locale, "errors.mod_load", &[("err", &err.to_string())])
+                )
+            })
+        }
+    } else if let Some(name) = profile_name {
         let slug = sanitize_profile_name(name).unwrap_or_else(|_| "default".to_owned());
         let profile_path = default_profiles_dir(Path::new(".")).join(format!("{slug}.toml"));
         if let Ok(prof) = ModProfile::load(&profile_path) {
@@ -348,7 +421,7 @@ fn run_headless_check(
     locale: Locale,
     i18n: &I18n,
 ) {
-    let (pack, default_cfg) = load_mod_and_config(locale, i18n, None);
+    let (pack, default_cfg) = load_mod_and_config(locale, i18n, None, None);
     let cfg = if fuzz {
         default_cfg
     } else {
@@ -609,6 +682,10 @@ impl KairosApp {
                 .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
             played_confirm = true;
         }
+        if batch.test_rumble {
+            self.input.test_rumble(0);
+            played_confirm = true;
+        }
         if batch.audio_reload {
             self.reload_pack_audio();
         }
@@ -748,6 +825,7 @@ impl KairosApp {
             let tech_open = session.technical_overlay_open();
             let in_match_now = matches!(session.ui_flow.screen, AppScreen::InMatch { .. });
             let gamepad_count = self.input.connected_gamepad_count();
+            session.ui_flow.gamepad_snapshot = self.input.gamepad_live_snapshot(0);
             let state_snapshot = session.render_state().clone();
             let logic_mods_snapshot = session.online.logic_mods.clone();
             let mut show_capsules = self

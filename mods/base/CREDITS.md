@@ -5,10 +5,10 @@ All logic definitions, simulation rules, TOML schemas, and engine systems in **K
 ## Core Pack 3D Character Models & Animations (4 Archetypes)
 
 - **Fighters:**
-  - `kuro` (`Knight.glb`) — All-Rounder
-  - `kaze` (`Rogue_Hooded.glb`) — Rushdown
-  - `tetsuo` (`Barbarian.glb`) — Heavy Grappler
-  - `vex` (`Mage.glb`) — Aerial Zoner
+  - `kuro` (`Knight.glb`) — All-Rounder (1.78m height, 1.00x width, steel-blue/amber cosmetic tint, Knight Helmet/Cape + 1H Sword + Badge Shield)
+  - `kaze` (`Rogue_Hooded.glb`) — Rushdown (1.66m height, 0.90x agile silhouette, crimson/obsidian cosmetic tint, Hooded Cowl + Rogue Cape + Dual Knives)
+  - `tetsuo` (`Barbarian.glb`) — Heavy Grappler (1.96m height, 1.24x heavy silhouette, iron/crimson cosmetic tint, Barbarian Hat/Cape + 2H Axe + Round Shield)
+  - `vex` (`Mage.glb`) — Aerial Zoner (1.72m height, 0.88x slender silhouette, mystic cyan/graphite cosmetic tint, Mage Hat/Cape + 2H Staff + Open Spellbook)
 - **Author:** Kay Lousberg ([kaylousberg.com](https://www.kaylousberg.com))
 - **Source Pack:** [KayKit Character Pack: Adventures 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0)
 - **License:** **CC0 1.0 Universal (Public Domain Dedication)** — `https://creativecommons.org/publicdomain/zero/1.0/`

@@ -1084,6 +1084,9 @@ impl SessionCoordinator {
                 UiScreenAction::SaveControls => {
                     batch.save_controls = true;
                 }
+                UiScreenAction::TestRumble => {
+                    batch.test_rumble = true;
+                }
                 UiScreenAction::CycleLocale => {
                     batch.outcome = ShortcutOutcome::CycleLocale;
                 }
@@ -1145,6 +1148,7 @@ pub struct UiActionBatch {
     pub title_dirty: bool,
     pub save_settings: bool,
     pub save_controls: bool,
+    pub test_rumble: bool,
     pub match_started: bool,
     pub audio_reload: bool,
     pub survival_best_streak: Option<u32>,

@@ -40,7 +40,10 @@ pub const EXPECTED_KAIROS_ANIMS: [&str; 24] = [
 #[serde(default)]
 pub struct AnimMapConfig {
     pub target_height: Option<f32>,
+    pub width_scale: Option<f32>,
     pub yaw_offset_deg: Option<f32>,
+    pub palette_tint: Option<[f32; 3]>,
+    pub palette_tint_strength: Option<f32>,
     #[serde(default)]
     pub attachments: Vec<String>,
     #[serde(default)]

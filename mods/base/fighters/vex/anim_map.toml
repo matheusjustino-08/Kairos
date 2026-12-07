@@ -1,5 +1,8 @@
 target_height = 1.72
+width_scale = 0.88
 yaw_offset_deg = 90.0
+palette_tint = [0.55, 0.92, 1.0]
+palette_tint_strength = 0.40
 attachments = ["Mage_Hat", "Mage_Cape", "2H_Staff", "Spellbook_open"]
 
 [aliases]

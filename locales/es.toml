@@ -477,6 +477,11 @@ act_kairos_cancel = "Kairos Cancel (Universal)"
 act_throw = "Agarre / Escape de Agarre"
 rumble = "Vibración del Mando"
 press_gamepad = "PULSA BOTÓN DEL MANDO..."
+deadzone = "Zona Muerta (Deadzone)"
+gamepad_calib = "Mando en Vivo"
+gamepad_none = "Ningún mando conectado"
+gamepad_buttons = "Botones"
+test_rumble = "Probar Vibración"
 
 [diag]
 title = "DIAGNÓSTICO EN VIVO (F12)"

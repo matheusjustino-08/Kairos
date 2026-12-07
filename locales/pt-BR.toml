@@ -477,6 +477,11 @@ act_kairos_cancel = "Kairos Cancel (Universal)"
 act_throw = "Agarrão / Throw Tech"
 rumble = "Vibração do Controle"
 press_gamepad = "APERTE BOTÃO DO CONTROLE..."
+deadzone = "Zona Morta (Deadzone)"
+gamepad_calib = "Controle ao Vivo"
+gamepad_none = "Nenhum controle conectado"
+gamepad_buttons = "Botões"
+test_rumble = "Testar Vibração"
 
 [diag]
 title = "DIAGNÓSTICO AO VIVO (F12)"

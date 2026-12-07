@@ -58,6 +58,25 @@ export interface LauncherAccount {
   provider: "email" | "google" | "guest";
 }
 
+export interface StudioMoveSpec {
+  id: string;
+  label: string;
+  button: "Light" | "GuardBreak" | "Projectile" | "Throw" | "ExSpecial" | "Super";
+  kind: "Melee" | "Projectile" | "Throw" | "CommandGrab" | "Super";
+  startup: number;
+  active: number;
+  recovery: number;
+  damage: number;
+  reach: string;
+  radius: string;
+  launcher: boolean;
+  ground_bounce: boolean;
+  anti_air: boolean;
+  guard_break: boolean;
+  meter_cost: number;
+  cancel_into: string[];
+}
+
 export interface StudioExportRequest {
   mode: "fighter" | "arena" | "rules";
   mod_id: string;
@@ -76,6 +95,7 @@ export interface StudioExportRequest {
   damage: number;
   reach: string;
   radius: string;
+  moves: StudioMoveSpec[];
   sfx_path: string;
   bgm_path: string;
   vfx_primary: string;
@@ -307,6 +327,25 @@ export async function launchGame(
     profile,
     lang,
     uri: uri ?? null,
+    user: user ?? null,
+  });
+}
+
+export async function launchTrainingTest(
+  modDir: string,
+  fighterId: string,
+  lang: Locale,
+  user?: string | null,
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    return `preview: kairos-app --mod ${modDir} --mode training --fighter ${fighterId} --lang ${lang}${
+      user ? ` --user ${user}` : ""
+    }`;
+  }
+  return invoke<string>("launch_training_test", {
+    modDir,
+    fighterId,
+    lang,
     user: user ?? null,
   });
 }

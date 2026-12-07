@@ -96,6 +96,20 @@ export interface LauncherDict {
     rulesOneHitLabel: string;
     rulesInfKairosLabel: string;
     exportSuccessTitle: string;
+    movesListTitle: string;
+    addMoveBtn: string;
+    removeMoveBtn: string;
+    moveIdLabel: string;
+    moveButtonLabel: string;
+    moveKindLabel: string;
+    meterCostLabel: string;
+    flagLauncher: string;
+    flagGroundBounce: string;
+    flagAntiAir: string;
+    flagGuardBreak: string;
+    cancelIntoLabel: string;
+    testTrainingBtn: string;
+    testTrainingNeedExport: string;
   };
   hero: {
     activeLayers: string;
@@ -144,6 +158,8 @@ export interface LauncherDict {
     addModToProfile: string;
     ready: string;
     previewMode: string;
+    runtimeNativeBadge: string;
+    runtimePreviewBadge: string;
   };
 }
 
@@ -243,6 +259,20 @@ const EN: LauncherDict = {
     rulesOneHitLabel: "1-HIT KO",
     rulesInfKairosLabel: "INFINITE KAIROS",
     exportSuccessTitle: "VALIDATED & EXPORTED .KPACK",
+    movesListTitle: "FIGHTER MOVESET & CANCEL CHAINS",
+    addMoveBtn: "+ ADD MOVE",
+    removeMoveBtn: "REMOVE MOVE",
+    moveIdLabel: "MOVE ID",
+    moveButtonLabel: "TRIGGER BUTTON",
+    moveKindLabel: "MOVE KIND",
+    meterCostLabel: "KAIROS COST (0/25/100)",
+    flagLauncher: "Launcher",
+    flagGroundBounce: "Ground Bounce",
+    flagAntiAir: "Anti-Air",
+    flagGuardBreak: "Guard Break",
+    cancelIntoLabel: "CANCEL CHAINS (HIT -> NEXT MOVE)",
+    testTrainingBtn: "TEST IN TRAINING MODE",
+    testTrainingNeedExport: "Export .kpack first to test this fighter in 3D Training Mode.",
   },
   hero: {
     activeLayers: "ACTIVE VFS LAYERS",
@@ -291,6 +321,8 @@ const EN: LauncherDict = {
     addModToProfile: "MOUNT TO PROFILE",
     ready: "READY",
     previewMode: "BROWSER PREVIEW (RUN WITH TAURI FOR NATIVE IPC)",
+    runtimeNativeBadge: "DESKTOP NATIVE (TAURI)",
+    runtimePreviewBadge: "BROWSER PREVIEW (NO DISK IPC)",
   },
 };
 
@@ -390,6 +422,20 @@ const PT_BR: LauncherDict = {
     rulesOneHitLabel: "1-HIT KO",
     rulesInfKairosLabel: "KAIROS INFINITO",
     exportSuccessTitle: ".KPACK VALIDADO E EXPORTADO",
+    movesListTitle: "GOLPES DO LUTADOR & CADEIAS DE CANCEL",
+    addMoveBtn: "+ ADICIONAR GOLPE",
+    removeMoveBtn: "REMOVER GOLPE",
+    moveIdLabel: "ID DO GOLPE",
+    moveButtonLabel: "BOTAO GATILHO",
+    moveKindLabel: "TIPO DO GOLPE",
+    meterCostLabel: "CUSTO KAIROS (0/25/100)",
+    flagLauncher: "Launcher",
+    flagGroundBounce: "Ground Bounce",
+    flagAntiAir: "Antiaereo",
+    flagGuardBreak: "Quebra de Guarda",
+    cancelIntoLabel: "CADEIA DE CANCEL (HIT -> PROXIMO)",
+    testTrainingBtn: "TESTAR NO MODO TREINO",
+    testTrainingNeedExport: "Exporte o .kpack primeiro para testar este lutador no Treino 3D.",
   },
   hero: {
     activeLayers: "CAMADAS VFS ATIVAS",
@@ -438,6 +484,8 @@ const PT_BR: LauncherDict = {
     addModToProfile: "MONTAR NO PERFIL",
     ready: "PRONTO",
     previewMode: "PREVIEW WEB (EXECUTE VIA TAURI PARA COMANDOS NATIVOS)",
+    runtimeNativeBadge: "MODO DESKTOP NATIVO (TAURI)",
+    runtimePreviewBadge: "PREVIEW NAVEGADOR (SEM DISCO LOCAL)",
   },
 };
 
@@ -537,6 +585,20 @@ const ES: LauncherDict = {
     rulesOneHitLabel: "1-HIT KO",
     rulesInfKairosLabel: "KAIROS INFINITO",
     exportSuccessTitle: ".KPACK VALIDADO Y EXPORTADO",
+    movesListTitle: "LISTA DE GOLPES Y CADENAS DE CANCEL",
+    addMoveBtn: "+ ANADIR GOLPE",
+    removeMoveBtn: "ELIMINAR GOLPE",
+    moveIdLabel: "ID DEL GOLPE",
+    moveButtonLabel: "BOTON GATILLO",
+    moveKindLabel: "TIPO DE GOLPE",
+    meterCostLabel: "COSTE KAIROS (0/25/100)",
+    flagLauncher: "Launcher",
+    flagGroundBounce: "Ground Bounce",
+    flagAntiAir: "Antiaereo",
+    flagGuardBreak: "Rompeguardia",
+    cancelIntoLabel: "CADENA DE CANCEL (HIT -> SIGUIENTE)",
+    testTrainingBtn: "PROBAR EN ENTRENAMIENTO",
+    testTrainingNeedExport: "Exporta el .kpack primero para probar este luchador en Entrenamiento 3D.",
   },
   hero: {
     activeLayers: "CAPAS VFS ACTIVAS",
@@ -585,6 +647,8 @@ const ES: LauncherDict = {
     addModToProfile: "ANADIR AL PERFIL",
     ready: "LISTO",
     previewMode: "VISTA WEB (EJECUTA VIA TAURI PARA ACCIONES NATIVAS)",
+    runtimeNativeBadge: "MODO ESCRITORIO NATIVO (TAURI)",
+    runtimePreviewBadge: "VISTA NAVEGADOR (SIN DISCO LOCAL)",
   },
 };
 

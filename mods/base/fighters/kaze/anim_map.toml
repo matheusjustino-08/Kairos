@@ -1,6 +1,9 @@
-target_height = 1.73
+target_height = 1.66
+width_scale = 0.90
 yaw_offset_deg = 90.0
-attachments = ["Rogue_Cape", "Knife", "Knife_Offhand"]
+palette_tint = [1.0, 0.72, 0.68]
+palette_tint_strength = 0.25
+attachments = ["Rogue_Head_Hooded", "Rogue_Cape", "Knife", "Knife_Offhand"]
 
 [aliases]
 Idle = "idle"

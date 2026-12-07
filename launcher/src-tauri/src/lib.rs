@@ -32,6 +32,32 @@ pub struct UpdateStatus {
     pub offline: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StudioMoveSpec {
+    pub id: String,
+    pub label: String,
+    pub button: String,
+    pub kind: String,
+    pub startup: u16,
+    pub active: u16,
+    pub recovery: u16,
+    pub damage: i32,
+    pub reach: String,
+    pub radius: String,
+    #[serde(default)]
+    pub launcher: bool,
+    #[serde(default)]
+    pub ground_bounce: bool,
+    #[serde(default)]
+    pub anti_air: bool,
+    #[serde(default)]
+    pub guard_break: bool,
+    #[serde(default)]
+    pub meter_cost: i32,
+    #[serde(default)]
+    pub cancel_into: Vec<String>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct StudioExportRequest {
     pub mode: String,
@@ -51,6 +77,8 @@ pub struct StudioExportRequest {
     pub damage: i32,
     pub reach: String,
     pub radius: String,
+    #[serde(default)]
+    pub moves: Vec<StudioMoveSpec>,
     pub sfx_path: String,
     pub bgm_path: String,
     pub vfx_primary: String,
@@ -304,6 +332,37 @@ fn launch_game(
     Ok(format!("LAUNCHED {} (--profile {profile} --lang {lang})", exe.display()))
 }
 
+#[tauri::command]
+fn launch_training_test(
+    mod_dir: String,
+    fighter_id: String,
+    lang: String,
+    user: Option<String>,
+) -> Result<String, String> {
+    let exe = find_companion_binary("kairos-app")
+        .ok_or_else(|| "kairos-app binary not found beside launcher or in target/".to_owned())?;
+    let mut cmd = Command::new(&exe);
+    cmd.current_dir(workspace_root());
+    cmd.arg("--mod").arg(mod_dir.trim());
+    cmd.arg("--mode").arg("training");
+    cmd.arg("--fighter").arg(fighter_id.trim());
+    cmd.arg("--lang").arg(lang.trim());
+    if let Some(ref raw_user) = user {
+        let trimmed = raw_user.trim();
+        if !trimmed.is_empty() {
+            cmd.arg("--user").arg(trimmed);
+        }
+    }
+    cmd.spawn()
+        .map_err(|e| format!("failed launching {}: {e}", exe.display()))?;
+    Ok(format!(
+        "TRAINING LAUNCHED: {} --mod {} --mode training --fighter {}",
+        exe.display(),
+        mod_dir.trim(),
+        fighter_id.trim()
+    ))
+}
+
 fn sanitize_studio_mod_id(raw: &str) -> Result<String, String> {
     let cleaned: String = raw
         .trim()
@@ -441,40 +500,158 @@ pub fn studio_create_and_export_in_root(
             fs::write(fighter_dir.join("stats.toml"), stats_toml)
                 .map_err(|e| format!("write stats.toml failed: {e}"))?;
 
-            let reach = if req.reach.trim().is_empty() { "1.15" } else { req.reach.trim() };
-            let radius = if req.radius.trim().is_empty() { "0.24" } else { req.radius.trim() };
-            let jab_toml = format!(
-                "id = \"jab\"\nkind = \"Melee\"\nair_ok = true\ntracking_frames = 5\ncancel_into_dash_on_hit = true\nstartup_frames = {}\nactive_frames = {}\nrecovery_frames = {}\ndamage = {}\nchip_damage = 8\nguard_damage = 140\nstamina_cost = 0\nhitstop_frames = 4\nhitstun_frames = 16\nblockstun_frames = 10\npushback_on_hit = \"0.35\"\npushback_on_block = \"0.28\"\nlaunch_vel_y = \"0.00\"\nhitbox_radius = \"{}\"\nprojectile_speed = \"0.00\"\nprojectile_radius = \"0.00\"\nprojectile_lifetime_frames = 0\n\n[hitbox_a]\nx = \"0.20\"\ny = \"1.18\"\nz = \"0.05\"\n\n[hitbox_b]\nx = \"{}\"\ny = \"1.25\"\nz = \"0.00\"\n\n[projectile_spawn_offset]\nx = \"0.00\"\ny = \"0.00\"\nz = \"0.00\"\n",
-                req.startup.clamp(1, 60),
-                req.active.clamp(1, 30),
-                req.recovery.clamp(1, 90),
-                req.damage.clamp(1, 9999),
-                toml_escape(radius),
-                toml_escape(reach),
-            );
-            fs::write(moves_dir.join("jab.toml"), jab_toml)
-                .map_err(|e| format!("write jab.toml failed: {e}"))?;
+            let effective_moves: Vec<StudioMoveSpec> = if req.moves.is_empty() {
+                vec![StudioMoveSpec {
+                    id: "jab".into(),
+                    label: if req.move_name.trim().is_empty() {
+                        "Signature Strike".into()
+                    } else {
+                        req.move_name.trim().to_owned()
+                    },
+                    button: "Light".into(),
+                    kind: "Melee".into(),
+                    startup: req.startup,
+                    active: req.active,
+                    recovery: req.recovery,
+                    damage: req.damage,
+                    reach: req.reach.clone(),
+                    radius: req.radius.clone(),
+                    launcher: false,
+                    ground_bounce: false,
+                    anti_air: false,
+                    guard_break: false,
+                    meter_cost: 0,
+                    cancel_into: Vec::new(),
+                }]
+            } else {
+                req.moves.clone()
+            };
 
-            let triggers_toml = "[[triggers]]\nbutton = \"Light\"\ncontext = \"Ground\"\nmove_id = \"jab\"\npriority = 10\n";
+            let mut normalized_moves = Vec::with_capacity(effective_moves.len());
+            for (idx, m) in effective_moves.iter().enumerate() {
+                let raw_id = m.id.trim().to_ascii_lowercase();
+                let mut clean_id: String = raw_id
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+                    .collect();
+                if clean_id.is_empty() {
+                    clean_id = format!("move_{}", idx + 1);
+                }
+                let reach = if m.reach.trim().is_empty() {
+                    "1.15"
+                } else {
+                    m.reach.trim()
+                };
+                let radius = if m.radius.trim().is_empty() {
+                    "0.24"
+                } else {
+                    m.radius.trim()
+                };
+                let kind_norm = match m.kind.trim().to_ascii_lowercase().as_str() {
+                    "projectile" => "Projectile",
+                    "throw" => "Throw",
+                    "commandgrab" | "command_grab" => "CommandGrab",
+                    _ => "Melee",
+                };
+                let btn_norm = match m.button.trim() {
+                    "GuardBreak" | "Projectile" | "Throw" | "ExSpecial" | "Super" => m.button.trim(),
+                    _ => "Light",
+                };
+                let is_super = m.kind.eq_ignore_ascii_case("super") || btn_norm == "Super";
+                let is_proj = kind_norm == "Projectile";
+                let kairos_cost = if is_super {
+                    m.meter_cost.max(100)
+                } else if btn_norm == "ExSpecial" {
+                    m.meter_cost.max(25)
+                } else {
+                    m.meter_cost.max(0)
+                };
+                let super_flash = if is_super { 14 } else { 0 };
+                let guard_damage = if m.guard_break { 380 } else { 140 };
+                let launch_vel_y = if m.launcher { "0.22" } else { "0.00" };
+                let hitstun = if m.launcher || m.ground_bounce { 26 } else { 16 };
+
+                let move_toml = format!(
+                    "id = \"{id}\"\nkind = \"{kind}\"\nair_ok = true\ntracking_frames = 5\ncancel_into_dash_on_hit = true\nlauncher = {launcher}\nanti_air = {anti_air}\nground_bounce = {ground_bounce}\nkairos_cost = {kairos_cost}\nsuper_flash_frames = {super_flash}\nstartup_frames = {startup}\nactive_frames = {active}\nrecovery_frames = {recovery}\ndamage = {damage}\nchip_damage = 10\nguard_damage = {guard_damage}\nstamina_cost = 0\nhitstop_frames = 5\nhitstun_frames = {hitstun}\nblockstun_frames = 10\npushback_on_hit = \"0.35\"\npushback_on_block = \"0.28\"\nlaunch_vel_y = \"{launch_vel_y}\"\nhitbox_radius = \"{radius}\"\nprojectile_speed = \"{proj_spd}\"\nprojectile_radius = \"{proj_rad}\"\nprojectile_lifetime_frames = {proj_life}\n\n[hitbox_a]\nx = \"0.20\"\ny = \"1.18\"\nz = \"0.05\"\n\n[hitbox_b]\nx = \"{reach}\"\ny = \"1.25\"\nz = \"0.00\"\n\n[projectile_spawn_offset]\nx = \"0.45\"\ny = \"1.25\"\nz = \"0.00\"\n",
+                    id = toml_escape(&clean_id),
+                    kind = kind_norm,
+                    launcher = m.launcher,
+                    anti_air = m.anti_air,
+                    ground_bounce = m.ground_bounce,
+                    kairos_cost = kairos_cost,
+                    super_flash = super_flash,
+                    startup = m.startup.clamp(1, 60),
+                    active = m.active.clamp(1, 30),
+                    recovery = m.recovery.clamp(1, 90),
+                    damage = m.damage.clamp(1, 9999),
+                    guard_damage = guard_damage,
+                    hitstun = hitstun,
+                    launch_vel_y = launch_vel_y,
+                    radius = toml_escape(radius),
+                    reach = toml_escape(reach),
+                    proj_spd = if is_proj { "0.24" } else { "0.00" },
+                    proj_rad = if is_proj { "0.28" } else { "0.00" },
+                    proj_life = if is_proj { 48 } else { 0 },
+                );
+                fs::write(moves_dir.join(format!("{clean_id}.toml")), move_toml)
+                    .map_err(|e| format!("write {clean_id}.toml failed: {e}"))?;
+
+                let label = if m.label.trim().is_empty() {
+                    clean_id.clone()
+                } else {
+                    m.label.trim().to_owned()
+                };
+                normalized_moves.push((clean_id, label, btn_norm.to_owned(), m.cancel_into.clone()));
+            }
+
+            let mut triggers_toml = String::new();
+            for (src_id, _, _, targets) in &normalized_moves {
+                for raw_target in targets {
+                    let target_clean = raw_target.trim().to_ascii_lowercase();
+                    if let Some((_, _, target_btn, _)) =
+                        normalized_moves.iter().find(|(id, _, _, _)| id == &target_clean)
+                    {
+                        triggers_toml.push_str(&format!(
+                            "[[triggers]]\nbutton = \"{target_btn}\"\ncontext = \"Combo\"\nfrom_move = \"{src_id}\"\nmove_id = \"{target_clean}\"\npriority = 30\n\n"
+                        ));
+                    }
+                }
+            }
+            for (idx, (mv_id, _, btn_norm, _)) in normalized_moves.iter().enumerate() {
+                let ctx = if idx == 0 || btn_norm == "Light" {
+                    "Ground"
+                } else {
+                    "Any"
+                };
+                let prio = if btn_norm == "Super" {
+                    26
+                } else if btn_norm == "ExSpecial" {
+                    24
+                } else {
+                    15usize.saturating_sub(idx).max(5)
+                };
+                triggers_toml.push_str(&format!(
+                    "[[triggers]]\nbutton = \"{btn_norm}\"\ncontext = \"{ctx}\"\nmove_id = \"{mv_id}\"\npriority = {prio}\n\n"
+                ));
+            }
             fs::write(fighter_dir.join("triggers.toml"), triggers_toml)
                 .map_err(|e| format!("write triggers.toml failed: {e}"))?;
 
-            let move_label = if req.move_name.trim().is_empty() {
-                "Signature Strike"
-            } else {
-                req.move_name.trim()
-            };
             let archetype = if req.archetype.trim().is_empty() {
                 "all_rounder"
             } else {
                 req.archetype.trim()
             };
+            let mut moves_locale_block = String::new();
+            for (mv_id, mv_label, _, _) in &normalized_moves {
+                moves_locale_block.push_str(&format!("{mv_id} = \"{}\"\n", toml_escape(mv_label)));
+            }
             for loc in ["en", "pt-BR", "es"] {
                 let loc_toml = format!(
-                    "display_name = \"{}\"\narchetype = \"{}\"\n\n[moves]\njab = \"{}\"\n",
+                    "display_name = \"{}\"\narchetype = \"{}\"\n\n[moves]\n{}",
                     toml_escape(&mod_name),
                     toml_escape(archetype),
-                    toml_escape(move_label),
+                    moves_locale_block,
                 );
                 fs::write(locales_dir.join(format!("{loc}.toml")), loc_toml)
                     .map_err(|e| format!("write locale {loc}.toml failed: {e}"))?;
@@ -684,6 +861,7 @@ pub fn run() {
             compute_profile_hash,
             list_installed_mods,
             launch_game,
+            launch_training_test,
             studio_create_and_export_mod,
             run_import_fighter,
             fetch_mod_hub,
@@ -782,6 +960,62 @@ mod tests {
             damage: 85,
             reach: "1.20".into(),
             radius: "0.25".into(),
+            moves: vec![
+                StudioMoveSpec {
+                    id: "jab".into(),
+                    label: "Quick Slash".into(),
+                    button: "Light".into(),
+                    kind: "Melee".into(),
+                    startup: 6,
+                    active: 4,
+                    recovery: 11,
+                    damage: 85,
+                    reach: "1.20".into(),
+                    radius: "0.25".into(),
+                    launcher: false,
+                    ground_bounce: false,
+                    anti_air: false,
+                    guard_break: false,
+                    meter_cost: 0,
+                    cancel_into: vec!["cross_slash".into(), "sky_breaker".into()],
+                },
+                StudioMoveSpec {
+                    id: "cross_slash".into(),
+                    label: "Cross Slash".into(),
+                    button: "Light".into(),
+                    kind: "Melee".into(),
+                    startup: 8,
+                    active: 5,
+                    recovery: 14,
+                    damage: 115,
+                    reach: "1.40".into(),
+                    radius: "0.28".into(),
+                    launcher: true,
+                    ground_bounce: false,
+                    anti_air: true,
+                    guard_break: false,
+                    meter_cost: 0,
+                    cancel_into: vec!["sky_breaker".into()],
+                },
+                StudioMoveSpec {
+                    id: "sky_breaker".into(),
+                    label: "Sky Breaker".into(),
+                    button: "GuardBreak".into(),
+                    kind: "Melee".into(),
+                    startup: 12,
+                    active: 5,
+                    recovery: 20,
+                    damage: 165,
+                    reach: "1.55".into(),
+                    radius: "0.32".into(),
+                    launcher: false,
+                    ground_bounce: true,
+                    anti_air: false,
+                    guard_break: true,
+                    meter_cost: 0,
+                    cancel_into: Vec::new(),
+                },
+            ],
             sfx_path: String::new(),
             bgm_path: String::new(),
             vfx_primary: "#FF4F17".into(),

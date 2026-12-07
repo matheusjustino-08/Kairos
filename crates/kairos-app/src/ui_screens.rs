@@ -99,6 +99,7 @@ pub enum UiScreenAction {
     Rematch,
     SaveSettings,
     SaveControls,
+    TestRumble,
     CycleLocale,
     ExitApp,
 }
@@ -256,6 +257,7 @@ pub struct UiFlowState {
     pub combo_trial_snapshot: Option<ComboTrialSession>,
     pub survival_best_streak: u32,
     pub spectator_hud: Option<SpectatorHudInfo>,
+    pub gamepad_snapshot: crate::input_router::GamepadLiveSnapshot,
     pub pending_actions: Vec<UiScreenAction>,
 }
 
@@ -302,6 +304,7 @@ impl Default for UiFlowState {
             combo_trial_snapshot: None,
             survival_best_streak: 0,
             spectator_hud: None,
+            gamepad_snapshot: Default::default(),
             pending_actions: Vec::new(),
         }
     }
@@ -4046,13 +4049,13 @@ impl UiFlowState {
                     }
                 }
                 _ => {
-                    let top_h = 34.0;
+                    let top_h = 32.0;
                     let half_w = (row_w - 12.0) * 0.5;
                     let sens_norm = ((controls.mouse_sensitivity - 0.1) / 2.9).clamp(0.0, 1.0);
                     let (u, h) = draw_slider_row(
                         ui,
                         "sc_sens",
-                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(row_w, top_h)),
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top), Vec2::new(half_w, top_h)),
                         i18n.get(locale, "controls.mouse_sens"),
                         sens_norm,
                         &format!("{:.2}x", controls.mouse_sensitivity),
@@ -4067,10 +4070,32 @@ impl UiFlowState {
                         controls_dirty = true;
                     }
 
+                    let dz_norm = ((controls.gamepad_deadzone - 0.05) / 0.30).clamp(0.0, 1.0);
+                    let (dzu, dzh) = draw_slider_row(
+                        ui,
+                        "sc_deadzone",
+                        Rect::from_min_size(
+                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top),
+                            Vec2::new(half_w, top_h),
+                        ),
+                        i18n.get(locale, "controls.deadzone"),
+                        dz_norm,
+                        &format!("{:.0}%", controls.gamepad_deadzone * 100.0),
+                        false,
+                        STAMINA_CYAN,
+                    );
+                    if dzh {
+                        row_cursor = 0;
+                    }
+                    if let Some(v) = dzu {
+                        controls.gamepad_deadzone = (0.05 + v * 0.30).clamp(0.05, 0.35);
+                        controls_dirty = true;
+                    }
+
                     let (t, h) = draw_toggle_row(
                         ui,
                         "sc_invy",
-                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + 40.0), Vec2::new(half_w, top_h)),
+                        Rect::from_min_size(Pos2::new(modal.min.x + 28.0, body_top + 38.0), Vec2::new(half_w, top_h)),
                         i18n.get(locale, "controls.invert_y"),
                         controls.invert_mouse_y,
                         on_lbl,
@@ -4090,7 +4115,7 @@ impl UiFlowState {
                         ui,
                         "sc_rumble",
                         Rect::from_min_size(
-                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top + 40.0),
+                            Pos2::new(modal.min.x + 28.0 + half_w + 12.0, body_top + 38.0),
                             Vec2::new(half_w, top_h),
                         ),
                         i18n.get(locale, "controls.rumble"),
@@ -4108,9 +4133,9 @@ impl UiFlowState {
                         controls_dirty = true;
                     }
 
-                    let bind_top = body_top + 82.0;
-                    let bind_h = 30.0;
-                    let bind_step = 34.0;
+                    let bind_top = body_top + 76.0;
+                    let bind_h = 28.0;
+                    let bind_step = 32.0;
                     let kbm_w = (half_w - 88.0).max(160.0);
                     let pad_w = 82.0;
                     for (idx, act) in ControlAction::ALL.iter().enumerate() {
@@ -4193,6 +4218,82 @@ impl UiFlowState {
                             awaiting_rebind = None;
                             self.awaiting_gamepad_rebind = Some(*act);
                         }
+                    }
+
+                    // Live Gamepad Calibration bar
+                    let calib_rect = Rect::from_min_size(
+                        Pos2::new(modal.min.x + 28.0, body_top + 306.0),
+                        Vec2::new(row_w, 64.0),
+                    );
+                    draw_chamfered_rect(
+                        ui.painter(),
+                        calib_rect,
+                        6.0,
+                        BG_PANEL_ELEVATED,
+                        Stroke::new(1.0, HAIRLINE),
+                    );
+                    let snap = &self.gamepad_snapshot;
+                    let pad_title = snap
+                        .connected_name
+                        .as_deref()
+                        .unwrap_or_else(|| i18n.get(locale, "controls.gamepad_none"));
+                    ui.painter().text(
+                        Pos2::new(calib_rect.min.x + 12.0, calib_rect.min.y + 10.0),
+                        Align2::LEFT_TOP,
+                        format!("{}: {}", i18n.get(locale, "controls.gamepad_calib"), pad_title),
+                        font_mono(10.5),
+                        if snap.connected_name.is_some() { STAMINA_CYAN } else { TEXT_MUTED },
+                    );
+                    let btn_str = if snap.pressed_buttons.is_empty() {
+                        "-".to_owned()
+                    } else {
+                        snap.pressed_buttons.join(" + ")
+                    };
+                    ui.painter().text(
+                        Pos2::new(calib_rect.min.x + 12.0, calib_rect.min.y + 34.0),
+                        Align2::LEFT_TOP,
+                        format!(
+                            "L({:+.2},{:+.2}) R({:+.2},{:+.2}) · {}: {}",
+                            snap.lx,
+                            snap.ly,
+                            snap.rx,
+                            snap.ry,
+                            i18n.get(locale, "controls.gamepad_buttons"),
+                            btn_str
+                        ),
+                        font_mono(10.0),
+                        TEXT_MUTED,
+                    );
+
+                    // Stick XY visual radar + deadzone ring
+                    let pad_radar = Rect::from_min_size(
+                        Pos2::new(calib_rect.max.x - 216.0, calib_rect.min.y + 6.0),
+                        Vec2::new(52.0, 52.0),
+                    );
+                    ui.painter().rect_filled(pad_radar, 4.0, BG_PANEL);
+                    ui.painter().rect_stroke(pad_radar, 4.0, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Inside);
+                    let dz_r = controls.gamepad_deadzone.clamp(0.05, 0.35) * 24.0;
+                    ui.painter().circle_stroke(pad_radar.center(), dz_r, Stroke::new(1.0, GUARD_AMBER));
+                    let dot_x = pad_radar.center().x + snap.lx.clamp(-1.0, 1.0) * 22.0;
+                    let dot_y = pad_radar.center().y - snap.ly.clamp(-1.0, 1.0) * 22.0;
+                    ui.painter().circle_filled(Pos2::new(dot_x, dot_y), 4.0, STAMINA_CYAN);
+
+                    let rumble_btn = Rect::from_min_size(
+                        Pos2::new(calib_rect.max.x - 152.0, calib_rect.min.y + 14.0),
+                        Vec2::new(138.0, 36.0),
+                    );
+                    let (rumble_click, _) = draw_menu_button(
+                        ui,
+                        "sc_test_rumble",
+                        rumble_btn,
+                        i18n.get(locale, "controls.test_rumble"),
+                        None,
+                        false,
+                        0.0,
+                        STAMINA_CYAN,
+                    );
+                    if rumble_click {
+                        self.pending_actions.push(UiScreenAction::TestRumble);
                     }
                 }
             }

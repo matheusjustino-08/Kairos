@@ -17,6 +17,7 @@ import {
   installModFromHub,
   isTauriRuntime,
   launchGame,
+  launchTrainingTest,
   listInstalledMods,
   listProfiles,
   loadSavedAccount,
@@ -30,6 +31,7 @@ import {
   type ModProfile,
   type StudioExportRequest,
   type StudioExportResult,
+  type StudioMoveSpec,
   type UpdateStatus,
 } from "./api";
 
@@ -64,6 +66,7 @@ interface LauncherState {
   authPassword: string;
   authDisplayName: string;
   authNotice: string | null;
+  studioSelectedMoveIdx: number;
   studio: StudioExportRequest;
   studioResult: StudioExportResult | null;
   sfxPreviewUrl: string | null;
@@ -98,6 +101,7 @@ const state: LauncherState = {
   authPassword: "",
   authDisplayName: "Challenger",
   authNotice: null,
+  studioSelectedMoveIdx: 0,
   studio: {
     mode: "fighter",
     mod_id: "studio_fighter",
@@ -116,6 +120,62 @@ const state: LauncherState = {
     damage: 75,
     reach: "1.65",
     radius: "0.45",
+    moves: [
+      {
+        id: "jab",
+        label: "Studio Slash",
+        button: "Light",
+        kind: "Melee",
+        startup: 6,
+        active: 4,
+        recovery: 11,
+        damage: 75,
+        reach: "1.35",
+        radius: "0.28",
+        launcher: false,
+        ground_bounce: false,
+        anti_air: false,
+        guard_break: false,
+        meter_cost: 0,
+        cancel_into: ["cross_slash", "heavy_break"],
+      },
+      {
+        id: "cross_slash",
+        label: "Cross Launcher",
+        button: "Light",
+        kind: "Melee",
+        startup: 8,
+        active: 5,
+        recovery: 14,
+        damage: 105,
+        reach: "1.45",
+        radius: "0.30",
+        launcher: true,
+        ground_bounce: false,
+        anti_air: true,
+        guard_break: false,
+        meter_cost: 0,
+        cancel_into: ["heavy_break"],
+      },
+      {
+        id: "heavy_break",
+        label: "Sky Breaker",
+        button: "GuardBreak",
+        kind: "Melee",
+        startup: 12,
+        active: 5,
+        recovery: 20,
+        damage: 155,
+        reach: "1.55",
+        radius: "0.34",
+        launcher: false,
+        ground_bounce: true,
+        anti_air: false,
+        guard_break: true,
+        meter_cost: 0,
+        cancel_into: [],
+      },
+    ],
     sfx_path: "",
     bgm_path: "",
     vfx_primary: "#FF4F17",
@@ -274,6 +334,9 @@ function render(): void {
             <h1 class="stage-title">${esc(currentTabTitle)}</h1>
           </div>
           <div class="toolbar-row">
+            <span class="chip" style="border-color:${isTauriRuntime() ? "var(--ok)" : "var(--warn)"};color:${isTauriRuntime() ? "var(--ok)" : "var(--warn)"}">
+              ${esc(isTauriRuntime() ? d.labels.runtimeNativeBadge : d.labels.runtimePreviewBadge)}
+            </span>
             ${accountChip}
             <a class="btn" href="${DISCORD_URL}" target="_blank" rel="noreferrer">${esc(d.actions.discord)}</a>
             <span class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(updaterText)}</span>
@@ -597,9 +660,16 @@ function renderModHubTab(): string {
   `;
 }
 
+function activeStudioMove(): StudioMoveSpec {
+  const idx = Math.max(0, Math.min(state.studioSelectedMoveIdx, state.studio.moves.length - 1));
+  state.studioSelectedMoveIdx = idx;
+  return state.studio.moves[idx]!;
+}
+
 function renderModStudioTab(): string {
   const d = getDict(state.locale);
   const st = state.studio;
+  const mv = st.moves.length > 0 ? activeStudioMove() : null;
   return `
     <section class="card" style="margin-bottom:14px">
       <div class="card-header">
@@ -666,37 +736,112 @@ function renderModStudioTab(): string {
           </div>
         </div>
 
-        <div class="card-header" style="margin-top:16px"><span>${esc(d.studio.hitboxTitle)}</span></div>
-        <div class="studio-grid">
-          <div>
-            <label class="form-label" for="st-move-name">${esc(d.studio.moveNameLabel)}</label>
-            <input id="st-move-name" class="input-field" style="width:100%" value="${esc(st.move_name)}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-startup">${esc(d.studio.startupLabel)}</label>
-            <input id="st-startup" type="number" class="input-field" style="width:100%" value="${st.startup}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-active">${esc(d.studio.activeLabel)}</label>
-            <input id="st-active" type="number" class="input-field" style="width:100%" value="${st.active}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-recovery">${esc(d.studio.recoveryLabel)}</label>
-            <input id="st-recovery" type="number" class="input-field" style="width:100%" value="${st.recovery}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-damage">${esc(d.studio.damageLabel)}</label>
-            <input id="st-damage" type="number" class="input-field" style="width:100%" value="${st.damage}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-reach">${esc(d.studio.reachLabel)}</label>
-            <input id="st-reach" class="input-field" style="width:100%" value="${esc(st.reach)}" />
-          </div>
-          <div>
-            <label class="form-label" for="st-radius">${esc(d.studio.radiusLabel)}</label>
-            <input id="st-radius" class="input-field" style="width:100%" value="${esc(st.radius)}" />
+        <div class="card-header" style="margin-top:16px">
+          <span>${esc(d.studio.movesListTitle)} (${st.moves.length})</span>
+          <div class="toolbar-row">
+            <button id="btn-studio-add-move" class="btn">${esc(d.studio.addMoveBtn)}</button>
+            ${
+              st.moves.length > 1
+                ? `<button id="btn-studio-del-move" class="btn">${esc(d.studio.removeMoveBtn)}</button>`
+                : ""
+            }
           </div>
         </div>
+        <div class="toolbar-row" style="margin-bottom:10px;flex-wrap:wrap">
+          ${st.moves
+            .map(
+              (m, i) => `
+            <button class="btn ${i === state.studioSelectedMoveIdx ? "btn-primary" : ""}" data-studio-move-idx="${i}">
+              ${esc(m.id)} · ${m.startup}/${m.active}/${m.recovery}
+            </button>`,
+            )
+            .join("")}
+        </div>
+        ${
+          mv
+            ? `
+        <div class="studio-grid">
+          <div>
+            <label class="form-label" for="st-mv-id">${esc(d.studio.moveIdLabel)}</label>
+            <input id="st-mv-id" class="input-field" style="width:100%" value="${esc(mv.id)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-label">${esc(d.studio.moveNameLabel)}</label>
+            <input id="st-mv-label" class="input-field" style="width:100%" value="${esc(mv.label)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-button">${esc(d.studio.moveButtonLabel)}</label>
+            <select id="st-mv-button" class="select-field" style="width:100%">
+              <option value="Light" ${mv.button === "Light" ? "selected" : ""}>Light (LMB)</option>
+              <option value="GuardBreak" ${mv.button === "GuardBreak" ? "selected" : ""}>GuardBreak (F)</option>
+              <option value="Projectile" ${mv.button === "Projectile" ? "selected" : ""}>Projectile (E)</option>
+              <option value="Throw" ${mv.button === "Throw" ? "selected" : ""}>Throw (G)</option>
+              <option value="ExSpecial" ${mv.button === "ExSpecial" ? "selected" : ""}>ExSpecial (25%)</option>
+              <option value="Super" ${mv.button === "Super" ? "selected" : ""}>Super (100%)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-kind">${esc(d.studio.moveKindLabel)}</label>
+            <select id="st-mv-kind" class="select-field" style="width:100%">
+              <option value="Melee" ${mv.kind === "Melee" ? "selected" : ""}>Melee</option>
+              <option value="Projectile" ${mv.kind === "Projectile" ? "selected" : ""}>Projectile</option>
+              <option value="Throw" ${mv.kind === "Throw" ? "selected" : ""}>Throw</option>
+              <option value="CommandGrab" ${mv.kind === "CommandGrab" ? "selected" : ""}>CommandGrab</option>
+              <option value="Super" ${mv.kind === "Super" ? "selected" : ""}>Super (14f Flash)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-startup">${esc(d.studio.startupLabel)}</label>
+            <input id="st-mv-startup" type="number" class="input-field" style="width:100%" value="${mv.startup}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-active">${esc(d.studio.activeLabel)}</label>
+            <input id="st-mv-active" type="number" class="input-field" style="width:100%" value="${mv.active}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-recovery">${esc(d.studio.recoveryLabel)}</label>
+            <input id="st-mv-recovery" type="number" class="input-field" style="width:100%" value="${mv.recovery}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-damage">${esc(d.studio.damageLabel)}</label>
+            <input id="st-mv-damage" type="number" class="input-field" style="width:100%" value="${mv.damage}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-reach">${esc(d.studio.reachLabel)}</label>
+            <input id="st-mv-reach" class="input-field" style="width:100%" value="${esc(mv.reach)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-radius">${esc(d.studio.radiusLabel)}</label>
+            <input id="st-mv-radius" class="input-field" style="width:100%" value="${esc(mv.radius)}" />
+          </div>
+          <div>
+            <label class="form-label" for="st-mv-meter">${esc(d.studio.meterCostLabel)}</label>
+            <input id="st-mv-meter" type="number" class="input-field" style="width:100%" value="${mv.meter_cost}" />
+          </div>
+        </div>
+        <div class="toolbar-row" style="margin-top:10px;flex-wrap:wrap">
+          <label class="studio-check"><input id="st-mv-launcher" type="checkbox" ${mv.launcher ? "checked" : ""} /> ${esc(d.studio.flagLauncher)}</label>
+          <label class="studio-check"><input id="st-mv-gbounce" type="checkbox" ${mv.ground_bounce ? "checked" : ""} /> ${esc(d.studio.flagGroundBounce)}</label>
+          <label class="studio-check"><input id="st-mv-antiair" type="checkbox" ${mv.anti_air ? "checked" : ""} /> ${esc(d.studio.flagAntiAir)}</label>
+          <label class="studio-check"><input id="st-mv-gbreak" type="checkbox" ${mv.guard_break ? "checked" : ""} /> ${esc(d.studio.flagGuardBreak)}</label>
+        </div>
+        <div style="margin-top:10px">
+          <div class="form-label">${esc(d.studio.cancelIntoLabel)}</div>
+          <div class="toolbar-row" style="flex-wrap:wrap">
+            ${st.moves
+              .filter((other) => other.id !== mv.id)
+              .map(
+                (other) => `
+              <label class="studio-check">
+                <input type="checkbox" data-cancel-target="${esc(other.id)}" ${mv.cancel_into.includes(other.id) ? "checked" : ""} />
+                ${esc(mv.id)} -> ${esc(other.id)}
+              </label>`,
+              )
+              .join("")}
+          </div>
+        </div>`
+            : ""
+        }
 
         <div class="card-header" style="margin-top:16px"><span>${esc(d.studio.audioVfxTitle)}</span></div>
         <div class="studio-grid">
@@ -779,8 +924,15 @@ function renderModStudioTab(): string {
     }
 
     <section class="card">
-      <div class="toolbar-row" style="justify-content:space-between">
-        <button id="btn-studio-export" class="btn btn-primary">${esc(d.actions.exportKpack)}</button>
+      <div class="toolbar-row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <div class="toolbar-row">
+          <button id="btn-studio-export" class="btn btn-primary">${esc(d.actions.exportKpack)}</button>
+          ${
+            st.mode === "fighter"
+              ? `<button id="btn-studio-test-training" class="btn" ${state.studioResult ? "" : 'title="' + esc(d.studio.testTrainingNeedExport) + '"'}>${esc(d.studio.testTrainingBtn)}</button>`
+              : ""
+          }
+        </div>
         ${
           state.studioResult
             ? `<div style="font-family:var(--font-mono);font-size:11px;color:var(--ok)">
@@ -1129,13 +1281,100 @@ function bindEvents(): void {
   readStudioField("st-speed", (v) => (state.studio.run_speed = v));
   readStudioField("st-jump", (v) => (state.studio.jump_velocity = v));
   readStudioField("st-grav", (v) => (state.studio.gravity = v));
-  readStudioField("st-move-name", (v) => (state.studio.move_name = v));
-  readStudioField("st-startup", (v) => (state.studio.startup = Number(v) || 6));
-  readStudioField("st-active", (v) => (state.studio.active = Number(v) || 4));
-  readStudioField("st-recovery", (v) => (state.studio.recovery = Number(v) || 11));
-  readStudioField("st-damage", (v) => (state.studio.damage = Number(v) || 75));
-  readStudioField("st-reach", (v) => (state.studio.reach = v));
-  readStudioField("st-radius", (v) => (state.studio.radius = v));
+
+  document.querySelectorAll<HTMLButtonElement>("[data-studio-move-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.studioSelectedMoveIdx = Number(btn.dataset.studioMoveIdx || "0") || 0;
+      render();
+    });
+  });
+
+  document.getElementById("btn-studio-add-move")?.addEventListener("click", () => {
+    const nextNum = state.studio.moves.length + 1;
+    state.studio.moves.push({
+      id: `special_${nextNum}`,
+      label: `Special ${nextNum}`,
+      button: "Projectile",
+      kind: "Melee",
+      startup: 10,
+      active: 5,
+      recovery: 16,
+      damage: 130,
+      reach: "1.45",
+      radius: "0.30",
+      launcher: false,
+      ground_bounce: false,
+      anti_air: false,
+      guard_break: false,
+      meter_cost: 0,
+      cancel_into: [],
+    });
+    state.studioSelectedMoveIdx = state.studio.moves.length - 1;
+    render();
+  });
+
+  document.getElementById("btn-studio-del-move")?.addEventListener("click", () => {
+    if (state.studio.moves.length <= 1) return;
+    const removedId = state.studio.moves[state.studioSelectedMoveIdx]?.id;
+    state.studio.moves.splice(state.studioSelectedMoveIdx, 1);
+    if (removedId) {
+      state.studio.moves.forEach((m) => {
+        m.cancel_into = m.cancel_into.filter((t) => t !== removedId);
+      });
+    }
+    state.studioSelectedMoveIdx = Math.max(0, state.studioSelectedMoveIdx - 1);
+    render();
+  });
+
+  if (state.studio.moves.length > 0 && state.activeTab === "modStudio" && state.studio.mode === "fighter") {
+    const curMv = activeStudioMove();
+    readStudioField("st-mv-id", (v) => {
+      const cleaned = v.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_") || "move";
+      const oldId = curMv.id;
+      curMv.id = cleaned;
+      if (oldId !== cleaned) {
+        state.studio.moves.forEach((m) => {
+          m.cancel_into = m.cancel_into.map((t) => (t === oldId ? cleaned : t));
+        });
+      }
+      render();
+    });
+    readStudioField("st-mv-label", (v) => {
+      curMv.label = v;
+      if (state.studioSelectedMoveIdx === 0) state.studio.move_name = v;
+    });
+    readStudioField("st-mv-button", (v) => (curMv.button = v as StudioMoveSpec["button"]));
+    readStudioField("st-mv-kind", (v) => (curMv.kind = v as StudioMoveSpec["kind"]));
+    readStudioField("st-mv-startup", (v) => (curMv.startup = Number(v) || 6));
+    readStudioField("st-mv-active", (v) => (curMv.active = Number(v) || 4));
+    readStudioField("st-mv-recovery", (v) => (curMv.recovery = Number(v) || 12));
+    readStudioField("st-mv-damage", (v) => (curMv.damage = Number(v) || 80));
+    readStudioField("st-mv-reach", (v) => (curMv.reach = v));
+    readStudioField("st-mv-radius", (v) => (curMv.radius = v));
+    readStudioField("st-mv-meter", (v) => (curMv.meter_cost = Math.max(0, Number(v) || 0)));
+
+    const bindMoveCheck = (id: string, prop: "launcher" | "ground_bounce" | "anti_air" | "guard_break") => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      el?.addEventListener("change", () => (curMv[prop] = el.checked));
+    };
+    bindMoveCheck("st-mv-launcher", "launcher");
+    bindMoveCheck("st-mv-gbounce", "ground_bounce");
+    bindMoveCheck("st-mv-antiair", "anti_air");
+    bindMoveCheck("st-mv-gbreak", "guard_break");
+
+    document.querySelectorAll<HTMLInputElement>("[data-cancel-target]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const target = cb.dataset.cancelTarget;
+        if (!target) return;
+        if (cb.checked && !curMv.cancel_into.includes(target)) {
+          curMv.cancel_into.push(target);
+        } else if (!cb.checked) {
+          curMv.cancel_into = curMv.cancel_into.filter((x) => x !== target);
+        }
+      });
+    });
+  }
+
   readStudioField("st-sfx-path", (v) => (state.studio.sfx_path = v));
   readStudioField("st-bgm-path", (v) => (state.studio.bgm_path = v));
   readStudioField("st-vfx1", (v) => (state.studio.vfx_primary = v));
@@ -1190,6 +1429,22 @@ function bindEvents(): void {
       state.studioResult = res;
       state.installedMods = await listInstalledMods();
       state.statusLine = `EXPORTED ${res.kpack_path} [${res.logic_blake3.slice(0, 12)}...]`;
+    } catch (err) {
+      state.statusLine = String(err);
+    }
+    render();
+  });
+
+  document.getElementById("btn-studio-test-training")?.addEventListener("click", async () => {
+    try {
+      const modDir = state.studioResult?.mod_dir || `mods/${state.studio.mod_id}`;
+      const res = await launchTrainingTest(
+        modDir,
+        state.studio.mod_id,
+        state.locale,
+        state.account?.displayName ?? null,
+      );
+      state.statusLine = res;
     } catch (err) {
       state.statusLine = String(err);
     }
