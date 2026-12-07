@@ -747,3 +747,22 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Documentação alinhada 1:1 com o estado publicado no ar e com os únicos passos restantes de ativação do usuário (`SUPABASE_*`, `RENDER_API_KEY` e `RELEASE_TAG=v1.0.1`).
+
+---
+
+## [2026-12-06] — Ativação Render + Suporte a `sb_secret_` no `kairos-signal` (`store.rs`)
+
+### 1. O que foi feito
+
+- Atualizado [crates/kairos-signal/src/store.rs](../crates/kairos-signal/src/store.rs) para enviar `Authorization: Bearer <key>` apenas em chaves JWT legadas (`!starts_with("sb_")`), mantendo `apikey` em todas as chamadas para compatibilidade completa com chaves modernas `sb_secret_...` do Supabase.
+- Salvas as credenciais recebidas exclusivamente no arquivo local protegido `.env.deploy.local` (ignorado pelo `.gitignore`), configuradas automaticamente via Render API v1 as variáveis `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` no serviço `kairos-signal` (`srv-dc7p9vtg1s2s73fmtbjg`) e disparado novo deploy.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 -p kairos-signal`:** `6` testes passaram (`skips_bearer_header_for_modern_supabase_secret_keys_and_keeps_it_for_jwt_keys` + 5 existentes), `0` warnings, `0` falhas.
+- **Render API v1:** `PUT env-vars/SUPABASE_URL` (`OK`), `PUT env-vars/SUPABASE_SERVICE_ROLE_KEY` (`OK`) e `POST /deploys` disparado com sucesso.
+- **Sonda Supabase PostgREST (`/rest/v1/`):** `HTTP 200` autenticando com `sb_secret_`; `/rest/v1/signal_leaderboard` retornou `HTTP 404` (`PGRST205`), confirmando que `deploy/supabase/schema.sql` ainda precisa ser aplicado no projeto.
+
+### 3. Opinião técnica honesta
+
+- O backend `kairos-signal` já está conectado à URL e à chave secreta no Render. Assim que o usuário executar [deploy/supabase/schema.sql](../deploy/supabase/schema.sql) (ou informar o `SUPABASE_ACCESS_TOKEN` `sbp_...`) e enviar o restante das chaves públicas (`sb_publishable_...`/`anon` e Cloudflare R2), o ecossistema completo entra em operação persistente.
