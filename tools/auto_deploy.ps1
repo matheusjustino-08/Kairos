@@ -134,7 +134,8 @@ if (-not [string]::IsNullOrWhiteSpace($SUPABASE_URL) -and -not [string]::IsNullO
                 Write-Host "  [DRY-RUN] POST https://api.supabase.com/v1/projects/$sbRef/database/query (< $schemaPath)"
             } else {
                 Write-Host "  -> Aplicando deploy/supabase/schema.sql no Postgres..."
-                $sqlBody = @{ query = (Get-Content -Raw $schemaPath -Encoding UTF8) } | ConvertTo-Json -Depth 3
+                $sqlRaw = [System.IO.File]::ReadAllText($schemaPath, [System.Text.Encoding]::UTF8)
+                $sqlBody = @{ query = [string]$sqlRaw } | ConvertTo-Json -Depth 3
                 $null = Invoke-RestMethod -Method Post -Uri "https://api.supabase.com/v1/projects/$sbRef/database/query" -Headers $sbHeaders -Body ([System.Text.Encoding]::UTF8.GetBytes($sqlBody)) -TimeoutSec 30
                 Write-Host "  [OK] Tabelas e policies SQL aplicadas no Supabase." -ForegroundColor Green
             }

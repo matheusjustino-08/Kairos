@@ -766,3 +766,21 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - O backend `kairos-signal` já está conectado à URL e à chave secreta no Render. Assim que o usuário executar [deploy/supabase/schema.sql](../deploy/supabase/schema.sql) (ou informar o `SUPABASE_ACCESS_TOKEN` `sbp_...`) e enviar o restante das chaves públicas (`sb_publishable_...`/`anon` e Cloudflare R2), o ecossistema completo entra em operação persistente.
+
+---
+
+## [2026-12-07] — Banco Supabase Provisionado & Bugfix PowerShell 5.1 em `tools/auto_deploy.ps1`
+
+### 1. O que foi feito
+
+- Executado [deploy/supabase/schema.sql](../deploy/supabase/schema.sql) diretamente no projeto `wfabxcflgwagkjafangg` via Supabase Management API (`/database/query`), criando todas as tabelas e políticas RLS (`profiles`, `player_stats`, `match_history`, `cloud_modpacks`, `signal_leaderboard`, `signal_match_history`).
+- Corrigido em [tools/auto_deploy.ps1](../tools/auto_deploy.ps1) o bug do PowerShell 5.1 onde `Get-Content -Raw` anexava propriedades ETS na string serializada por `ConvertTo-Json`, trocando para `[System.IO.File]::ReadAllText(..., UTF8)`.
+- Disparado novo deploy de `kairos-signal` no Render (`srv-dc7p9vtg1s2s73fmtbjg`) com o banco recém-criado; conta Cloudflare mantida isolada/não tocada para não misturar com outro projeto do usuário.
+
+### 2. Resultados medidos
+
+- Todas as 6 rotas PostgREST (`/rest/v1/{signal_leaderboard,signal_match_history,profiles,player_stats,match_history,cloud_modpacks}?select=*&limit=1`) responderam **`HTTP 200` (`[]`)**.
+
+### 3. Opinião técnica honesta
+
+- Servidor + banco de ELO/histórico/contas no ar. Resta apenas autenticar o `gh` CLI (`gh auth refresh -h github.com`) e rodar `tools/auto_deploy.ps1` se o usuário quiser gravar `NEXT_PUBLIC_SUPABASE_*` / `VITE_SUPABASE_*` nas variáveis do GitHub Actions e gerar a release `v1.0.1` com o instalador `.exe`.
