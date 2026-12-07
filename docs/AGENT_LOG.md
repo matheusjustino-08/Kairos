@@ -869,3 +869,29 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A troca do menu plano de 14 linhas e da copy cheia de termos técnicos por hierarquia de 6 itens, submenus claros e gavetas técnicas recolhíveis resolveu os dois maiores problemas de primeira impressão do produto.
 - A verificação automatizada das 3 resoluções (`1024x600`, `1280x720`, `1920x1080`) validou via `egui::Context` que `TopBar`, `ContentArea`, `BottomBar`, dicas e badge de FPS não se interceptam matematicamente e não causam panics nem cortes nas Configurações; ainda vale uma rápida abertura visual humana da janela Tauri e do navegador em `375px` para conferir o ritmo visual das transições e espaçamentos.
+
+---
+
+## Prompt 21 — Feedback (`/feedback`), Perfil (`/profile`), Licenças, SEO/Favicons, 404 & Domínio Limpo (`2026-12-07`)
+
+### 1. O que foi feito
+
+- **Banco de Dados (`deploy/supabase/schema.sql`):** Adicionada Seção 9 com a tabela `public.suggestions` (categorias `gameplay`, `fighter`, `modding`, `ui`, `bug`, `other`; status `open`, `planned`, `done`; RLS para leitura pública e inserção validada) e RPC `public.vote_suggestion(p_id uuid)` com `SECURITY DEFINER`, aplicada em produção no projeto Supabase.
+- **Canal de Sugestões (`/feedback`) e Perfil (`/profile`):** Criadas as rotas localizadas (`en`, `pt-BR`, `es`) e componentes `FeedbackClient.tsx` (envio para Supabase com fallback automático para GitHub Issue pré-preenchida e trava anti-spam de upvote em `localStorage`) e `ProfileClient.tsx` (cartão editável, estatísticas ELO, histórico de partidas, modpacks na nuvem e tela limpa para visitante deslogado), com botão de perfil/avatar no `SiteHeader`.
+- **Licenças & Legalidade (`LICENSE`, `THIRD_PARTY_LICENSES.md`, `MODDING_TERMS.md`, `/legal`):** Estruturados os documentos legais na raiz consistentes com o `Cargo.toml` (`PolyForm Noncommercial License 1.0.0` + MIT/CC0 para SDKs/templates de mods) e página `/legal` trilíngue integrada ao menu/rodapé.
+- **Acabamento SEO, Favicons e Erro 404 (`site/public/`, `layout.tsx`, `not-found.tsx`):** Gerados `favicon.svg`, `favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `og-cover.png` (`1200x630`) e `site.webmanifest`, configurados `metadataBase`, `canonical`, OpenGraph e Twitter Card em `layout.tsx`, além da página `not-found.tsx` (`404`) trilíngue.
+- **Suporte a Domínio Limpo na Raiz (`site/next.config.ts`, `site/vercel.json`, `.github/workflows/deploy-site.yml`, `docs/DEPLOY_FREE_GUIDE.md`):** Adicionado `NEXT_PUBLIC_BASE_PATH` dinâmico (`""` para raiz em Vercel/Cloudflare Pages/domínio próprio ou `"/Kairos"` no GitHub Pages), `vercel.json`, geração automática de `CNAME` via `SITE_CUSTOM_DOMAIN` e seção 7 no guia de deploy gratuito.
+- **Auditoria de Releases no GitHub (`matheusjustino-08/Kairos`):** Verificado que existe apenas a release `v1.0.0` publicada em `2026-12-02` com 4 artefatos (`kairos-v1.0-linux.tar.gz`, `kairos-v1.0-windows.zip`, `latest.json`, `SHA256SUMS.txt`), ainda sem tags posteriores para `v1.0.1`/`v1.0.2`.
+
+### 2. Resultados medidos
+
+- **Supabase em produção (`wfabxcflgwagkjafangg`):** `deploy/supabase/schema.sql` aplicado sem erros e `GET /rest/v1/suggestions?select=id&limit=1` respondeu `HTTP 200`.
+- **Isolamento de simulação:** `git diff -- crates/kairos-sim crates/kairos-math` vazio (`0` alterações).
+- **Site Next.js Typecheck (`npm --prefix site run typecheck`):** `tsc --noEmit` concluiu com `0` erros.
+- **Build Raiz Limpa (`NEXT_PUBLIC_BASE_PATH="" NEXT_PUBLIC_SITE_URL="https://kairosgame.vercel.app" npm --prefix site run build`):** **`46/46`** páginas estáticas exportadas em `1018ms` (exit code `0`), com `404.html`, favicons, `og-cover.png` e `site.webmanifest` presentes em `site/out/`.
+- **Build Subpath GitHub Pages (`NEXT_PUBLIC_BASE_PATH="/Kairos" NEXT_PUBLIC_SITE_URL="https://matheusjustino-08.github.io" npm --prefix site run build`):** **`46/46`** páginas estáticas exportadas em `984ms` (exit code `0`).
+
+### 3. Opinião técnica honesta
+
+- A integração do `/feedback` e `/profile` com Supabase degrada graciosamente quando offline ou sem sessão autenticada, evitando falhas no modo estático exportado (`output: "export"`).
+- O único ponto operacional pendente fora do código web é publicar uma nova tag (`v1.0.2` ou superior) via `tools/publish_v1.ps1` quando quiser refletir as melhorias de UI do Prompt 20 nos binários anexados ao GitHub Releases (atualmente apenas `v1.0.0` de `2026-12-02` está publicada).
