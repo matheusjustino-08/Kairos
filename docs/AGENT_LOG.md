@@ -801,3 +801,19 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Sem cartão na Cloudflare, o fluxo gratuito completo continua funcional de ponta a ponta (os mods enviados no `/mods` abrem Issue pré-preenchida e os `.kpack` oficiais já são entregues estaticamente no site e via GitHub Releases).
+
+---
+
+## [2026-12-07] — Atualização `PRODUCT_OVERVIEW.md` (Supabase Ativo + Matriz Sem R2)
+
+### 1. O que foi feito
+
+- Atualizado [docs/PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md) refletindo que o **Supabase Postgres + Render (`kairos-signal`)** já estão no ar e conectados, além da tabela comparativa explicando exatamente o que muda (apenas upload direto via Worker no `/mods`) e o que permanece 100% funcional sem Cloudflare R2.
+
+### 2. Resultados medidos
+
+- Conferência textual sem termos proibidos (`0` ocorrências fora de `AGENT_LOG.md`).
+
+### 3. Opinião técnica honesta
+
+- Documentação 100% honesta e atualizada para o estado real sem cartão de crédito.
