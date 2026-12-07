@@ -21,6 +21,15 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
   const engineHref = withBasePath(
     localizedPrefix || locale !== "en" ? `/${locale}/engine/` : "/engine/"
   );
+  const feedbackHref = withBasePath(
+    localizedPrefix || locale !== "en" ? `/${locale}/feedback/` : "/feedback/"
+  );
+  const profileHref = withBasePath(
+    localizedPrefix || locale !== "en" ? `/${locale}/profile/` : "/profile/"
+  );
+  const legalHref = withBasePath(
+    localizedPrefix || locale !== "en" ? `/${locale}/legal/` : "/legal/"
+  );
 
   return (
     <footer className="border-t border-[#242832] bg-[#0B0D11]">
@@ -44,6 +53,11 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
               <li>
                 <a href={`${homeHref}#online`} className="hover:text-[#F4F3EF]">
                   {dict.footer.linkTournaments}
+                </a>
+              </li>
+              <li>
+                <a href={profileHref} className="hover:text-[#F4F3EF]">
+                  {dict.footer.linkProfile}
                 </a>
               </li>
             </ul>
@@ -95,6 +109,11 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
                 </a>
               </li>
               <li>
+                <a href={feedbackHref} className="hover:text-[#F4F3EF]">
+                  {dict.footer.linkFeedback}
+                </a>
+              </li>
+              <li>
                 <a
                   href={siteConfig.issuesUrl}
                   target="_blank"
@@ -115,6 +134,11 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
               <li>
                 <a href={engineHref} className="hover:text-[#F4F3EF]">
                   {dict.footer.linkEngine}
+                </a>
+              </li>
+              <li>
+                <a href={legalHref} className="hover:text-[#F4F3EF]">
+                  {dict.footer.linkLegal}
                 </a>
               </li>
               <li>

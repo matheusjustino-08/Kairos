@@ -256,3 +256,51 @@ create policy "Public upload kairos-mods submissions"
   on storage.objects for insert
   to anon, authenticated
   with check (bucket_id = 'kairos-mods' and name like 'submissions/%');
+
+-- 9. Community Feedback & Suggestions Wall
+create table if not exists public.suggestions (
+  id uuid primary key default gen_random_uuid(),
+  category text not null check (category in ('gameplay', 'fighter', 'modding', 'ui', 'bug', 'other')),
+  title text not null check (char_length(trim(title)) >= 3 and char_length(title) <= 120),
+  description text not null check (char_length(trim(description)) >= 5 and char_length(description) <= 2000),
+  author_name text not null default '',
+  votes integer not null default 1 check (votes >= 1),
+  status text not null default 'open' check (status in ('open', 'planned', 'done')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_suggestions_votes_created
+  on public.suggestions (votes desc, created_at desc);
+
+alter table public.suggestions enable row level security;
+
+drop policy if exists "Public suggestions readable" on public.suggestions;
+create policy "Public suggestions readable"
+  on public.suggestions for select
+  to anon, authenticated
+  using (status in ('open', 'planned', 'done'));
+
+drop policy if exists "Anyone can submit suggestion" on public.suggestions;
+create policy "Anyone can submit suggestion"
+  on public.suggestions for insert
+  to anon, authenticated
+  with check (char_length(trim(title)) >= 3 and char_length(trim(description)) >= 5);
+
+create or replace function public.vote_suggestion(p_id uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  new_votes integer;
+begin
+  update public.suggestions
+  set votes = votes + 1
+  where id = p_id
+  returning votes into new_votes;
+  return new_votes;
+end;
+$$;
+
+grant execute on function public.vote_suggestion(uuid) to anon, authenticated;

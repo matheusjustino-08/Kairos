@@ -1,0 +1,21 @@
+{
+  "name": "KAIROS",
+  "short_name": "KAIROS",
+  "description": "Open 3D fighting arena with custom fighters, stages, soundtracks, and tournaments.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090A0C",
+  "theme_color": "#090A0C",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

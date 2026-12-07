@@ -33,6 +33,13 @@ export function isExternalUrlConfigured(url: string | undefined | null): boolean
   return /^https?:\/\/.+/i.test(trimmed);
 }
 
+export function getSiteBaseUrl(): string {
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL || "https://matheusjustino-08.github.io")
+    .trim()
+    .replace(/\/+$/, "");
+  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+}
+
 export function githubApiReleasesUrl(): string {
   const match = siteConfig.githubUrl
     .trim()

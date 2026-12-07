@@ -40,6 +40,9 @@ export function SiteHeader({
   const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
   const modsHref = withBasePath(`${prefix}/mods/`);
   const downloadHref = withBasePath(`${prefix}/download/`);
+  const profileHref = withBasePath(`${prefix}/profile/`);
+  const feedbackHref = withBasePath(`${prefix}/feedback/`);
+  const avatarInitial = user?.displayName?.trim().charAt(0).toUpperCase() || "K";
 
   return (
     <>
@@ -99,17 +102,23 @@ export function SiteHeader({
           <div className="flex items-center gap-2.5">
             {user ? (
               <div className="hidden sm:flex items-center gap-2 border border-[#242832] bg-[#111318] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em]">
-                <span className="inline-block h-1.5 w-1.5 bg-[#18D26E]" />
-                <span className="text-[#F4F3EF] max-w-[110px] truncate">
-                  {user.displayName}
-                </span>
+                <a
+                  href={profileHref}
+                  className="inline-flex items-center gap-1.5 text-[#F4F3EF] hover:text-[#FF4F17]"
+                  title={dict.nav.profile}
+                >
+                  <span className="inline-flex h-4 w-4 items-center justify-center bg-[#FF4F17] text-[9px] font-bold text-[#090A0C]">
+                    {avatarInitial}
+                  </span>
+                  <span className="max-w-[110px] truncate">{user.displayName}</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
                     saveSession(null);
                     setUser(null);
                   }}
-                  className="text-[#8A919E] hover:text-[#FF4F17] cursor-pointer"
+                  className="border-l border-[#242832] pl-2 text-[#8A919E] hover:text-[#FF4F17] cursor-pointer"
                 >
                   {dict.nav.signOut}
                 </button>
@@ -213,9 +222,25 @@ export function SiteHeader({
             >
               {dict.nav.download}
             </a>
+            <a
+              href={feedbackHref}
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-[#8A919E] hover:text-[#FF4F17]"
+            >
+              {dict.nav.feedback}
+            </a>
             {user && (
               <div className="pt-2 border-t border-[#242832] flex items-center justify-between text-[11px]">
-                <span className="text-[#18D26E] truncate">{user.displayName}</span>
+                <a
+                  href={profileHref}
+                  onClick={() => setMobileOpen(false)}
+                  className="inline-flex items-center gap-2 text-[#18D26E] hover:text-[#FF4F17] truncate"
+                >
+                  <span className="inline-flex h-4 w-4 items-center justify-center bg-[#FF4F17] text-[9px] font-bold text-[#090A0C]">
+                    {avatarInitial}
+                  </span>
+                  <span className="truncate">{user.displayName}</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
