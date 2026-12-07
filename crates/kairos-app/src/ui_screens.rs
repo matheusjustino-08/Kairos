@@ -14,7 +14,7 @@ use crate::tournament::{BracketSize, ParticipantControl, TournamentState};
 use crate::ui_theme::{
     BG_PANEL, BG_PANEL_ELEVATED, BG_VOID, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
     P1_DEFAULT_ACCENT, P2_DEFAULT_ACCENT, SIGNAL_ACCENT, STAMINA_CYAN, TEXT_DARK, TEXT_MUTED,
-    TEXT_PRIMARY, approach_exp, color_from_rgb, discord_url, ease_out_expo, font_body,
+    TEXT_PRIMARY, approach_exp, color_from_rgb, compute_ui_scale, ease_out_expo, font_body,
     font_display, font_mono, with_alpha,
 };
 use crate::ui_widgets::{
@@ -218,9 +218,68 @@ pub struct SpectatorHudInfo {
     pub sync_frame: u32,
 }
 
+pub const MAIN_MENU_ROOT_COUNT: usize = 6;
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum MainMenuView {
+    #[default]
+    Root,
+    PlaySubmenu,
+    TrainingSubmenu,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct MainMenuZones {
+    pub top_bar: Rect,
+    pub content_area: Rect,
+    pub bottom_bar: Rect,
+    pub hints_rect: Rect,
+    pub fps_rect: Option<Rect>,
+    pub ui_scale: f32,
+}
+
+pub fn compute_main_menu_zones(screen: Rect, show_fps: bool) -> MainMenuZones {
+    let ui_scale = compute_ui_scale(screen);
+    let top_h = (84.0 * ui_scale).clamp(62.0, 104.0);
+    let bottom_h = (42.0 * ui_scale).clamp(34.0, 50.0);
+    let top_bar = Rect::from_min_max(screen.min, Pos2::new(screen.max.x, (screen.min.y + top_h).min(screen.max.y)));
+    let bottom_y = (screen.max.y - bottom_h).max(top_bar.max.y);
+    let bottom_bar = Rect::from_min_max(Pos2::new(screen.min.x, bottom_y), screen.max);
+    let content_area = Rect::from_min_max(
+        Pos2::new(screen.min.x, top_bar.max.y),
+        Pos2::new(screen.max.x, bottom_bar.min.y),
+    );
+    let fps_rect = if show_fps {
+        let w = (128.0 * ui_scale).clamp(96.0, 152.0);
+        let h = (24.0 * ui_scale).clamp(18.0, 28.0);
+        let margin_r = 20.0 * ui_scale;
+        Some(Rect::from_min_size(
+            Pos2::new((bottom_bar.max.x - margin_r - w).max(bottom_bar.min.x), bottom_bar.center().y - h * 0.5),
+            Vec2::new(w, h),
+        ))
+    } else {
+        None
+    };
+    let hints_max_x = fps_rect
+        .map(|r| (r.min.x - 12.0 * ui_scale).max(bottom_bar.min.x))
+        .unwrap_or(bottom_bar.max.x);
+    let hints_rect = Rect::from_min_max(bottom_bar.min, Pos2::new(hints_max_x, bottom_bar.max.y));
+
+    MainMenuZones {
+        top_bar,
+        content_area,
+        bottom_bar,
+        hints_rect,
+        fps_rect,
+        ui_scale,
+    }
+}
+
 pub struct UiFlowState {
     pub screen: AppScreen,
+    pub main_menu_view: MainMenuView,
     pub main_cursor: usize,
+    pub sub_cursor: usize,
     pub launch_mode: PendingLaunchMode,
     pub cpu_difficulty: CpuDifficulty,
     pub cpu_profile: CpuProfile,
@@ -228,7 +287,7 @@ pub struct UiFlowState {
     pub stat_bar_anim: f32,
     pub orbit_yaw: f32,
     pub char_select_cam_yaw: f32,
-    pub main_hover_anim: [f32; 14],
+    pub main_hover_anim: [f32; 8],
     pub arena_idx: usize,
     pub rules_preset: RulesPreset,
     pub awaiting_gamepad_rebind: Option<ControlAction>,
@@ -265,7 +324,9 @@ impl Default for UiFlowState {
     fn default() -> Self {
         Self {
             screen: AppScreen::MainMenu,
+            main_menu_view: MainMenuView::Root,
             main_cursor: 0,
+            sub_cursor: 0,
             launch_mode: PendingLaunchMode::CpuVersus,
             cpu_difficulty: CpuDifficulty::Normal,
             cpu_profile: CpuProfile::Balanced,
@@ -273,9 +334,7 @@ impl Default for UiFlowState {
             stat_bar_anim: 1.0,
             orbit_yaw: 0.35,
             char_select_cam_yaw: 1.24,
-            main_hover_anim: [
-                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            ],
+            main_hover_anim: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             arena_idx: 0,
             rules_preset: RulesPreset::Standard,
             awaiting_gamepad_rebind: None,
@@ -422,6 +481,10 @@ impl UiFlowState {
     }
 
     pub fn enter_screen(&mut self, next: AppScreen) {
+        if matches!(next, AppScreen::MainMenu) {
+            self.main_menu_view = MainMenuView::Root;
+            self.sub_cursor = 0;
+        }
         self.screen = next;
         self.screen_enter_t = 0.0;
         self.stat_bar_anim = 0.0;
@@ -529,8 +592,12 @@ impl UiFlowState {
             }
         }
 
-        for i in 0..14 {
-            let target_main = if i == self.main_cursor { 1.0 } else { 0.0 };
+        let active_menu_cursor = match self.main_menu_view {
+            MainMenuView::Root => self.main_cursor,
+            MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => self.sub_cursor,
+        };
+        for i in 0..8 {
+            let target_main = if i == active_menu_cursor { 1.0 } else { 0.0 };
             self.main_hover_anim[i] = approach_exp(self.main_hover_anim[i], target_main, 18.0, dt);
 
             if i < 7 {
@@ -593,13 +660,60 @@ impl UiFlowState {
         let fighter_count = fighter_ids.len().max(1);
 
         match &mut self.screen {
-            AppScreen::MainMenu => match act {
-                NavAction::Up => self.main_cursor = (self.main_cursor + 13) % 14,
-                NavAction::Down => self.main_cursor = (self.main_cursor + 1) % 14,
-                NavAction::Confirm => {
-                    self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
+            AppScreen::MainMenu => match self.main_menu_view {
+                MainMenuView::Root => match act {
+                    NavAction::Up => {
+                        self.main_cursor =
+                            (self.main_cursor + MAIN_MENU_ROOT_COUNT - 1) % MAIN_MENU_ROOT_COUNT;
+                    }
+                    NavAction::Down => {
+                        self.main_cursor = (self.main_cursor + 1) % MAIN_MENU_ROOT_COUNT;
+                    }
+                    NavAction::Confirm => {
+                        self.trigger_main_menu_item(self.main_cursor, pack, current_p1, current_p2);
+                    }
+                    _ => {}
+                },
+                MainMenuView::PlaySubmenu => {
+                    const COUNT: usize = 7;
+                    match act {
+                        NavAction::Up => self.sub_cursor = (self.sub_cursor + COUNT - 1) % COUNT,
+                        NavAction::Down => self.sub_cursor = (self.sub_cursor + 1) % COUNT,
+                        NavAction::Confirm => {
+                            self.trigger_main_menu_item(
+                                self.sub_cursor,
+                                pack,
+                                current_p1,
+                                current_p2,
+                            );
+                        }
+                        NavAction::Back => {
+                            self.main_menu_view = MainMenuView::Root;
+                            self.sub_cursor = 0;
+                        }
+                        _ => {}
+                    }
                 }
-                _ => {}
+                MainMenuView::TrainingSubmenu => {
+                    const COUNT: usize = 4;
+                    match act {
+                        NavAction::Up => self.sub_cursor = (self.sub_cursor + COUNT - 1) % COUNT,
+                        NavAction::Down => self.sub_cursor = (self.sub_cursor + 1) % COUNT,
+                        NavAction::Confirm => {
+                            self.trigger_main_menu_item(
+                                self.sub_cursor,
+                                pack,
+                                current_p1,
+                                current_p2,
+                            );
+                        }
+                        NavAction::Back => {
+                            self.main_menu_view = MainMenuView::Root;
+                            self.sub_cursor = 0;
+                        }
+                        _ => {}
+                    }
+                }
             },
             AppScreen::TournamentSetup {
                 size,
@@ -908,71 +1022,127 @@ impl UiFlowState {
         current_p2: &str,
     ) {
         self.in_tournament_match = false;
-        match idx {
-            0 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVersus),
-            1 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Arcade),
-            2 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Survival),
-            3 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::ComboTrials),
-            4 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::CpuVsCpu),
-            5 => self.enter_screen(AppScreen::TournamentSetup {
-                size: BracketSize::Four,
-                human_slots: 1,
-                difficulty: self.cpu_difficulty,
-                cursor: 0,
-            }),
-            6 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::LocalVersus),
-            7 => {
-                self.enter_screen(AppScreen::InMatch {
-                    paused: false,
-                    show_move_list: false,
-                    move_list_player: 0,
-                    pause_cursor: 0,
-                });
-                let arena_ids = pack.arena_ids();
-                let arena_id = arena_ids
-                    .get(self.arena_idx % arena_ids.len().max(1))
-                    .copied()
-                    .unwrap_or("octagon_dojo")
-                    .to_owned();
-                self.pending_actions.push(UiScreenAction::EnterMatch {
-                    p1_id: current_p1.to_owned(),
-                    p2_id: current_p2.to_owned(),
-                    arena_id,
-                    rules_preset: RulesPreset::Standard,
-                    launch_mode: PendingLaunchMode::Tutorial,
-                    cpu_difficulty: CpuDifficulty::Easy,
-                });
-            }
-            8 => self.open_character_select(pack, current_p1, current_p2, PendingLaunchMode::Training),
-            9 => {
-                self.enter_screen(AppScreen::InMatch {
-                    paused: false,
-                    show_move_list: false,
-                    move_list_player: 0,
-                    pause_cursor: 0,
-                });
-                self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
-            }
-            10 => {
-                self.enter_screen(AppScreen::InMatch {
-                    paused: false,
-                    show_move_list: false,
-                    move_list_player: 0,
-                    pause_cursor: 0,
-                });
-                self.pending_actions.push(UiScreenAction::OpenReplays);
-            }
-            11 => {
-                self.awaiting_gamepad_rebind = None;
-                self.enter_screen(AppScreen::Settings {
-                    return_to_match: false,
-                    tab: 0,
-                    row_cursor: 0,
-                    awaiting_rebind: None,
-                });
-            }
-            12 => self.pending_actions.push(UiScreenAction::CycleLocale),
-            _ => self.pending_actions.push(UiScreenAction::ExitApp),
+        match self.main_menu_view {
+            MainMenuView::Root => match idx {
+                0 => {
+                    self.main_menu_view = MainMenuView::PlaySubmenu;
+                    self.sub_cursor = 0;
+                }
+                1 => {
+                    self.enter_screen(AppScreen::InMatch {
+                        paused: false,
+                        show_move_list: false,
+                        move_list_player: 0,
+                        pause_cursor: 0,
+                    });
+                    self.pending_actions.push(UiScreenAction::OpenOnlineLobby);
+                }
+                2 => {
+                    self.main_menu_view = MainMenuView::TrainingSubmenu;
+                    self.sub_cursor = 0;
+                }
+                3 => {
+                    self.enter_screen(AppScreen::InMatch {
+                        paused: false,
+                        show_move_list: false,
+                        move_list_player: 0,
+                        pause_cursor: 0,
+                    });
+                    self.pending_actions.push(UiScreenAction::OpenReplays);
+                }
+                4 => {
+                    self.awaiting_gamepad_rebind = None;
+                    self.enter_screen(AppScreen::Settings {
+                        return_to_match: false,
+                        tab: 0,
+                        row_cursor: 0,
+                        awaiting_rebind: None,
+                    });
+                }
+                _ => self.pending_actions.push(UiScreenAction::ExitApp),
+            },
+            MainMenuView::PlaySubmenu => match idx {
+                0 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::CpuVersus,
+                ),
+                1 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::Arcade,
+                ),
+                2 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::Survival,
+                ),
+                3 => self.enter_screen(AppScreen::TournamentSetup {
+                    size: BracketSize::Four,
+                    human_slots: 1,
+                    difficulty: self.cpu_difficulty,
+                    cursor: 0,
+                }),
+                4 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::LocalVersus,
+                ),
+                5 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::CpuVsCpu,
+                ),
+                _ => {
+                    self.main_menu_view = MainMenuView::Root;
+                    self.sub_cursor = 0;
+                }
+            },
+            MainMenuView::TrainingSubmenu => match idx {
+                0 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::Training,
+                ),
+                1 => {
+                    self.enter_screen(AppScreen::InMatch {
+                        paused: false,
+                        show_move_list: false,
+                        move_list_player: 0,
+                        pause_cursor: 0,
+                    });
+                    let arena_ids = pack.arena_ids();
+                    let arena_id = arena_ids
+                        .get(self.arena_idx % arena_ids.len().max(1))
+                        .copied()
+                        .unwrap_or("octagon_dojo")
+                        .to_owned();
+                    self.pending_actions.push(UiScreenAction::EnterMatch {
+                        p1_id: current_p1.to_owned(),
+                        p2_id: current_p2.to_owned(),
+                        arena_id,
+                        rules_preset: RulesPreset::Standard,
+                        launch_mode: PendingLaunchMode::Tutorial,
+                        cpu_difficulty: CpuDifficulty::Easy,
+                    });
+                }
+                2 => self.open_character_select(
+                    pack,
+                    current_p1,
+                    current_p2,
+                    PendingLaunchMode::ComboTrials,
+                ),
+                _ => {
+                    self.main_menu_view = MainMenuView::Root;
+                    self.sub_cursor = 0;
+                }
+            },
         }
     }
 
@@ -1075,7 +1245,7 @@ impl UiFlowState {
         p1_id: &str,
         p2_id: &str,
         active_mode: SessionMode,
-        gamepad_count: usize,
+        _gamepad_count: usize,
         technical_overlay_open: bool,
         settings: &mut AppSettings,
         controls: &mut ControlsConfig,
@@ -1084,7 +1254,7 @@ impl UiFlowState {
         self.survival_best_streak = settings.survival_best_streak;
         match self.screen {
             AppScreen::MainMenu => {
-                self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, gamepad_count, settings);
+                self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, settings, fps_ema);
             }
             AppScreen::CharacterSelect { .. } => {
                 self.draw_character_select(ctx, locale, i18n, pack, settings);
@@ -1130,37 +1300,36 @@ impl UiFlowState {
 
         if settings.video.show_fps && fps_ema > 0.5 {
             let screen = ctx.content_rect();
-            let ms = 1000.0 / fps_ema.max(1.0);
-            let txt = i18n.format(
-                locale,
-                "settings.fps_counter",
-                &[
-                    ("fps", &format!("{:.0}", fps_ema)),
-                    ("ms", &format!("{:.1}", ms)),
-                ],
-            );
-            fullscreen_overlay_area("kairos_fps_counter", egui::Order::Tooltip)
-                .interactable(false)
-                .show(ctx, |ui| {
-                    let badge = Rect::from_min_size(
-                        Pos2::new(screen.min.x + 14.0, screen.max.y - 34.0),
-                        Vec2::new(152.0, 22.0),
-                    );
-                    draw_chamfered_rect(
-                        ui.painter(),
-                        badge,
-                        4.0,
-                        Color32::from_rgba_unmultiplied(10, 13, 18, 195),
-                        Stroke::new(1.0, HAIRLINE),
-                    );
-                    ui.painter().text(
-                        badge.center(),
-                        Align2::CENTER_CENTER,
-                        txt,
-                        font_mono(10.5),
-                        STAMINA_CYAN,
-                    );
-                });
+            let zones = compute_main_menu_zones(screen, true);
+            if let Some(badge) = zones.fps_rect {
+                let ms = 1000.0 / fps_ema.max(1.0);
+                let txt = i18n.format(
+                    locale,
+                    "settings.fps_counter",
+                    &[
+                        ("fps", &format!("{:.0}", fps_ema)),
+                        ("ms", &format!("{:.1}", ms)),
+                    ],
+                );
+                fullscreen_overlay_area("kairos_fps_counter", egui::Order::Tooltip)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        draw_chamfered_rect(
+                            ui.painter(),
+                            badge,
+                            4.0,
+                            Color32::from_rgba_unmultiplied(10, 13, 18, 210),
+                            Stroke::new(1.0, HAIRLINE),
+                        );
+                        ui.painter().text(
+                            badge.center(),
+                            Align2::CENTER_CENTER,
+                            txt,
+                            font_mono((10.5 * zones.ui_scale).clamp(9.0, 12.0)),
+                            STAMINA_CYAN,
+                        );
+                    });
+            }
         }
     }
 
@@ -1228,249 +1397,275 @@ impl UiFlowState {
         pack: &BaseModPack,
         p1_id: &str,
         p2_id: &str,
-        gamepad_count: usize,
         settings: &AppSettings,
+        fps_ema: f32,
     ) {
         let screen = ctx.content_rect();
         let lang = locale.as_code();
         let enter_t = ease_out_expo(self.screen_enter_t);
-        let enter_slide = (1.0 - enter_t) * -42.0;
+        let enter_slide = (1.0 - enter_t) * -28.0;
+        let show_fps_badge = settings.video.show_fps && fps_ema > 0.5;
+        let zones = compute_main_menu_zones(screen, show_fps_badge);
+        let s = zones.ui_scale;
 
         fullscreen_overlay_area("kairos_main_menu", egui::Order::Middle).show(ctx, |ui| {
             ui.set_clip_rect(screen);
             let painter = ui.painter();
             draw_vignette_scrim(painter, screen, true, enter_t.max(0.25));
 
-            let left_x = screen.min.x + 52.0 + enter_slide;
-            let header_y = screen.min.y + 32.0;
+            let margin_x = 44.0 * s;
+            let left_x = zones.top_bar.min.x + margin_x + enter_slide;
 
-            // Giant asymmetric poster masthead anchored top-left with vertical #FF4F17 slash
+            // ZONE 1 (TopBar): Clean KAIROS brand + optional non-base pack or user tag
+            let logo_bar_h = 44.0 * s;
+            let logo_y = zones.top_bar.center().y;
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(left_x - 14.0, header_y + 10.0), Vec2::new(4.0, 68.0)),
+                Rect::from_min_size(
+                    Pos2::new(left_x - 12.0 * s, logo_y - logo_bar_h * 0.5),
+                    Vec2::new(4.0, logo_bar_h),
+                ),
                 0.0,
                 SIGNAL_ACCENT,
             );
             painter.text(
-                Pos2::new(left_x, header_y),
-                Align2::LEFT_TOP,
+                Pos2::new(left_x, logo_y),
+                Align2::LEFT_CENTER,
                 "KAIROS",
-                font_display(84.0),
+                font_display((58.0 * s).clamp(40.0, 68.0)),
                 TEXT_PRIMARY,
             );
-            painter.text(
-                Pos2::new(left_x + 2.0, header_y + 82.0),
-                Align2::LEFT_TOP,
-                i18n.get(locale, "menu.sys_line"),
-                font_mono(10.5),
-                SIGNAL_ACCENT,
-            );
-            painter.text(
-                Pos2::new(left_x + 2.0, header_y + 98.0),
-                Align2::LEFT_TOP,
-                i18n.get(locale, "menu.tagline"),
-                font_mono(10.0),
-                TEXT_MUTED,
-            );
 
-            // Top-right ultra-clean technical telemetry strip (non-intrusive over open 3D scene)
-            let badge_txt = i18n.format(
-                locale,
-                "menu.mod_badge",
-                &[
-                    ("mod_name", pack.mod_name(lang)),
-                    ("lang", &lang.to_uppercase()),
-                ],
-            );
-            let pad_txt = if let Some(ref user) = self.user_tag {
-                format!(
-                    "{} // {}",
-                    i18n.format(locale, "menu.user_badge", &[("user", user)]),
-                    i18n.format(
-                        locale,
-                        "menu.controller_hint",
-                        &[("count", &gamepad_count.to_string())],
-                    )
-                )
-            } else {
-                i18n.format(
-                    locale,
-                    "menu.controller_hint",
-                    &[("count", &gamepad_count.to_string())],
-                )
+            let has_custom_pack = pack.manifest.id != "base";
+            let top_badge_text: Option<String> = match (&self.user_tag, has_custom_pack) {
+                (Some(user), true) => Some(format!("{} · {}", user, pack.mod_name(lang))),
+                (Some(user), false) => Some(user.clone()),
+                (None, true) => Some(pack.mod_name(lang).to_owned()),
+                (None, false) => None,
             };
-            let top_chip = Rect::from_min_size(
-                Pos2::new(screen.max.x - 380.0, screen.min.y + 28.0),
-                Vec2::new(344.0, 44.0),
-            );
-            draw_chamfered_rect(
-                painter,
-                top_chip,
-                6.0,
-                Color32::from_rgba_unmultiplied(11, 12, 16, 185),
-                Stroke::new(1.0, HAIRLINE),
-            );
-            painter.text(
-                Pos2::new(top_chip.max.x - 14.0, top_chip.min.y + 14.0),
-                Align2::RIGHT_CENTER,
-                badge_txt,
-                font_mono(10.0),
-                TEXT_PRIMARY,
-            );
-            painter.text(
-                Pos2::new(top_chip.max.x - 14.0, top_chip.min.y + 30.0),
-                Align2::RIGHT_CENTER,
-                pad_txt,
-                font_mono(9.5),
-                TEXT_MUTED,
+            if let Some(badge_txt) = top_badge_text {
+                let badge_w = (badge_txt.chars().count() as f32 * 8.0 * s + 28.0 * s)
+                    .clamp(120.0 * s, 320.0 * s);
+                let badge_h = (30.0 * s).clamp(24.0, 34.0);
+                let top_chip = Rect::from_min_size(
+                    Pos2::new(zones.top_bar.max.x - margin_x - badge_w, logo_y - badge_h * 0.5),
+                    Vec2::new(badge_w, badge_h),
+                );
+                draw_chamfered_rect(
+                    painter,
+                    top_chip,
+                    6.0,
+                    Color32::from_rgba_unmultiplied(11, 12, 16, 195),
+                    Stroke::new(1.0, HAIRLINE),
+                );
+                painter.text(
+                    top_chip.center(),
+                    Align2::CENTER_CENTER,
+                    badge_txt,
+                    font_body((12.5 * s).clamp(11.0, 15.0)),
+                    TEXT_PRIMARY,
+                );
+            }
+
+            // ZONE 2 (ContentArea): Left hierarchical navigation list + Right clean mode card
+            let items: Vec<(&str, Option<String>, &str, Color32)> = match self.main_menu_view {
+                MainMenuView::Root => vec![
+                    (i18n.get(locale, "menu.root_play"), None, "menu.desc_root_play", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.root_online"), None, "menu.desc_root_online", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.root_training"), None, "menu.desc_root_training", STAMINA_CYAN),
+                    (i18n.get(locale, "menu.root_replays"), None, "menu.desc_root_replays", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.root_settings"), None, "menu.desc_root_settings", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.root_quit"), None, "menu.desc_root_quit", DANGER_RED),
+                ],
+                MainMenuView::PlaySubmenu => vec![
+                    (i18n.get(locale, "menu.play_cpu"), None, "menu.desc_0", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.arcade"), None, "menu.desc_arcade", SIGNAL_ACCENT),
+                    (
+                        i18n.get(locale, "menu.survival"),
+                        if settings.survival_best_streak > 0 {
+                            Some(settings.survival_best_streak.to_string())
+                        } else {
+                            None
+                        },
+                        "menu.desc_survival",
+                        GUARD_AMBER,
+                    ),
+                    (i18n.get(locale, "menu.tournament"), None, "menu.desc_2", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.play_local"), None, "menu.desc_3", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.watch_cpu"), None, "menu.desc_1", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.back_to_root"), None, "menu.desc_root_play", TEXT_MUTED),
+                ],
+                MainMenuView::TrainingSubmenu => vec![
+                    (i18n.get(locale, "menu.training_mode"), None, "menu.desc_4", SIGNAL_ACCENT),
+                    (i18n.get(locale, "menu.tutorial"), None, "menu.desc_tutorial", STAMINA_CYAN),
+                    (i18n.get(locale, "menu.combo_trials"), None, "menu.desc_trials", STAMINA_CYAN),
+                    (i18n.get(locale, "menu.back_to_root"), None, "menu.desc_root_training", TEXT_MUTED),
+                ],
+            };
+
+            let item_count = items.len();
+            let active_cursor = match self.main_menu_view {
+                MainMenuView::Root => self.main_cursor.min(item_count - 1),
+                MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => {
+                    self.sub_cursor.min(item_count - 1)
+                }
+            };
+
+            let list_w = (350.0 * s).min((zones.content_area.width() * 0.44).max(220.0));
+            let content_pad_y = 18.0 * s;
+            let left_rect = Rect::from_min_max(
+                Pos2::new(left_x, zones.content_area.min.y + content_pad_y),
+                Pos2::new(left_x + list_w, zones.content_area.max.y - content_pad_y),
             );
 
-            // Official Discord badge directly below telemetry chip
-            let discord_rect = Rect::from_min_size(
-                Pos2::new(top_chip.max.x - 168.0, top_chip.max.y + 8.0),
-                Vec2::new(168.0, 26.0),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(discord_rect), |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.hyperlink_to(
-                        egui::RichText::new(i18n.get(locale, "menu.discord"))
-                            .monospace()
-                            .size(10.5)
-                            .color(STAMINA_CYAN),
-                        discord_url(),
-                    );
-                });
-            });
+            let item_h = match self.main_menu_view {
+                MainMenuView::Root => (46.0 * s).clamp(34.0, 52.0),
+                MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => {
+                    (40.0 * s).clamp(32.0, 46.0)
+                }
+            };
+            let item_gap = (7.0 * s).clamp(4.0, 10.0);
 
-            let items: [(&str, Option<String>, &str, Color32); 14] = [
-                (i18n.get(locale, "menu.play_cpu"), None, "menu.desc_0", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.arcade"), None, "menu.desc_arcade", SIGNAL_ACCENT),
-                (
-                    i18n.get(locale, "menu.survival"),
-                    if settings.survival_best_streak > 0 {
-                        Some(format!("BEST {}", settings.survival_best_streak))
-                    } else {
-                        None
-                    },
-                    "menu.desc_survival",
-                    GUARD_AMBER,
-                ),
-                (i18n.get(locale, "menu.combo_trials"), None, "menu.desc_trials", STAMINA_CYAN),
-                (i18n.get(locale, "menu.watch_cpu"), None, "menu.desc_1", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.tournament"), None, "menu.desc_2", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.play_local"), None, "menu.desc_3", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.tutorial"), None, "menu.desc_tutorial", STAMINA_CYAN),
-                (i18n.get(locale, "menu.training_mode"), None, "menu.desc_4", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.online_p2p"), None, "menu.desc_5", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.replays"), None, "menu.desc_6", SIGNAL_ACCENT),
-                (i18n.get(locale, "menu.settings"), None, "menu.desc_7", SIGNAL_ACCENT),
-                (
-                    i18n.get(locale, "menu.language"),
-                    Some(lang.to_uppercase()),
-                    "menu.desc_8",
-                    SIGNAL_ACCENT,
-                ),
-                (i18n.get(locale, "menu.quit"), None, "menu.desc_9", DANGER_RED),
-            ];
-
-            let btn_w = 340.0_f32.min(screen.width() * 0.34);
-            let btn_h = 26.0;
-            let start_y = (screen.min.y + 132.0).min(screen.center().y - 208.0);
             let mut clicked_idx = None;
             let mut hovered_idx = None;
 
-            for (i, (label, sub, _, accent)) in items.iter().enumerate() {
-                let rect = Rect::from_min_size(
-                    Pos2::new(left_x, start_y + (i as f32) * (btn_h + 2.5)),
-                    Vec2::new(btn_w, btn_h),
-                );
-                let (clicked, hovered) = draw_poster_nav_item(
-                    ui,
-                    &format!("main_btn_{i}"),
-                    rect,
-                    i + 1,
-                    label,
-                    sub.as_deref(),
-                    self.main_cursor == i,
-                    self.main_hover_anim[i],
-                    *accent,
-                );
-                if hovered {
-                    hovered_idx = Some(i);
-                }
-                if clicked {
-                    clicked_idx = Some(i);
-                }
-            }
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                ui.set_clip_rect(left_rect);
+                egui::ScrollArea::vertical()
+                    .id_salt("kairos_main_menu_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let sub_title = match self.main_menu_view {
+                            MainMenuView::Root => None,
+                            MainMenuView::PlaySubmenu => Some(i18n.get(locale, "menu.submenu_play_title")),
+                            MainMenuView::TrainingSubmenu => Some(i18n.get(locale, "menu.submenu_training_title")),
+                        };
+                        if let Some(title) = sub_title {
+                            let (title_rect, _) = ui.allocate_exact_size(
+                                Vec2::new((list_w - 10.0).max(160.0), (28.0 * s).clamp(22.0, 32.0)),
+                                Sense::hover(),
+                            );
+                            ui.painter().text(
+                                Pos2::new(title_rect.min.x + 4.0, title_rect.center().y),
+                                Align2::LEFT_CENTER,
+                                title.to_uppercase(),
+                                font_display((24.0 * s).clamp(18.0, 28.0)),
+                                SIGNAL_ACCENT,
+                            );
+                            ui.add_space(6.0 * s);
+                        } else {
+                            let total_h = (item_count as f32) * item_h + ((item_count - 1) as f32) * item_gap;
+                            let top_pad = ((left_rect.height() - total_h) * 0.35).max(0.0);
+                            if top_pad > 2.0 {
+                                ui.add_space(top_pad);
+                            }
+                        }
+
+                        for (i, (label, sub, _, accent)) in items.iter().enumerate() {
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new((list_w - 14.0).max(160.0), item_h),
+                                Sense::hover(),
+                            );
+                            let (clicked, hovered) = draw_poster_nav_item(
+                                ui,
+                                &format!("main_btn_{}_{}", self.main_menu_view as u8, i),
+                                rect,
+                                s,
+                                label,
+                                sub.as_deref(),
+                                active_cursor == i,
+                                self.main_hover_anim[i.min(7)],
+                                *accent,
+                            );
+                            if hovered {
+                                hovered_idx = Some(i);
+                            }
+                            if clicked {
+                                clicked_idx = Some(i);
+                            }
+                            if i + 1 < item_count {
+                                ui.add_space(item_gap);
+                            }
+                        }
+                    });
+            });
+
             if let Some(h) = hovered_idx {
-                self.main_cursor = h;
+                match self.main_menu_view {
+                    MainMenuView::Root => self.main_cursor = h,
+                    MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => self.sub_cursor = h,
+                }
             }
             if let Some(c) = clicked_idx {
-                self.main_cursor = c;
+                match self.main_menu_view {
+                    MainMenuView::Root => self.main_cursor = c,
+                    MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => self.sub_cursor = c,
+                }
                 self.trigger_main_menu_item(c, pack, p1_id, p2_id);
             }
 
-            // Bottom-right Mode Dossier Card: concise live telemetry & description for focused mode
-            let active_idx = self.main_cursor.min(13);
-            let (mode_title, _, desc_key, mode_acc) = &items[active_idx];
-            let dossier_w = 388.0_f32.min(screen.width() * 0.42);
-            let dossier_h = 116.0;
-            let dossier_rect = Rect::from_min_size(
-                Pos2::new(
-                    screen.max.x - 36.0 - dossier_w,
-                    screen.max.y - 62.0 - dossier_h,
-                ),
-                Vec2::new(dossier_w, dossier_h),
-            );
-            let painter = ui.painter();
-            draw_chamfered_rect(
-                painter,
-                dossier_rect,
-                10.0,
-                BG_VOID,
-                Stroke::new(1.0, HAIRLINE),
-            );
-            painter.rect_filled(
-                Rect::from_min_size(dossier_rect.min, Vec2::new(4.0, dossier_h)),
-                0.0,
-                *mode_acc,
-            );
-            painter.text(
-                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 18.0),
-                Align2::LEFT_CENTER,
-                format!("MODE // {:02}", active_idx + 1),
-                font_mono(10.5),
-                *mode_acc,
-            );
-            painter.text(
-                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 42.0),
-                Align2::LEFT_CENTER,
-                mode_title.to_uppercase(),
-                font_display(28.0),
-                TEXT_PRIMARY,
-            );
-            let desc_galley = painter.layout(
-                i18n.get(locale, desc_key).to_owned(),
-                font_body(13.0),
-                TEXT_MUTED,
-                dossier_w - 36.0,
-            );
-            painter.galley(
-                Pos2::new(dossier_rect.min.x + 18.0, dossier_rect.min.y + 62.0),
-                desc_galley,
-                TEXT_MUTED,
-            );
-
-            if settings.hud.show_footer_hints {
-                let footer = Rect::from_min_max(Pos2::new(screen.min.x, screen.max.y - 44.0), screen.max);
-                draw_footer_hints(
-                    ui.painter(),
-                    footer,
-                    &[
-                        ("WASD / DPAD", i18n.get(locale, "nav.move_cursor")),
-                        ("ENTER / A", i18n.get(locale, "nav.confirm")),
-                        ("F9", i18n.get(locale, "nav.cycle_lang")),
-                    ],
+            // Right Mode Info Card inside ContentArea (clean human title + description)
+            let (mode_title, _, desc_key, mode_acc) = &items[active_cursor];
+            let right_avail_w = (zones.content_area.max.x - margin_x - (left_rect.max.x + 28.0 * s)).max(180.0);
+            let dossier_w = (390.0 * s).min(right_avail_w);
+            let dossier_h = (122.0 * s).clamp(96.0, 144.0).min(zones.content_area.height() - 24.0);
+            let dossier_x = zones.content_area.max.x - margin_x - dossier_w;
+            if dossier_x >= left_rect.max.x + 16.0 * s {
+                let dossier_rect = Rect::from_min_size(
+                    Pos2::new(
+                        dossier_x,
+                        (zones.content_area.max.y - 24.0 * s - dossier_h)
+                            .max(zones.content_area.min.y + 12.0),
+                    ),
+                    Vec2::new(dossier_w, dossier_h),
                 );
+                let painter = ui.painter();
+                draw_chamfered_rect(
+                    painter,
+                    dossier_rect,
+                    10.0 * s,
+                    BG_VOID,
+                    Stroke::new(1.0, HAIRLINE),
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(dossier_rect.min, Vec2::new(4.0, dossier_h)),
+                    0.0,
+                    *mode_acc,
+                );
+                painter.text(
+                    Pos2::new(dossier_rect.min.x + 18.0 * s, dossier_rect.min.y + 24.0 * s),
+                    Align2::LEFT_CENTER,
+                    *mode_title,
+                    font_display((28.0 * s).clamp(21.0, 32.0)),
+                    TEXT_PRIMARY,
+                );
+                let desc_galley = painter.layout(
+                    i18n.get(locale, desc_key).to_owned(),
+                    font_body((14.0 * s).clamp(11.5, 16.0)),
+                    TEXT_MUTED,
+                    (dossier_w - 36.0 * s).max(120.0),
+                );
+                painter.galley(
+                    Pos2::new(dossier_rect.min.x + 18.0 * s, dossier_rect.min.y + 46.0 * s),
+                    desc_galley,
+                    TEXT_MUTED,
+                );
+            }
+
+            // ZONE 3 (BottomBar): Hints clipped left of FPS badge so they never overlap
+            if settings.hud.show_footer_hints {
+                let hints: &[(&str, &str)] = match self.main_menu_view {
+                    MainMenuView::Root => &[
+                        ("WASD / ↑↓", i18n.get(locale, "nav.move_cursor")),
+                        ("ENTER / A", i18n.get(locale, "nav.confirm")),
+                        ("F12", i18n.get(locale, "nav.cycle_lang")),
+                    ],
+                    MainMenuView::PlaySubmenu | MainMenuView::TrainingSubmenu => &[
+                        ("WASD / ↑↓", i18n.get(locale, "nav.move_cursor")),
+                        ("ENTER / A", i18n.get(locale, "nav.confirm")),
+                        ("ESC / B", i18n.get(locale, "nav.back")),
+                    ],
+                };
+                draw_footer_hints(ui.painter(), zones.hints_rect, hints);
             }
         });
     }
@@ -3680,29 +3875,30 @@ impl UiFlowState {
             ui.set_clip_rect(screen);
             draw_vignette_scrim(ui.painter(), screen, false, 0.88);
 
-            let modal_w = (screen.width() * 0.86).clamp(620.0, 980.0);
-            let modal_h = (screen.height() * 0.84).clamp(460.0, 660.0);
+            let s = compute_ui_scale(screen);
+            let modal_w = (screen.width() * 0.88).clamp(540.0, 960.0).min(screen.width() - 24.0);
+            let modal_h = (screen.height() * 0.86).clamp(420.0, 660.0).min(screen.height() - 24.0);
             let modal = Rect::from_center_size(screen.center(), Vec2::new(modal_w, modal_h));
             draw_chamfered_rect(
                 ui.painter(),
                 modal,
-                16.0,
+                16.0 * s,
                 BG_PANEL,
                 Stroke::new(1.5, HAIRLINE_BRIGHT),
             );
 
             ui.painter().text(
-                Pos2::new(modal.min.x + 28.0, modal.min.y + 22.0),
+                Pos2::new(modal.min.x + 28.0, modal.min.y + 20.0),
                 Align2::LEFT_TOP,
                 i18n.get(locale, "settings.title"),
-                font_display(28.0),
+                font_display((28.0 * s).clamp(22.0, 32.0)),
                 TEXT_PRIMARY,
             );
             ui.painter().text(
-                Pos2::new(modal.min.x + 28.0, modal.min.y + 54.0),
+                Pos2::new(modal.min.x + 28.0, modal.min.y + 52.0),
                 Align2::LEFT_TOP,
                 i18n.get(locale, "settings.subtitle"),
-                font_mono(11.0),
+                font_body((12.0 * s).clamp(10.5, 14.0)),
                 TEXT_MUTED,
             );
 
@@ -3713,11 +3909,11 @@ impl UiFlowState {
                 "settings.tab_controls",
             ];
             let tab_gap = 8.0;
-            let tab_w = ((modal_w - 56.0 - tab_gap * 3.0) / 4.0).max(110.0);
+            let tab_w = ((modal_w - 56.0 - tab_gap * 3.0) / 4.0).max(100.0);
             for (ti, key) in tab_keys.iter().enumerate() {
                 let rect = Rect::from_min_size(
-                    Pos2::new(modal.min.x + 28.0 + (ti as f32) * (tab_w + tab_gap), modal.min.y + 82.0),
-                    Vec2::new(tab_w, 34.0),
+                    Pos2::new(modal.min.x + 28.0 + (ti as f32) * (tab_w + tab_gap), modal.min.y + 78.0),
+                    Vec2::new(tab_w, 32.0),
                 );
                 let active = tab == ti;
                 let resp = ui.interact(
@@ -3736,7 +3932,7 @@ impl UiFlowState {
                     rect.center(),
                     Align2::CENTER_CENTER,
                     i18n.get(locale, key),
-                    font_mono(12.0),
+                    font_mono((11.5 * s).clamp(10.0, 13.0)),
                     if active { TEXT_DARK } else { TEXT_PRIMARY },
                 );
                 if resp.clicked() {
@@ -3746,12 +3942,32 @@ impl UiFlowState {
                 }
             }
 
-            let body_top = modal.min.y + 132.0;
-            let row_w = modal_w - 56.0;
+            let scroll_rect = Rect::from_min_max(
+                Pos2::new(modal.min.x + 24.0, modal.min.y + 120.0),
+                Pos2::new(modal.max.x - 20.0, modal.max.y - 62.0),
+            );
             let on_lbl = i18n.get(locale, "settings.on");
             let off_lbl = i18n.get(locale, "settings.off");
+            let content_h = if tab == 3 { 382.0 } else { 264.0 };
+            let modal_left_x = modal.min.x;
 
-            match tab {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
+                ui.set_clip_rect(scroll_rect);
+                egui::ScrollArea::vertical()
+                    .id_salt(("kairos_settings_scroll", tab))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let inner_w = (scroll_rect.width() - 14.0).max(320.0);
+                        let (body_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(inner_w, content_h), Sense::hover());
+                        let body_top = body_rect.min.y + 4.0;
+                        let row_w = inner_w - 8.0;
+                        let modal = Rect::from_min_size(
+                            Pos2::new(modal_left_x.max(body_rect.min.x - 28.0), body_rect.min.y),
+                            Vec2::new(row_w + 56.0, content_h),
+                        );
+
+                        match tab {
                 0 => {
                     let row_h = 44.0;
                     let step = 52.0;
@@ -4297,6 +4513,8 @@ impl UiFlowState {
                     }
                 }
             }
+                    });
+            });
 
             let restore_rect = Rect::from_min_size(
                 Pos2::new(modal.min.x + 28.0, modal.max.y - 54.0),
@@ -4467,7 +4685,9 @@ mod tests {
         let mut flow = UiFlowState::new();
         assert_eq!(flow.screen, AppScreen::MainMenu);
 
-        // MainMenu -> CharacterSelect -> Confirm x3 -> InMatch -> Pause
+        // MainMenu (Root) -> PlaySubmenu -> CharacterSelect -> Confirm x3 -> InMatch -> Pause
+        flow.apply_nav_actions(&[NavAction::Confirm], &pack, "kuro", "kaze");
+        assert_eq!(flow.main_menu_view, MainMenuView::PlaySubmenu);
         flow.apply_nav_actions(&[NavAction::Confirm], &pack, "kuro", "kaze");
         assert!(matches!(flow.screen, AppScreen::CharacterSelect { .. }));
 
@@ -4593,6 +4813,161 @@ mod tests {
             let cpuw = i18n.format(loc, "hud.cpu_wins", &[("fighter_name", "KAZE")]);
             for s in [&p1w, &p2w, &cpuw] {
                 assert!(!s.contains('{') && !s.contains('}'), "unexpanded placeholder: {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn main_menu_has_six_root_items_and_clean_submenus() {
+        let pack = BaseModPack::load_default().expect("mods/base");
+        let mut flow = UiFlowState::new();
+        assert_eq!(MAIN_MENU_ROOT_COUNT, 6);
+        assert_eq!(flow.main_menu_view, MainMenuView::Root);
+
+        // Wrapping over 6 root items returns to cursor 0
+        for _ in 0..MAIN_MENU_ROOT_COUNT {
+            flow.apply_nav_actions(&[NavAction::Down], &pack, "kuro", "kaze");
+        }
+        assert_eq!(flow.main_cursor, 0);
+
+        // Item 0 (Play) enters PlaySubmenu; Back returns to Root
+        flow.apply_nav_actions(&[NavAction::Confirm], &pack, "kuro", "kaze");
+        assert_eq!(flow.main_menu_view, MainMenuView::PlaySubmenu);
+        flow.apply_nav_actions(&[NavAction::Back], &pack, "kuro", "kaze");
+        assert_eq!(flow.main_menu_view, MainMenuView::Root);
+
+        // Item 2 (Training) enters TrainingSubmenu; Back returns to Root
+        flow.apply_nav_actions(&[NavAction::Down, NavAction::Down, NavAction::Confirm], &pack, "kuro", "kaze");
+        assert_eq!(flow.main_menu_view, MainMenuView::TrainingSubmenu);
+        flow.apply_nav_actions(&[NavAction::Back], &pack, "kuro", "kaze");
+        assert_eq!(flow.main_menu_view, MainMenuView::Root);
+    }
+
+    #[test]
+    fn main_menu_zones_never_overlap_across_resolutions() {
+        let pack = BaseModPack::load_default().expect("mods/base");
+        let cfg = pack.to_sim_config_for("kuro", "kaze").expect("cfg");
+        let state = GameState::new(&cfg);
+        let i18n = I18n::load_default().expect("locales");
+        let ctx = egui::Context::default();
+        crate::ui_theme::configure_theme_and_fonts(&ctx);
+        let mut settings = AppSettings::default();
+        let mut controls = ControlsConfig::default();
+
+        for (w, h) in [(1024.0_f32, 600.0_f32), (1280.0, 720.0), (1920.0, 1080.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            for show_fps in [false, true] {
+                let zones = compute_main_menu_zones(screen, show_fps);
+                assert!(zones.top_bar.max.y <= zones.content_area.min.y);
+                assert!(zones.content_area.max.y <= zones.bottom_bar.min.y);
+                if let Some(fps_rect) = zones.fps_rect {
+                    assert!(zones.hints_rect.max.x <= fps_rect.min.x);
+                    assert!(fps_rect.min.y >= zones.bottom_bar.min.y);
+                    assert!(fps_rect.max.y <= zones.bottom_bar.max.y);
+                }
+
+                settings.video.show_fps = show_fps;
+                let mut flow = UiFlowState::new();
+                for view in [
+                    MainMenuView::Root,
+                    MainMenuView::PlaySubmenu,
+                    MainMenuView::TrainingSubmenu,
+                ] {
+                    flow.main_menu_view = view;
+                    let mut raw = egui::RawInput::default();
+                    raw.screen_rect = Some(screen);
+                    let mut out = ctx.run_pass(raw, |ctx| {
+                        flow.draw(
+                            ctx,
+                            Locale::PtBr,
+                            &i18n,
+                            &pack,
+                            &state,
+                            "kuro",
+                            "kaze",
+                            SessionMode::Local,
+                            0,
+                            false,
+                            &mut settings,
+                            &mut controls,
+                            120.0,
+                        );
+                    });
+                    out.textures_delta.clear();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn main_menu_copy_contains_zero_engineering_jargon() {
+        let i18n = I18n::load_default().expect("locales");
+        let banned = [
+            "I48F16",
+            "BLAKE3",
+            "60HZ",
+            "ROLLBACK",
+            "VFS",
+            "WASMI",
+            "P2P",
+            "PORT //",
+            "STATUS: OK",
+            "CONTROLES DETECTADOS",
+            "//",
+        ];
+        let keys = [
+            "app.window_title",
+            "menu.root_play",
+            "menu.desc_root_play",
+            "menu.root_online",
+            "menu.desc_root_online",
+            "menu.root_training",
+            "menu.desc_root_training",
+            "menu.root_replays",
+            "menu.desc_root_replays",
+            "menu.root_settings",
+            "menu.desc_root_settings",
+            "menu.root_quit",
+            "menu.desc_root_quit",
+            "menu.submenu_play_title",
+            "menu.submenu_training_title",
+            "menu.back_to_root",
+            "menu.play_cpu",
+            "menu.arcade",
+            "menu.survival",
+            "menu.combo_trials",
+            "menu.watch_cpu",
+            "menu.tournament",
+            "menu.play_local",
+            "menu.training_mode",
+            "menu.tutorial",
+            "menu.desc_0",
+            "menu.desc_1",
+            "menu.desc_2",
+            "menu.desc_3",
+            "menu.desc_4",
+            "menu.desc_5",
+            "menu.desc_6",
+            "menu.desc_7",
+            "menu.desc_8",
+            "menu.desc_9",
+            "menu.desc_arcade",
+            "menu.desc_survival",
+            "menu.desc_trials",
+            "menu.desc_tutorial",
+            "settings.subtitle",
+        ];
+        for loc in Locale::ALL {
+            for k in keys {
+                let txt = i18n.get(loc, k).to_uppercase();
+                for bad in banned {
+                    assert!(
+                        !txt.contains(bad),
+                        "forbidden jargon `{bad}` found in `{k}` ({:?}): {}",
+                        loc,
+                        i18n.get(loc, k)
+                    );
+                }
             }
         }
     }

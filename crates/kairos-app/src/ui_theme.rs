@@ -128,6 +128,11 @@ const EMBEDDED_BODY_TTF: &[u8] = include_bytes!("../../../assets/fonts/ChakraPet
 const EMBEDDED_MONO_TTF: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf");
 
 #[inline]
+pub fn compute_ui_scale(screen: egui::Rect) -> f32 {
+    (screen.height() / 900.0).clamp(0.72, 1.15)
+}
+
+#[inline]
 pub fn color_from_rgb(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }

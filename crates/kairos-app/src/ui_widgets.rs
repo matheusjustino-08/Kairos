@@ -135,14 +135,14 @@ fn skewed_quad(rect: Rect, skew: f32) -> Vec<Pos2> {
     ]
 }
 
-/// Frameless kinetic poster navigation row: slides `+12px` right on focus/hover, lights a `#FF4F17`
+/// Frameless kinetic poster navigation row: slides gently right on focus/hover, lights a `#FF4F17`
 /// vertical rail, and sweeps a chamfered left-to-right solid fill wipe. Returns `(clicked, hovered)`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_poster_nav_item(
     ui: &mut egui::Ui,
     id: &str,
     rect: Rect,
-    index_num: usize,
+    ui_scale: f32,
     label: &str,
     sublabel: Option<&str>,
     focused: bool,
@@ -153,7 +153,7 @@ pub fn draw_poster_nav_item(
     let hovered = response.hovered();
     let anim = hover_anim.clamp(0.0, 1.0);
     let eased = ease_out_expo(anim);
-    let slide_x = 12.0 * eased;
+    let slide_x = 10.0 * ui_scale * eased;
     let shifted = rect.translate(Vec2::new(slide_x, 0.0));
     let p = ui.painter();
 
@@ -175,7 +175,7 @@ pub fn draw_poster_nav_item(
         } else {
             with_alpha(accent, (52.0 * eased) as u8)
         };
-        draw_chamfered_rect(p, wipe_rect, 6.0, fill_col, Stroke::NONE);
+        draw_chamfered_rect(p, wipe_rect, 6.0 * ui_scale, fill_col, Stroke::NONE);
     }
 
     // Active left vertical signal bar
@@ -187,41 +187,27 @@ pub fn draw_poster_nav_item(
     p.rect_filled(bar_rect, 0.0, if focused || eased > 0.1 { accent } else { HAIRLINE });
 
     let inverted = focused && eased > 0.36;
-    let idx_color = if inverted {
-        TEXT_DARK
-    } else if focused {
-        accent
-    } else {
-        TEXT_MUTED
-    };
     let text_color = if inverted {
         TEXT_DARK
     } else if focused {
         TEXT_PRIMARY
     } else {
-        mix_color(TEXT_MUTED, TEXT_PRIMARY, 0.55 + 0.45 * eased)
+        mix_color(TEXT_MUTED, TEXT_PRIMARY, 0.65 + 0.35 * eased)
     };
 
     p.text(
-        Pos2::new(shifted.min.x + 14.0, shifted.center().y),
+        Pos2::new(shifted.min.x + 16.0 * ui_scale, shifted.center().y),
         Align2::LEFT_CENTER,
-        format!("{index_num:02}"),
-        font_mono(11.0),
-        idx_color,
-    );
-    p.text(
-        Pos2::new(shifted.min.x + 42.0, shifted.center().y),
-        Align2::LEFT_CENTER,
-        label.to_uppercase(),
-        font_display(22.0),
+        label,
+        font_body((18.0 * ui_scale).clamp(13.0, 22.0)),
         text_color,
     );
     if let Some(sub) = sublabel {
         p.text(
-            Pos2::new(shifted.max.x - 14.0, shifted.center().y),
+            Pos2::new(shifted.max.x - 14.0 * ui_scale, shifted.center().y),
             Align2::RIGHT_CENTER,
             sub,
-            font_mono(10.5),
+            font_body((12.0 * ui_scale).clamp(10.0, 15.0)),
             if inverted { TEXT_DARK } else { accent },
         );
     }
@@ -521,18 +507,24 @@ pub fn draw_resource_bar(
 
 /// Draws bottom-edge keyboard/gamepad shortcut pills cleanly aligned along the footer bar.
 pub fn draw_footer_hints(painter: &egui::Painter, bar: Rect, hints: &[(&str, &str)]) {
+    let scale = (bar.height() / 44.0).clamp(0.76, 1.10);
     painter.line_segment(
         [
-            Pos2::new(bar.min.x + 28.0, bar.min.y),
-            Pos2::new(bar.max.x - 28.0, bar.min.y),
+            Pos2::new(bar.min.x + 20.0 * scale, bar.min.y),
+            Pos2::new(bar.max.x - 16.0 * scale, bar.min.y),
         ],
         Stroke::new(1.0, HAIRLINE),
     );
-    let mut x = bar.min.x + 32.0;
+    let mut x = bar.min.x + 24.0 * scale;
     let cy = bar.center().y;
     for (key, desc) in hints {
-        let key_w = ((key.chars().count() as f32) * 7.2 + 14.0).max(28.0);
-        let pill = Rect::from_min_size(Pos2::new(x, cy - 10.0), Vec2::new(key_w, 20.0));
+        let key_w = ((key.chars().count() as f32) * 6.8 * scale + 12.0 * scale).max(24.0);
+        let desc_w = (desc.chars().count() as f32) * 6.8 * scale + 16.0 * scale;
+        if x + key_w + desc_w > bar.max.x - 12.0 {
+            break;
+        }
+        let pill_h = (20.0 * scale).clamp(16.0, 24.0);
+        let pill = Rect::from_min_size(Pos2::new(x, cy - pill_h * 0.5), Vec2::new(key_w, pill_h));
         painter.rect(
             pill,
             0.0,
@@ -544,21 +536,18 @@ pub fn draw_footer_hints(painter: &egui::Painter, bar: Rect, hints: &[(&str, &st
             pill.center(),
             Align2::CENTER_CENTER,
             *key,
-            font_mono(10.5),
+            font_mono((10.5 * scale).clamp(9.0, 12.0)),
             TEXT_PRIMARY,
         );
-        x = pill.max.x + 8.0;
+        x = pill.max.x + 7.0 * scale;
         painter.text(
             Pos2::new(x, cy),
             Align2::LEFT_CENTER,
             *desc,
-            font_body(12.5),
+            font_body((12.5 * scale).clamp(10.5, 14.0)),
             TEXT_MUTED,
         );
-        x += (desc.chars().count() as f32) * 6.5 + 24.0;
-        if x > bar.max.x - 60.0 {
-            break;
-        }
+        x += desc_w;
     }
 }
 

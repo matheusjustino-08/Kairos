@@ -517,7 +517,11 @@ struct KairosApp {
 impl KairosApp {
     fn ui_focus_signature(&self) -> (u8, usize, usize) {
         match self.session.ui_flow.screen {
-            AppScreen::MainMenu => (1, self.session.ui_flow.main_cursor, 0),
+            AppScreen::MainMenu => (
+                1,
+                self.session.ui_flow.main_cursor,
+                (self.session.ui_flow.main_menu_view as usize) * 16 + self.session.ui_flow.sub_cursor,
+            ),
             AppScreen::CharacterSelect {
                 p1_idx,
                 p2_idx,

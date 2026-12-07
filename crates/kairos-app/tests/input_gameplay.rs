@@ -720,9 +720,19 @@ fn full_rc_v01_navigation_cpu_pause_settings_ko_rematch_flow() {
     )
     .expect("session init");
 
-    // 1. MainMenu (cursor 0 = Versus CPU) -> CharacterSelect
+    // 1. MainMenu (cursor 0 = Play) -> PlaySubmenu (cursor 0 = Versus CPU) -> CharacterSelect
     assert_eq!(session.ui_flow.screen, AppScreen::MainMenu);
     assert_eq!(session.ui_flow.main_cursor, 0);
+    session.ui_flow.apply_nav_actions(
+        &[NavAction::Confirm],
+        &session.pack,
+        "kuro",
+        "kaze",
+    );
+    assert_eq!(
+        session.ui_flow.main_menu_view,
+        kairos_app::ui_screens::MainMenuView::PlaySubmenu
+    );
     session.ui_flow.apply_nav_actions(
         &[NavAction::Confirm],
         &session.pack,

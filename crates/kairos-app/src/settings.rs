@@ -144,7 +144,7 @@ pub struct VideoSettings {
     pub fps_limit: FpsLimit,
     #[serde(default)]
     pub quality: GraphicsQuality,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub show_fps: bool,
 }
 
@@ -155,7 +155,7 @@ impl Default for VideoSettings {
             vsync: true,
             fps_limit: FpsLimit::Fps120,
             quality: GraphicsQuality::High,
-            show_fps: true,
+            show_fps: false,
         }
     }
 }
@@ -725,6 +725,7 @@ mod tests {
         let controls_path = dir.join("controls.toml");
 
         let mut settings = AppSettings::default();
+        assert!(!settings.video.show_fps);
         settings.video.window_mode = WindowMode::BorderlessFullscreen;
         settings.video.vsync = false;
         settings.video.fps_limit = FpsLimit::Fps144;
