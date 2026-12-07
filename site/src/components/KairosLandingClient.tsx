@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { siteConfig } from "@/lib/siteConfig";
+import { isExternalUrlConfigured, siteConfig } from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
 import { applyDesignTokenVars } from "@/lib/designTokens";
 import { getDictionary } from "@/locales";
@@ -60,6 +60,7 @@ export function KairosLandingClient({
   const [publicLobbies, setPublicLobbies] = useState<PublicLobbySummary[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [signalLoaded, setSignalLoaded] = useState<boolean>(false);
+  const [wakingServer, setWakingServer] = useState<boolean>(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -93,6 +94,10 @@ export function KairosLandingClient({
   useEffect(() => {
     let active = true;
     const base = siteConfig.signalingHttpUrl.replace(/\/+$/, "");
+    const wakeTimer = window.setTimeout(() => {
+      if (active) setWakingServer(true);
+    }, 3000);
+    fetch(`${base}/healthz`).catch(() => {});
     Promise.allSettled([
       fetch(`${base}/lobbies/public`).then((r) => (r.ok ? r.json() : [])),
       fetch(`${base}/leaderboard`).then((r) => (r.ok ? r.json() : [])),
@@ -107,10 +112,15 @@ export function KairosLandingClient({
         }
       })
       .finally(() => {
-        if (active) setSignalLoaded(true);
+        window.clearTimeout(wakeTimer);
+        if (active) {
+          setWakingServer(false);
+          setSignalLoaded(true);
+        }
       });
     return () => {
       active = false;
+      window.clearTimeout(wakeTimer);
     };
   }, []);
 
@@ -225,12 +235,14 @@ export function KairosLandingClient({
                     label={dict.nav.mods}
                     href={localizedRoute(locale, "/mods")}
                   />
-                  <ScrambleButton
-                    label={dict.nav.discord}
-                    href={siteConfig.discordUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  />
+                  {isExternalUrlConfigured(siteConfig.discordUrl) && (
+                    <ScrambleButton
+                      label={dict.nav.discord}
+                      href={siteConfig.discordUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    />
+                  )}
                   <ScrambleButton
                     label={dict.hero.ctaInfrastructure}
                     href={localizedRoute(locale, "/engine")}
@@ -583,7 +595,9 @@ export function KairosLandingClient({
                 {dict.onlineSection.liveLobbiesLabel}
               </div>
               {!signalLoaded ? (
-                <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.loadingSignal}</p>
+                <p className="font-mono text-xs text-[#8A919E]">
+                  {wakingServer ? dict.onlineSection.wakingServerNote : dict.onlineSection.loadingSignal}
+                </p>
               ) : publicLobbies.length === 0 ? (
                 <p className="font-mono text-xs text-[#8A919E]">{dict.onlineSection.noLobbies}</p>
               ) : (
@@ -653,28 +667,32 @@ export function KairosLandingClient({
           </div>
 
           <div className="grid gap-5 md:grid-cols-3">
-            {dict.supportSection.cards.map((card) => (
-              <article
-                key={card.code}
-                className="border border-[#242832] bg-[#111318] p-6 flex flex-col justify-between gap-5"
-              >
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
-                    {card.code}
+            {dict.supportSection.cards.map((card) => {
+              const rawUrl = siteConfig[card.hrefKey];
+              const configured = isExternalUrlConfigured(rawUrl);
+              return (
+                <article
+                  key={card.code}
+                  className="border border-[#242832] bg-[#111318] p-6 flex flex-col justify-between gap-5"
+                >
+                  <div>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                      {card.code}
+                    </div>
+                    <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                      {card.title}
+                    </h3>
+                    <p className="mt-2.5 text-sm leading-relaxed text-[#A8AFBC]">{card.body}</p>
                   </div>
-                  <h3 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
-                    {card.title}
-                  </h3>
-                  <p className="mt-2.5 text-sm leading-relaxed text-[#A8AFBC]">{card.body}</p>
-                </div>
-                <ScrambleButton
-                  label={card.cta}
-                  href={siteConfig[card.hrefKey]}
-                  target="_blank"
-                  rel="noreferrer"
-                />
-              </article>
-            ))}
+                  <ScrambleButton
+                    label={configured ? card.cta : dict.supportSection.unconfiguredCta}
+                    href={configured ? rawUrl : siteConfig.githubUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                </article>
+              );
+            })}
           </div>
 
           <p className="mt-6 border border-[#242832] bg-[#111318] px-4 py-3 font-mono text-[11px] text-[#8A919E]">

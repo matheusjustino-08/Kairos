@@ -181,6 +181,7 @@ export interface SiteDictionary {
     loadingSignal: string;
     noLobbies: string;
     noRanking: string;
+    wakingServerNote: string;
     joinDiscordCta: string;
   };
   supportSection: {
@@ -188,6 +189,7 @@ export interface SiteDictionary {
     heading: string;
     sub: string;
     transparencyNote: string;
+    unconfiguredCta: string;
     cards: {
       code: string;
       title: string;
@@ -230,12 +232,15 @@ export interface SiteDictionary {
     launcherBody: string;
     launcherCtaWin: string;
     launcherCtaLinux: string;
+    installerCtaWin: string;
     portableTitle: string;
     portableBody: string;
     portableCtaWin: string;
     portableCtaLinux: string;
     itchCta: string;
     releasesCta: string;
+    releasePendingNote: string;
+    releaseReadyNote: string;
     stepsTitle: string;
     steps: { num: string; title: string; body: string }[];
     specsTitle: string;
@@ -322,6 +327,7 @@ export interface SiteDictionary {
     submitModNotes: string;
     submitModConfirm: string;
     submitModSuccess: string;
+    openGithubIssueBtn: string;
     reportDmcaBtn: string;
     reportModalTitle: string;
     reportReasonLabel: string;

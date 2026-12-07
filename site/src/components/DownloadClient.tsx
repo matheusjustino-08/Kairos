@@ -1,12 +1,29 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { siteConfig } from "@/lib/siteConfig";
+import {
+  githubApiReleasesUrl,
+  isExternalUrlConfigured,
+  siteConfig,
+} from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
+
+interface GithubReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+}
+
+interface LiveReleaseState {
+  checked: boolean;
+  tag: string | null;
+  winZipUrl: string | null;
+  winInstallerUrl: string | null;
+  linuxTarUrl: string | null;
+}
 
 interface DownloadClientProps {
   initialLocale: SiteLocale;
@@ -19,6 +36,13 @@ export function DownloadClient({
 }: DownloadClientProps) {
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
   const [detectedOs, setDetectedOs] = useState<"windows" | "linux">("windows");
+  const [release, setRelease] = useState<LiveReleaseState>({
+    checked: false,
+    tag: null,
+    winZipUrl: null,
+    winInstallerUrl: null,
+    linuxTarUrl: null,
+  });
 
   useEffect(() => {
     const ua = navigator.userAgent.toLowerCase();
@@ -29,14 +53,67 @@ export function DownloadClient({
     }
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const signalBase = siteConfig.signalingHttpUrl.replace(/\/+$/, "");
+    if (signalBase) {
+      fetch(`${signalBase}/healthz`).catch(() => {});
+    }
+
+    fetch(githubApiReleasesUrl(), {
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.assets)) {
+          if (active) {
+            setRelease((prev) => ({ ...prev, checked: true }));
+          }
+          return;
+        }
+        const assets = data.assets as GithubReleaseAsset[];
+        const findAsset = (pred: (name: string) => boolean) =>
+          assets.find((a) => typeof a.name === "string" && pred(a.name.toLowerCase()))
+            ?.browser_download_url ?? null;
+
+        setRelease({
+          checked: true,
+          tag: typeof data.tag_name === "string" ? data.tag_name : null,
+          winZipUrl: findAsset((n) => n.endsWith(".zip") && n.includes("win")),
+          winInstallerUrl: findAsset(
+            (n) => n.endsWith(".exe") && (n.includes("setup") || n.includes("kairos"))
+          ),
+          linuxTarUrl: findAsset((n) => n.endsWith(".tar.gz") && n.includes("linux")),
+        });
+      })
+      .catch(() => {
+        if (active) setRelease((prev) => ({ ...prev, checked: true }));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const dl = dict.downloadPage;
   const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
 
+  const winDownloadHref = release.winZipUrl ?? siteConfig.releasesUrl;
+  const linuxDownloadHref = release.linuxTarUrl ?? siteConfig.releasesUrl;
   const launcherPrimaryHref =
-    detectedOs === "linux" ? siteConfig.linuxDownloadUrl : siteConfig.windowsDownloadUrl;
+    detectedOs === "linux"
+      ? linuxDownloadHref
+      : release.winInstallerUrl ?? winDownloadHref;
   const portablePrimaryHref =
-    detectedOs === "linux" ? siteConfig.linuxDownloadUrl : siteConfig.windowsDownloadUrl;
+    detectedOs === "linux" ? linuxDownloadHref : winDownloadHref;
+  const hasAnyLiveBinary = Boolean(
+    release.winZipUrl || release.winInstallerUrl || release.linuxTarUrl
+  );
+  const itchConfigured = isExternalUrlConfigured(siteConfig.itchUrl);
 
   return (
     <div className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
@@ -86,7 +163,21 @@ export function DownloadClient({
           </h1>
           <p className="mt-4 max-w-2xl text-sm sm:text-base text-[#8A919E]">{dl.sub}</p>
 
-          <div className="mt-10 grid gap-6 lg:grid-cols-12">
+          {release.checked && (
+            <div
+              className={`mt-5 border px-4 py-3 font-mono text-xs ${
+                hasAnyLiveBinary
+                  ? "border-[#18D26E]/60 bg-[#18D26E]/10 text-[#18D26E]"
+                  : "border-[#F59E0B]/50 bg-[#F59E0B]/10 text-[#F4F3EF]"
+              }`}
+            >
+              {hasAnyLiveBinary
+                ? `${dl.releaseReadyNote} ${release.tag ?? "v1.0.0"}`
+                : dl.releasePendingNote}
+            </div>
+          )}
+
+          <div className="mt-8 grid gap-6 lg:grid-cols-12">
             {/* Primary: KAIROS Launcher */}
             <div className="lg:col-span-7 border border-[#FF4F17] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
               <div>
@@ -112,14 +203,24 @@ export function DownloadClient({
                   className="kairos-wipe-btn kairos-chamfer border border-[#FF4F17] bg-[#FF4F17] px-6 py-3.5 font-mono text-xs font-bold uppercase tracking-[0.16em] text-[#090A0C] hover:text-[#090A0C]"
                   style={{ "--wipe-bg": "#F4F3EF" } as React.CSSProperties}
                 >
-                  {detectedOs === "linux" ? dl.launcherCtaLinux : dl.launcherCtaWin}
+                  {detectedOs === "linux"
+                    ? dl.launcherCtaLinux
+                    : release.winInstallerUrl
+                      ? dl.installerCtaWin
+                      : dl.launcherCtaWin}
                 </a>
+                {release.winInstallerUrl && release.winZipUrl && detectedOs === "windows" && (
+                  <a
+                    href={release.winZipUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="border border-[#242832] bg-[#111318] px-4 py-3.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17]"
+                  >
+                    {dl.portableCtaWin}
+                  </a>
+                )}
                 <a
-                  href={
-                    detectedOs === "linux"
-                      ? siteConfig.windowsDownloadUrl
-                      : siteConfig.linuxDownloadUrl
-                  }
+                  href={detectedOs === "linux" ? winDownloadHref : linuxDownloadHref}
                   target="_blank"
                   rel="noreferrer"
                   className="border border-[#242832] bg-[#111318] px-4 py-3.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17]"
@@ -129,11 +230,11 @@ export function DownloadClient({
               </div>
             </div>
 
-            {/* Secondary: Portable + itch.io */}
+            {/* Secondary: Portable + GitHub Releases */}
             <div className="lg:col-span-5 border border-[#242832] bg-[#090A0C] p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#8A919E]">
-                  GITHUB RELEASES + ITCH.IO MIRROR
+                  {itchConfigured ? "GITHUB RELEASES + ITCH.IO MIRROR" : "GITHUB RELEASES"}
                 </p>
                 <h2 className="mt-3 font-display text-2xl sm:text-3xl uppercase text-[#F4F3EF]">
                   {dl.portableTitle}
@@ -150,15 +251,17 @@ export function DownloadClient({
                 >
                   {detectedOs === "linux" ? dl.portableCtaLinux : dl.portableCtaWin}
                 </a>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <a
-                    href={siteConfig.itchUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="border border-[#242832] bg-[#111318] px-3 py-2.5 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:border-[#FF4F17] hover:text-[#F4F3EF]"
-                  >
-                    {dl.itchCta}
-                  </a>
+                <div className={itchConfigured ? "grid grid-cols-2 gap-2.5" : "grid grid-cols-1"}>
+                  {itchConfigured && (
+                    <a
+                      href={siteConfig.itchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="border border-[#242832] bg-[#111318] px-3 py-2.5 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:border-[#FF4F17] hover:text-[#F4F3EF]"
+                    >
+                      {dl.itchCta}
+                    </a>
+                  )}
                   <a
                     href={siteConfig.releasesUrl}
                     target="_blank"

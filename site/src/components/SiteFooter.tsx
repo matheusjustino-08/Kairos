@@ -1,6 +1,6 @@
 "use client";
 
-import { siteConfig } from "@/lib/siteConfig";
+import { isExternalUrlConfigured, siteConfig } from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
 import type { SiteDictionary, SiteLocale } from "@/locales/types";
 
@@ -77,16 +77,18 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
               {dict.footer.colCommunity}
             </p>
             <ul className="space-y-2 font-mono text-xs text-[#8A919E]">
-              <li>
-                <a
-                  href={siteConfig.discordUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-[#18D26E]"
-                >
-                  {dict.footer.linkDiscord}
-                </a>
-              </li>
+              {isExternalUrlConfigured(siteConfig.discordUrl) && (
+                <li>
+                  <a
+                    href={siteConfig.discordUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:text-[#18D26E]"
+                  >
+                    {dict.footer.linkDiscord}
+                  </a>
+                </li>
+              )}
               <li>
                 <a href={`${homeHref}#support`} className="hover:text-[#F4F3EF]">
                   {dict.footer.linkSupport}

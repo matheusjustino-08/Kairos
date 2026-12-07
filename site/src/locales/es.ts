@@ -297,6 +297,7 @@ export const es: SiteDictionary = {
     loadingSignal: "Consultando servidor kairos-signal...",
     noLobbies: "No hay salas públicas abiertas ahora — crea una desde el Launcher o el menú Online.",
     noRanking: "Sin partidas clasificatorias aún — completa un combate en línea para estrenar la tabla.",
+    wakingServerNote: "Despertando servidor en línea (~20s en plan gratuito)...",
     joinDiscordCta: "Unirse al Discord Oficial",
   },
   supportSection: {
@@ -305,6 +306,7 @@ export const es: SiteDictionary = {
     sub: "Financiamiento 100% transparente — el juego base, el SDK de mods y la infraestructura siguen siendo gratuitos.",
     transparencyNote:
       "Las aportaciones ayudan a cubrir servidores de señalización, distribución de paquetes, premios de torneos y nuevos kits CC0 sin ventajas jugables.",
+    unconfiguredCta: "Próximamente · Ver en GitHub",
     cards: [
       {
         code: "DISTRIBUCIÓN // ITCH.IO",
@@ -365,6 +367,7 @@ export const es: SiteDictionary = {
       "Incluye el motor 3D, los 4 luchadores base, instalador de mods en 1 clic, cuenta unificada y el Mod Studio visual.",
     launcherCtaWin: "Descargar KAIROS Launcher (Windows)",
     launcherCtaLinux: "Descargar KAIROS Launcher (Linux)",
+    installerCtaWin: "Instalador Windows (.exe)",
     portableTitle: "Paquete Portátil Independiente",
     portableBody:
       "Archivo comprimido con binarios y /mods/base/ listos. Extrae en cualquier carpeta y juega sin instalador.",
@@ -372,6 +375,9 @@ export const es: SiteDictionary = {
     portableCtaLinux: "Portátil .tar.gz (Linux)",
     itchCta: "Espejo en itch.io",
     releasesCta: "Ver Releases en GitHub",
+    releasePendingNote:
+      "Los binarios v1.0.0 aún no están adjuntos en GitHub Releases — los botones abren la página oficial de Releases de forma segura (sin 404).",
+    releaseReadyNote: "Lanzamiento oficial verificado en GitHub Releases:",
     stepsTitle: "GUÍA RÁPIDA DE 3 PASOS",
     steps: [
       {
@@ -560,7 +566,8 @@ export const es: SiteDictionary = {
     submitModNotes: "Notas de Versión y Dependencias",
     submitModConfirm: "Validar y Generar Envío",
     submitModSuccess:
-      "Envío validado y guardado localmente (configura NEXT_PUBLIC_MOD_SUBMIT_API o envía vía GitHub Issue).",
+      "Envío validado y guardado localmente (se abre una Issue prellenada en GitHub si NEXT_PUBLIC_MOD_SUBMIT_API no está configurada).",
+    openGithubIssueBtn: "Abrir Issue Prellenada en GitHub",
     reportDmcaBtn: "Reportar / DMCA",
     reportModalTitle: "REPORTAR MOD O AVISO DMCA",
     reportReasonLabel: "Motivo (Paquete dañado, script malicioso, derechos de autor / DMCA)",

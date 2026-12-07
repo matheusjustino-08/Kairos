@@ -27,3 +27,20 @@ export const siteConfig: SiteConfigData = {
   signalingHttpUrl:
     process.env.NEXT_PUBLIC_SIGNALING_HTTP_URL || rawConfig.signalingHttpUrl,
 };
+
+export function isExternalUrlConfigured(url: string | undefined | null): boolean {
+  const trimmed = (url || "").trim();
+  return /^https?:\/\/.+/i.test(trimmed);
+}
+
+export function githubApiReleasesUrl(): string {
+  const match = siteConfig.githubUrl
+    .trim()
+    .match(/^https?:\/\/github\.com\/([^/]+)\/([^/#?]+)/i);
+  if (match && match[1] && match[2]) {
+    const owner = match[1];
+    const repo = match[2].replace(/\.git$/i, "");
+    return `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
+  }
+  return "https://api.github.com/repos/matheusjustino-08/Kairos/releases/latest";
+}

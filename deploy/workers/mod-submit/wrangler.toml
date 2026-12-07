@@ -1,0 +1,7 @@
+name = "kairos-mod-submit"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "MODS_BUCKET"
+bucket_name = "kairos-mods"

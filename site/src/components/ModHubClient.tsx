@@ -47,11 +47,13 @@ export function ModHubClient({
   const [subUrl, setSubUrl] = useState("");
   const [subNotes, setSubNotes] = useState("");
   const [subStatus, setSubStatus] = useState<string | null>(null);
+  const [subIssueUrl, setSubIssueUrl] = useState<string | null>(null);
 
   const [reportTarget, setReportTarget] = useState<ModCatalogEntry | null>(null);
   const [reportReason, setReportReason] = useState("");
   const [reportEmail, setReportEmail] = useState("");
   const [reportStatus, setReportStatus] = useState<string | null>(null);
+  const [reportIssueUrl, setReportIssueUrl] = useState<string | null>(null);
 
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const hub = dict.modHub;
@@ -100,6 +102,12 @@ export function ModHubClient({
     }
   };
 
+  const buildGithubIssueUrl = (title: string, labels: string, body: string) => {
+    const base = siteConfig.issuesUrl.replace(/\/+$/, "");
+    const params = new URLSearchParams({ title, labels, body });
+    return `${base}/new?${params.toString()}`;
+  };
+
   const handleSubmitMod = async (e: React.FormEvent) => {
     e.preventDefault();
     const record: LocalSubmissionRecord = {
@@ -112,14 +120,32 @@ export function ModHubClient({
       notes: subNotes.trim(),
       createdAt: new Date().toISOString(),
     };
+    const issueUrl = buildGithubIssueUrl(
+      `[Mod Submission] ${record.name} v${record.version} (${record.category})`,
+      "mod-submission",
+      [
+        `### KAIROS Mod Hub Submission`,
+        `- **ID:** \`${record.id}\``,
+        `- **Name:** ${record.name}`,
+        `- **Category:** ${record.category}`,
+        `- **Version:** ${record.version}`,
+        `- **BLAKE3:** \`${record.blake3}\``,
+        `- **Download URL:** ${record.url}`,
+        ``,
+        `#### Notes / Dependencies`,
+        record.notes || "_None provided_",
+      ].join("\n")
+    );
+    setSubIssueUrl(issueUrl);
     try {
-      const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim();
+      const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim().replace(/\/+$/, "");
       if (api) {
-        await fetch(api, {
+        const res = await fetch(`${api}/submit`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(record),
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
       } else {
         const existing = JSON.parse(
           window.localStorage.getItem("kairos_mod_submissions_v1") || "[]"
@@ -128,16 +154,32 @@ export function ModHubClient({
           "kairos_mod_submissions_v1",
           JSON.stringify([record, ...existing].slice(0, 20))
         );
+        window.open(issueUrl, "_blank", "noopener,noreferrer");
       }
       setSubStatus(hub.submitModSuccess);
     } catch {
+      window.open(issueUrl, "_blank", "noopener,noreferrer");
       setSubStatus(hub.submitModSuccess);
     }
   };
 
-  const handleReportSubmit = (e: React.FormEvent) => {
+  const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reportTarget) return;
+    const issueUrl = buildGithubIssueUrl(
+      `[Mod Report / DMCA] ${reportTarget.id}`,
+      "mod-report",
+      [
+        `### KAIROS Mod Hub Report / DMCA`,
+        `- **Mod ID:** \`${reportTarget.id}\``,
+        `- **Author:** ${reportTarget.author}`,
+        `- **Contact:** ${reportEmail.trim()}`,
+        ``,
+        `#### Details`,
+        reportReason.trim(),
+      ].join("\n")
+    );
+    setReportIssueUrl(issueUrl);
     try {
       const existing = JSON.parse(
         window.localStorage.getItem("kairos_mod_reports_v1") || "[]"
@@ -156,6 +198,26 @@ export function ModHubClient({
       );
     } catch {
       // ignore storage errors
+    }
+    try {
+      const api = (process.env.NEXT_PUBLIC_MOD_SUBMIT_API || "").trim().replace(/\/+$/, "");
+      if (api) {
+        const res = await fetch(`${api}/report`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            modId: reportTarget.id,
+            reason: reportReason.trim(),
+            contact: reportEmail.trim(),
+            createdAt: new Date().toISOString(),
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      } else {
+        window.open(issueUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      window.open(issueUrl, "_blank", "noopener,noreferrer");
     }
     setReportStatus(hub.reportSuccess);
   };
@@ -504,8 +566,18 @@ export function ModHubClient({
                 />
               </div>
               {subStatus && (
-                <div className="border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
-                  {subStatus}
+                <div className="space-y-2 border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
+                  <p>{subStatus}</p>
+                  {subIssueUrl && (
+                    <a
+                      href={subIssueUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block border border-[#18D26E] px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#F4F3EF] hover:bg-[#18D26E] hover:text-[#090A0C]"
+                    >
+                      {hub.openGithubIssueBtn}
+                    </a>
+                  )}
                 </div>
               )}
               <button
@@ -561,8 +633,18 @@ export function ModHubClient({
                 />
               </div>
               {reportStatus && (
-                <div className="border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
-                  {reportStatus}
+                <div className="space-y-2 border border-[#18D26E] bg-[#18D26E]/10 px-3 py-2 font-mono text-[11px] text-[#18D26E]">
+                  <p>{reportStatus}</p>
+                  {reportIssueUrl && (
+                    <a
+                      href={reportIssueUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block border border-[#18D26E] px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-[#F4F3EF] hover:bg-[#18D26E] hover:text-[#090A0C]"
+                    >
+                      {hub.openGithubIssueBtn}
+                    </a>
+                  )}
                 </div>
               )}
               <button

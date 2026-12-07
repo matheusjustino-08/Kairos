@@ -297,6 +297,7 @@ export const ptBR: SiteDictionary = {
     loadingSignal: "Consultando servidor kairos-signal...",
     noLobbies: "Nenhuma sala pública aberta no momento — crie uma direto pelo Launcher ou menu Online.",
     noRanking: "Nenhuma partida ranqueada registrada ainda — jogue online para estrear o placar.",
+    wakingServerNote: "Acordando servidor online (~20s no plano gratuito)...",
     joinDiscordCta: "Entrar no Discord Oficial",
   },
   supportSection: {
@@ -305,6 +306,7 @@ export const ptBR: SiteDictionary = {
     sub: "Apoio 100% transparente — o jogo base, o SDK de mods e a infraestrutura continuam gratuitos e abertos à comunidade.",
     transparencyNote:
       "As doações ajudam a custear servidores de sinalização, pacotes de distribuição, premiações de torneios e novos kits CC0. Apoiadores nunca recebem vantagem competitiva.",
+    unconfiguredCta: "Em breve · Ver no GitHub",
     cards: [
       {
         code: "DISTRIBUIÇÃO // ITCH.IO",
@@ -365,6 +367,7 @@ export const ptBR: SiteDictionary = {
       "Inclui a engine 3D completa, os 4 lutadores base, instalador de mods em 1 clique, login unificado e o Mod Studio visual.",
     launcherCtaWin: "Baixar KAIROS Launcher (Windows)",
     launcherCtaLinux: "Baixar KAIROS Launcher (Linux)",
+    installerCtaWin: "Instalador Windows (.exe)",
     portableTitle: "Pacote Portátil Independente",
     portableBody:
       "Arquivo compacto com executáveis e /mods/base/ já prontos. Extraia em qualquer pasta e abra sem instalador.",
@@ -372,6 +375,9 @@ export const ptBR: SiteDictionary = {
     portableCtaLinux: "Portátil .tar.gz (Linux)",
     itchCta: "Baixar via itch.io",
     releasesCta: "Ver Releases no GitHub",
+    releasePendingNote:
+      "Os binários v1.0.0 ainda estão sendo publicados no GitHub Releases — os botões abrem a página oficial de Releases com segurança (sem erro 404).",
+    releaseReadyNote: "Release oficial detectada ao vivo no GitHub:",
     stepsTitle: "GUIA RÁPIDO EM 3 PASSOS",
     steps: [
       {
@@ -560,7 +566,8 @@ export const ptBR: SiteDictionary = {
     submitModNotes: "Notas de Versão & Dependências",
     submitModConfirm: "Validar & Gerar Submissão",
     submitModSuccess:
-      "Submissão validada e registrada localmente (configure NEXT_PUBLIC_MOD_SUBMIT_API ou envie via Issue no GitHub).",
+      "Submissão validada e registrada localmente (abrimos uma Issue pré-preenchida no GitHub caso NEXT_PUBLIC_MOD_SUBMIT_API não esteja configurada).",
+    openGithubIssueBtn: "Abrir Issue Pré-Preenchida no GitHub",
     reportDmcaBtn: "Reportar / DMCA",
     reportModalTitle: "REPORTAR MOD OU NOTIFICAÇÃO DMCA",
     reportReasonLabel: "Motivo (Pacote corrompido, código malicioso, direito autoral / DMCA)",

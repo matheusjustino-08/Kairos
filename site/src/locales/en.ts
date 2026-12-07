@@ -297,6 +297,7 @@ export const en: SiteDictionary = {
     loadingSignal: "Polling kairos-signal live endpoint...",
     noLobbies: "No active public rooms right now — host one directly from Launcher or Online menu.",
     noRanking: "No ranked matches recorded yet — complete an online match to claim #1.",
+    wakingServerNote: "Waking online server (~20s on free tier)...",
     joinDiscordCta: "Join Official Discord",
   },
   supportSection: {
@@ -305,6 +306,7 @@ export const en: SiteDictionary = {
     sub: "100% transparent community funding — core game, modding SDK, and signaling infrastructure remain free to play and self-host.",
     transparencyNote:
       "Contributions help cover release distribution, tournament prize pools, and zero-downtime signaling servers. Supporters never receive gameplay advantages.",
+    unconfiguredCta: "Coming Soon · View on GitHub",
     cards: [
       {
         code: "DISTRIBUITION // ITCH.IO",
@@ -365,6 +367,7 @@ export const en: SiteDictionary = {
       "Installs the 3D Arena engine, base 4-fighter roster, Mod Hub one-click installer, Unified Account sync, and Visual Mod Studio.",
     launcherCtaWin: "Download KAIROS Launcher (Windows)",
     launcherCtaLinux: "Download KAIROS Launcher (Linux)",
+    installerCtaWin: "Windows Installer (.exe)",
     portableTitle: "Portable Standalone Package",
     portableBody:
       "Self-contained archive with binaries and /mods/base/ pre-loaded. Extract anywhere and launch with zero system installer.",
@@ -372,6 +375,9 @@ export const en: SiteDictionary = {
     portableCtaLinux: "Portable .tar.gz (Linux)",
     itchCta: "Mirror on itch.io",
     releasesCta: "All GitHub Releases",
+    releasePendingNote:
+      "v1.0.0 binaries are not attached to GitHub Releases yet — buttons open the official Releases page (or follow DEPLOY_FREE_GUIDE.md / tools/publish_v1.ps1).",
+    releaseReadyNote: "Verified live release detected on GitHub Releases:",
     stepsTitle: "3-STEP QUICK START",
     steps: [
       {
@@ -560,7 +566,8 @@ export const en: SiteDictionary = {
     submitModNotes: "Changelog & Dependencies",
     submitModConfirm: "Validate & Generate Submission",
     submitModSuccess:
-      "Submission package validated cleanly and queued locally (configure NEXT_PUBLIC_MOD_SUBMIT_API or submit via GitHub Issue).",
+      "Submission package validated cleanly (saved locally & prepared as a pre-filled GitHub Issue unless NEXT_PUBLIC_MOD_SUBMIT_API is set).",
+    openGithubIssueBtn: "Open Pre-Filled GitHub Issue",
     reportDmcaBtn: "Report / DMCA",
     reportModalTitle: "REPORT MOD OR DMCA NOTICE",
     reportReasonLabel: "Reason (Broken pack, malicious script, copyright / DMCA)",
