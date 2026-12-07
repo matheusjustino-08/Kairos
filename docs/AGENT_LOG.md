@@ -731,3 +731,19 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Agora o usuário precisa apenas criar suas contas gratuitas, preencher os tokens desejados uma única vez em `.env.deploy.local` e rodar `tools/auto_deploy.ps1`. O único passo humano inevitável continua sendo a criação inicial do projeto no painel do Supabase/Render/Cloudflare e a autenticação única do `gh auth login`.
+
+---
+
+## [2026-12-06] — Atualização de `docs/PRODUCT_OVERVIEW.md` com Status Real ao Vivo
+
+### 1. O que foi feito
+
+- Atualizado [docs/PRODUCT_OVERVIEW.md](PRODUCT_OVERVIEW.md) refletindo o estado real verificado online (`GitHub Pages` HTTP `200`, `kairos-signal.onrender.com` com `/ping`, `/lobbies/public` e `/leaderboard` HTTP `200`, e Release `v1.0.0` no GitHub) além do novo fluxo de 1 comando via `tools/auto_deploy.ps1` e atualização recomendada para `v1.0.1` com `KAIROS-Setup-v1.0.exe`.
+
+### 2. Resultados medidos
+
+- Conferência ao vivo de URLs via `Invoke-WebRequest`: GitHub Pages `200`, Render `/ping` / `/lobbies/public` / `/leaderboard` `200`, Release `v1.0.0` com 4 assets publicados.
+
+### 3. Opinião técnica honesta
+
+- Documentação alinhada 1:1 com o estado publicado no ar e com os únicos passos restantes de ativação do usuário (`SUPABASE_*`, `RENDER_API_KEY` e `RELEASE_TAG=v1.0.1`).

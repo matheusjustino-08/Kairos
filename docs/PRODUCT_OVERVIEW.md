@@ -11,7 +11,7 @@ O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um *
 1. **Site Oficial & Hub de Mods ([`site/`](../site)):** vitrine comercial estática (Next.js) com apresentação dos lutadores, página `/download` (detecção Windows/Linux + guia + aviso SmartScreen), catálogo `/mods` (com versionamento, dependências e formulários de envio/DMCA), página técnica `/engine` e suporte trilingue (`pt-BR`, `en`, `es`).
 2. **Launcher Desktop & Mod Studio ([`launcher/`](../launcher)):** aplicativo em **Tauri v2** (TypeScript + backend Rust) que gerencia perfis de mods, calcula hashes **BLAKE3** ao vivo, oferece login unificado (ou Modo Convidado em 1 clique), abre o **Mod Studio visual** para criar/empacotar `.kpack` sem usar terminal e inicia o jogo com `--profile`, `--lang` e `--user`.
 3. **Jogo / Engine Desktop ([`crates/kairos-app`](../crates/kairos-app) + crates centrais):** o cliente 3D em Rust + `wgpu` + `egui` + `cpal` + `gilrs`. Roda a simulação física e de combate a **60 Hz exatos** sem números de ponto flutuante (`f32`/`f64`) na lógica de luta, carregando personagens, golpes, arenas e regras diretamente de `/mods/base/` e mods externos.
-4. **Servidor de Sinalização & Matchmaking ([`crates/kairos-signal`](../crates/kairos-signal)):** serviço leve (`axum` + WebSockets/HTTP) que aproxima jogadores P2P (salas por código de 6 letras), coordena **Salas Arcade (até 16 jogadores)**, pareia lutas no **Quick Play** por compatibilidade de hash BLAKE3 e mantém placar **ELO** e histórico recente em memória.
+4. **Servidor de Sinalização & Matchmaking ([`crates/kairos-signal`](../crates/kairos-signal)):** serviço leve (`axum` + WebSockets/HTTP) já publicado em produção (`kairos-signal.onrender.com`) que aproxima jogadores P2P (salas por código de 6 letras), coordena **Salas Arcade (até 16 jogadores)**, pareia lutas no **Quick Play** por hash BLAKE3, mede RTT real via `/ping` e persiste o placar **ELO** e histórico via Supabase REST (ou JSON local em `data/signal_state.json`).
 
 ---
 
@@ -52,31 +52,38 @@ Tudo abaixo está implementado no código, compilando sem warnings e coberto por
 
 ### Ferramentas de Criação, Distribuição & Rede
 - **Launcher Tauri v2 + `MOD STUDIO` Multi-Golpes:** indicador claro de modo Desktop Nativo vs Preview Web, editor visual de **múltiplos golpes**, flags (`launcher`, `ground_bounce`, `anti_air`, `guard_break`), **cadeias de cancelamento** (`triggers.toml`), áudio/VFX e botão **"Testar no Modo Treino"** (`--mod --mode training --fighter`).
-- **Instalador & Scripts `tools/`:** script Inno Setup [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) integrado ao CI para gerar `KAIROS-Setup-v1.0.exe`, além dos assistentes [`tools/setup_prod.ps1`](../tools/setup_prod.ps1), [`tools/doctor.ps1`](../tools/doctor.ps1) e [`tools/publish_v1.ps1`](../tools/publish_v1.ps1).
-- **Online P2P, Persistência Real & Site sem 404:** `kairos-signal` com persistência real de ELO/histórico (Supabase REST ou JSON local fallback), `/ping` para RTT real no navegador de salas, *warm-up* silencioso `/healthz`, `/download` dinâmico sem 404, Worker Cloudflare R2 (`deploy/workers/mod-submit/`) e abertura automática de GitHub Issue pré-preenchida no `/mods`.
+- **Instalador, Scripts `tools/` & Auto-Deploy:** script Inno Setup [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) integrado ao CI para gerar `KAIROS-Setup-v1.0.exe`, além do automatizador completo [`tools/auto_deploy.ps1`](../tools/auto_deploy.ps1) (+ [`deploy/deploy.env.example`](../deploy/deploy.env.example)), [`tools/setup_prod.ps1`](../tools/setup_prod.ps1), [`tools/doctor.ps1`](../tools/doctor.ps1) e [`tools/publish_v1.ps1`](../tools/publish_v1.ps1).
+- **Online P2P, Site no Ar & Persistência Real:** Site já publicado em `https://matheusjustino-08.github.io/Kairos/`, servidor `kairos-signal` no ar em `https://kairos-signal.onrender.com` (`/ping`, `/lobbies/public`, `/leaderboard` respondendo HTTP 200 com `autoDeploy: true`), persistência de ELO/histórico (Supabase REST ou JSON local fallback), `/download` dinâmico sem 404, Worker Cloudflare R2 (`deploy/workers/mod-submit/`) e GitHub Issue pré-preenchida no `/mods`.
 
 ---
 
-## 4. O Que NÃO Funciona Hoje (Bloqueios Externos e Limitações Reais)
+## 4. O Que Já Está no Ar vs. O Que Falta Ativar
 
-Esta lista separa com transparência o que depende de configuração/publicação externa do que é limitação atual do produto.
+Esta lista separa com transparência o que **já está publicado e funcionando online hoje** do que **ainda depende dos seus tokens/decisões** (quase 100% automatizável via `tools/auto_deploy.ps1`).
 
-### 4.1. Depende de Publicação ou Configuração Externa (Automatizado por `tools/setup_prod.ps1`)
+### 4.1. Infraestrutura Já Publicada Hoje (Verificada Online)
 
-1. **Publicação dos Binários & Instalador (`v1.0.0`):**
-   - O site (`/download`) já consulta a API do GitHub Releases para nunca exibir erro `404 Not Found` enquanto a tag `v*` não for publicada. Basta rodar `tools/publish_v1.ps1` quando quiser disparar o workflow [.github/workflows/release.yml](../.github/workflows/release.yml) (`.zip`, `.tar.gz` e `KAIROS-Setup-v1.0.exe`).
+- **Site Oficial (`GitHub Pages`):** no ar em <https://matheusjustino-08.github.io/Kairos/> (`HTTP 200`), atualizado automaticamente em cada push na `main` via [`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml).
+- **Servidor Online (`Render`):** `kairos-signal` no ar em <https://kairos-signal.onrender.com> com as rotas novas (`/ping`, `/lobbies/public`, `/leaderboard` respondendo `HTTP 200`) e `autoDeploy: true`. *(Observação: no plano gratuito hiberna após ~15 min sem tráfego; o site e a tela Online fazem warm-up automático em `/healthz`.)*
+- **Releases no GitHub (`v1.0.0`):** já existem 4 arquivos publicados na release `v1.0.0` (`kairos-v1.0-windows.zip` `25.27 MB`, `kairos-v1.0-linux.tar.gz` `27.59 MB`, `latest.json`, `SHA256SUMS.txt`), então `/download` já entrega download direto sem 404.
+
+### 4.2. Pendências de Configuração Externa (1 Comando em `tools/auto_deploy.ps1`)
+
+1. **Contas em Nuvem (Supabase Auth + Postgres ELO):**
+   - Ainda não está conectado ao projeto externo — hoje o jogo opera em **Modo Convidado Offline** e o Render grava ELO em JSON local efêmero.
+   - Para ativar automaticamente (o script puxa `anon`/`service_role`, roda `deploy/supabase/schema.sql`, injeta no Render e configura o GitHub Actions): preencha `SUPABASE_URL`, `SUPABASE_ACCESS_TOKEN` e `RENDER_API_KEY` em `.env.deploy.local` e execute `tools/auto_deploy.ps1`.
+2. **Atualização dos Binários (`v1.0.1` + Instalador `.exe`):**
+   - Os arquivos atualmente anexados à tag `v1.0.0` pertencem ao build anterior (sem Agarrão/EX/Super/Modos Solo e sem `KAIROS-Setup-v1.0.exe`). Basta definir `RELEASE_TAG=v1.0.1` em `.env.deploy.local` (ou rodar `tools/publish_v1.ps1 -Tag v1.0.1`) para publicar os novos binários e o instalador `.exe`.
    - Binários sem certificado pago (*EV Authenticode*) continuam exibindo o aviso padrão do Windows SmartScreen (*Mais informações -> Executar assim mesmo*).
-   - Links de **Discord**, **itch.io**, **Ko-fi** e **GitHub Sponsors** ficam ocultos/redirecionados ao GitHub quando vazios em `site/site.config.json` até serem configurados via `tools/setup_prod.ps1`.
-2. **Contas em Nuvem (Supabase Auth + Postgres ELO) & R2 Worker:**
-   - A persistência real no Postgres (`signal_leaderboard` / `signal_match_history`) e o login Google/Email ativam automaticamente assim que você criar o projeto Supabase, rodar `deploy/supabase/schema.sql` e preencher as variáveis via `tools/setup_prod.ps1`. Sem chaves, `kairos-signal` usa `data/signal_state.json` e o cliente usa Modo Convidado offline.
-   - O deploy opcional do Worker R2 (`deploy/workers/mod-submit/`) habilita upload pré-assinado; sem `NEXT_PUBLIC_MOD_SUBMIT_API`, os formulários do `/mods` já funcionam de verdade abrindo **GitHub Issue pré-preenchida**.
-3. **Servidor Online no Render & NAT Estrito:**
-   - `render.yaml` já usa `autoDeploy: true`, o site e o cliente disparam warm-up automático em `/healthz`, e jogadores atrás de CGNAT/NAT simétrico estrito podem configurar um servidor **TURN (`coturn`)** externo opcional.
+3. **Cloudflare R2/Worker & Links Opcionais:**
+   - **Mod Hub Web (`/mods`):** já funciona hoje abrindo **GitHub Issue pré-preenchida**; preencher `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` no `.env.deploy.local` cria o bucket R2 e publica o Worker `kairos-mod-submit` automaticamente.
+   - **Discord, itch.io, Ko-fi e GitHub Sponsors:** permanecem ocultos/redirecionados ao GitHub quando vazios; basta preencher no `.env.deploy.local` quando existirem.
+   - **NAT Estrito (opcional):** jogadores atrás de CGNAT/NAT simétrico estrito podem exigir servidor **TURN (`coturn`)** externo ([`deploy/coturn.conf.example`](../deploy/coturn.conf.example)).
 
-### 4.2. Pontos Restantes de Escopo / Hardware Real
+### 4.3. Pontos Restantes de Escopo / Hardware Real
 
-1. **Arte 3D Base & Áudio de Dublagem:** os 4 lutadores utilizam modelos CC0 da família *KayKit* (agora fortemente diferenciados por escala, proporção `width_scale`, acessórios rígidos e tint cosmético), sem história cinemática ou dublagem de voz, e as 3 arenas são procedurais.
-2. **Teste em Controle Físico:** a calibração ao vivo, deadzone configurável e *rumble* estão implementados e testados via código/interface, mas o *feeling* em controles físicos reais (Xbox, DualSense, Arcade Stick) e o instalador `.exe` final devem ser validados por um operador humano no hardware-alvo antes do anúncio público.
+1. **Arte 3D Base & Áudio de Dublagem:** os 4 lutadores utilizam modelos CC0 da família *KayKit* (diferenciados por escala, proporção `width_scale`, acessórios rígidos e tint cosmético), sem história cinemática ou dublagem de voz, e as 3 arenas são procedurais.
+2. **Teste em Controle Físico & Instalador Local:** a calibração ao vivo, deadzone configurável e *rumble* estão implementados e testados em software, mas o *feeling* em controles físicos reais (Xbox, DualSense, Arcade Stick) e o instalador `KAIROS-Setup-v1.0.exe` (gerado no CI `windows-latest`) devem ser validados por um operador humano antes do anúncio público.
 
 ---
 
@@ -85,12 +92,13 @@ Esta lista separa com transparência o que depende de configuração/publicaçã
 | Área | Status | O que precisa para liberar ao público |
 |---|---|---|
 | **Engine 60Hz, Combate, 4 Lutadores & 3 Arenas** | Pronto (local) | — |
-| **Tutorial 2min, Treino, Debug Pro (`F3`), Replays `.krep`** | Pronto (local) | — |
+| **Tutorial 2min, Treino, Arcade/Trials/Sobrevivência, Replays** | Pronto (local) | — |
 | **Launcher Tauri & `MOD STUDIO` Multi-Golpes** | Pronto (local) | Testar em hardware real de gamepad/vibração |
-| **Site Comercial & Mod Hub sem 404** | Pronto (estático) | Preencher URLs reais opcionalmente via `tools/setup_prod.ps1` |
-| **Online P2P, RTT Real, Supabase ELO & Quick Play** | Pronto no código | Rodar `tools/setup_prod.ps1` (chaves Supabase) + TURN opcional |
-| **Instalador `.exe`, `.zip` & Auto-Updater** | Workflow pronto | Rodar `tools/publish_v1.ps1` para publicar a tag `v1.0.0` |
-| **Upload R2 / Fallback GitHub Issue (`/mods`)** | Pronto (Issue ativo) | Deploy opcional do Worker `deploy/workers/mod-submit/` para R2 |
+| **Site Comercial (`GitHub Pages`)** | **No ar (`HTTP 200`)** | Links opcionais de Discord/itch/apoio em `.env.deploy.local` |
+| **Servidor Online (`kairos-signal` no Render)** | **No ar (`HTTP 200`)** | Ligar Supabase (`tools/auto_deploy.ps1`) + TURN opcional |
+| **Releases (`/download`)** | **No ar (`v1.0.0`)** | Publicar `v1.0.1` (`RELEASE_TAG=v1.0.1`) para incluir Prompt 19 + `.exe` |
+| **Login Email/Google & Postgres ELO** | Pendente | Preencher `SUPABASE_URL` + `SUPABASE_ACCESS_TOKEN` + `RENDER_API_KEY` no `auto_deploy.ps1` |
+| **Upload R2 / Fallback GitHub Issue (`/mods`)** | Pronto (Issue ativo) | Opcional: preencher `CLOUDFLARE_*` no `auto_deploy.ps1` para R2 |
 
 ---
 
