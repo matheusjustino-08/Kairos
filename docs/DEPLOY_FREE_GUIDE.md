@@ -58,11 +58,12 @@ O binário `kairos-signal` coordena matchcodes WebRTC P2P (`ws://<host>/ws/<SALA
 
 ### Opção A — Render.com (Free Web Service via Blueprint)
 1. Crie uma conta gratuita em `render.com`.
-2. Abra o link direto de 1 clique [`https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos`](https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos) (ou clique em **New -> Blueprint** e conecte este repositório); o Render lerá automaticamente [render.yaml](../render.yaml) na raiz + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
-3. Use a URL `wss://<seu-servico>.onrender.com` no menu Online (F4) e no `KairosClient` (instância pública padrão já embutida em produção: `wss://kairos-signal.onrender.com`, healthcheck em `https://kairos-signal.onrender.com/healthz`).
-> Nota: O plano gratuito do Render hiberna após ~15 min sem tráfego e leva ~20–40s para acordar na primeira conexão (`/healthz`).
->
-> **Prompt 17:** o mesmo serviço `kairos-signal` agora também expõe **Partida Rápida (Quick Play)**, **lista de salas públicas** e **ranking ELO / histórico**. Depois de cada push com mudanças em `crates/kairos-signal/`, clique em **Manual sync** no Blueprint do Render para publicar as novas rotas. No site, `NEXT_PUBLIC_SIGNALING_HTTP_URL` (ou `signalingHttpUrl` em `site/site.config.json`) aponta para a URL HTTP do serviço.
+2. Abra o link direto de 1 clique [`https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos`](https://dashboard.render.com/blueprint/new?repo=https://github.com/matheusjustino-08/Kairos) (ou clique em **New -> Blueprint** e conecte este repositório); o Render lerá automaticamente [render.yaml](../render.yaml) (`autoDeploy: true`) + [deploy/signal/Dockerfile](../deploy/signal/Dockerfile).
+3. **Persistência real de ELO & Histórico (`kairos-signal`):**
+   - No painel de **Environment Variables** do serviço no Render, defina `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`.
+   - Com essas chaves, `crates/kairos-signal/src/store.rs` grava e lê automaticamente `signal_leaderboard` e `signal_match_history` no Supabase Postgres; sem elas, faz fallback atômico local para `data/signal_state.json`.
+4. Use a URL `wss://<seu-servico>.onrender.com` no menu Online (F4) e no `KairosClient` (padrão em produção: `wss://kairos-signal.onrender.com`, healthcheck em `/healthz` e medição real de RTT via `/ping`).
+> Nota: O plano gratuito do Render hiberna após ~15 min sem tráfego e leva ~20–40s para acordar. Tanto o **Site** quanto a tela Online (`F4`) do jogo agora disparam um *warm-up ping* silencioso em `/healthz` e exibem aviso de aquecimento se passar de 3s.
 
 ### Opção B — Fly.io (Scale-to-Zero com wake-up em segundos)
 1. Instale `flyctl` e execute `fly auth login`.
@@ -81,18 +82,21 @@ O binário `kairos-signal` coordena matchcodes WebRTC P2P (`ws://<host>/ws/<SALA
 
 ---
 
-## 4. Releases Portáteis & Auto-Updater (`GitHub Releases` via Tag `v*`)
+## 4. Releases Portáteis, Instalador `.exe` & Auto-Updater (`GitHub Releases` via Tag `v*`)
 
-O workflow [.github/workflows/release.yml](../.github/workflows/release.yml) gera os pacotes portáteis de **Windows** (`.zip`), **Linux** (`.tar.gz`), checksums `SHA256SUMS.txt` e o manifesto `latest.json` lido pelo Launcher Tauri.
+O workflow [.github/workflows/release.yml](../.github/workflows/release.yml) gera os pacotes portáteis de **Windows** (`.zip`), o **Instalador tradicional Windows** (`KAIROS-Setup-v1.0.exe` via [tools/installer/kairos_setup.iss](../tools/installer/kairos_setup.iss)), o pacote **Linux** (`.tar.gz`), checksums `SHA256SUMS.txt` e o manifesto `latest.json` lido pelo Launcher Tauri. Enquanto nenhuma release existir no GitHub, a página `/download` redireciona com segurança para `/releases` sem erro 404.
 
-1. Garanta que tudo está testado e commitado na branch `main`.
-2. Crie e envie a tag de lançamento:
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+1. Execute o assistente interativo para preencher Supabase/R2/Render/links sem vazar segredos:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools/setup_prod.ps1
+   powershell -ExecutionPolicy Bypass -File tools/doctor.ps1
    ```
+2. Para publicar a tag `v1.0.0` (apenas quando desejar disparar os builds públicos):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools/publish_v1.ps1
+   ```
+   *(No Linux/macOS use `./tools/setup_prod.sh`, `./tools/doctor.sh` e `./tools/publish_v1.sh`.)*
 3. Em poucos minutos, o GitHub Actions publicará os artefatos oficiais na aba **Releases** sem custo algum.
-4. No Launcher (`launcher/`), configure o endpoint de atualização apontando para `https://github.com/<usuario>/<repo>/releases/latest/download/latest.json`.
 
 ---
 
@@ -122,5 +126,5 @@ Os links da comunidade são configuráveis sem tocar no código:
 - **Site:** `NEXT_PUBLIC_KAIROS_DISCORD_URL`, `NEXT_PUBLIC_KAIROS_ITCH_URL`, `NEXT_PUBLIC_KAIROS_KOFI_URL`, `NEXT_PUBLIC_KAIROS_SPONSORS_URL` (ou os campos equivalentes em [site/site.config.json](../site/site.config.json)).
 - **Launcher:** constante `DISCORD_URL` em [launcher/src/api.ts](../launcher/src/api.ts).
 - **Jogo:** link do Discord exibido no Menu Principal e no lobby Online. A variável de ambiente `KAIROS_DISCORD_URL` tem prioridade; sem ela, vale `links.discord_url` de `design/tokens.json` (lido por `crates/kairos-app/src/ui_theme.rs`).
-- **Envio de mods pelo Hub (`/mods`):** defina `NEXT_PUBLIC_MOD_SUBMIT_API` com o endpoint que recebe o formulário. Sem ele, o formulário valida e orienta o envio via Issue no GitHub.
-- **itch.io (canal secundário):** crie a página do jogo, envie os mesmos `kairos-v1.0-windows.zip` / `kairos-v1.0-linux.tar.gz` gerados pelo workflow de Release (seção 4) e configure `NEXT_PUBLIC_KAIROS_ITCH_URL` para o botão aparecer em `/download`.
+- **Envio de mods pelo Hub (`/mods`):** implementamos um template leve de **Cloudflare Worker R$ 0** em [deploy/workers/mod-submit/](../deploy/workers/mod-submit/README.md) (`wrangler deploy`) que valida `mod_id` / BLAKE3 e gera upload pré-assinado para o **Cloudflare R2** + registro DMCA (`POST /submit` e `POST /report`). Sem definir `NEXT_PUBLIC_MOD_SUBMIT_API`, os botões abrem automaticamente **GitHub Issue pré-preenchida** com o payload validado.
+- **Ocultação automática de links não configurados:** campos vazios (`""`) em `site/site.config.json` (como Discord/itch.io/Ko-fi/Sponsors) são ocultados ou redirecionados com segurança para o GitHub até serem preenchidos pelo `tools/setup_prod.ps1`.

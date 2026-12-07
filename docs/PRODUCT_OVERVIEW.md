@@ -41,22 +41,19 @@ Para permitir mods livres sem quebrar partidas online, a engine divide tudo em d
 Tudo abaixo está implementado no código, compilando sem warnings e coberto por testes automatizados:
 
 ### Combate 3D, Elenco & Conteúdo Base (`mods/base/`)
-- **Sistema de combate 60 Hz (`I48F16`):** movimentação livre 360°, combos de 3 hits com magnetismo/*lunge*, Defesa com janela de 5 frames para **Perfect Parry**, esquiva **Snap-Step** (máximo 1 *air-dash* por pulo), quebra de guarda + postura (*stagger*), especial assinatura, **Kairós Cancel** universal e sistema anti-combo infinito (*hitstun decay*, *gravity scaling*, *proration* e *knockdown* forçado).
-- **4 lutadores jogáveis:** **Kuro** (Versátil/Projétil), **Kaze** (Rushdown ágil), **Tetsuo** (Grappler pesado de curto alcance e alta postura) e **Vex** (Zoner/Aéreo de controle de espaço).
-- **3 arenas e 4 presets de regras:** **Octagon Dojo** (padrão), **Sky Platform** (compacta) e **Grand Hall** (ampla), selecionáveis na tela de personagens junto dos presets **Padrão (MD3)**, **1-Hit KO**, **Baixa Gravidade**, **Kairós Infinito** e `rules.toml` de mods.
+- **Sistema de combate 60 Hz (`I48F16`):** movimentação livre 360°, combos encadeados com magnetismo/*lunge*, **Agarrão** direcional (`G` / `LMB+RMB`, com *Wall-Splat* na borda), **Throw Tech** (janela determinística de 7 frames), **Command Grab** não-techável (`titan_suplex` do Tetsuo), **Launchers**, **Antiaéreos** e **Ground Bounce** (máx. 1/combo), **Prioridade + Trade simultâneo**, Defesa com janela de 5f para **Perfect Parry**, esquiva **Snap-Step**, economia completa da **Barra Kairós** (`25%` Especial EX, `50%` *Kairós Cancel* e `100%` Super Ataque com *Super Flash* de 14f e zoom dinâmico) e sistema anti-combo infinito.
+- **4 lutadores jogáveis e visualmente diferenciados:** **Kuro** (`Knight.glb`, 1.78m, escudo + espada), **Kaze** (`Rogue_Hooded.glb`, 1.66m/0.90x, adagas duplas e capuz carmesim), **Tetsuo** (`Barbarian.glb`, 1.96m/1.24x largura, machado 2M + tint ferro/vermelho) e **Vex** (`Mage.glb`, 1.72m/0.88x largura, cajado 2M + grimório + tint ciano místico).
+- **3 arenas e 4 presets de regras:** **Octagon Dojo**, **Sky Platform** e **Grand Hall**, além de presets (`Padrão`, `1-Hit KO`, `Baixa Gravidade`, `Kairós Infinito`) e `rules.toml`.
 
 ### Modos de Jogo & Experiência do Jogador
-- **Single-player & Sofá:** **Versus CPU** (`Fácil`, `Normal`, `Difícil`), **CPU vs CPU (Modo Assistir)** com câmeras `1/2/3`, **Torneio Eliminatório** de 4 ou 8 lutadores (misturando humanos e CPUs) e **Local Versus** para 2 jogadores.
-- **Tutorial Interativo de 2 Minutos:** 5 lições práticas no Menu Principal que avançam automaticamente conforme o jogador executa combo `LMB`, defesa/*Perfect Parry* `RMB`, *Snap-Step* `Shift`, Quebra de Guarda `F` + Especial `E` e *Kairós Cancel* `Q`.
-- **Replay Theater (`.krep` v2 / `KRP2`):** grava partidas automaticamente em `replays/`, lista lutas com vencedor e arena, permite pausar, avançar/voltar `-1f`/`+1f`, trocar velocidade (`0.25x`–`2.00x`), pular entre rounds, alternar câmeras, ativar overlays de debug por cima do replay e assumir o controle (**Takeover**) de P1 ou P2 a qualquer instante.
-- **Controles & Qualidade de Vida:** Teclado + Mouse totalmente remapeáveis, suporte a **Gamepad** (menus pelo D-Pad/analógico, combate, remapeamento nas Configurações e toggle de vibração/*rumble*), áudio híbrido `.ogg`/`.wav` com fallback procedural, tradução completa (`pt-BR`, `en`, `es`) alternável por `F12` e captura automática de falhas em `logs/crash.log` (como já validado na prática).
+- **Solo, Treino & Sofá:** **Versus CPU** com **7 perfis de IA adaptativa** (lê repetição nos últimos 6 golpes para punir spam), **Arcade** (escada de 4 lutas por lutador), **Combo Trials** (4 desafios por lutador com checklist ao vivo), **Sobrevivência** (+25% HP e recorde salvo), **Treino (`F2`)** com gravação/loop do Dummy (`F10`/`F11`, até 300f/5s), **CPU vs CPU**, **Torneio 4/8** e **Local Versus**.
+- **Tutorial Interativo de 2 Minutos & Replay Theater (`F11`):** 5 lições práticas auto-avançáveis e replays `.krep` (`KRP2`) com pausa/step `-1f`/`+1f`, velocidade, salto por round, overlays de debug e **Takeover** ao vivo.
+- **Controles, Gamepad ao Vivo & Qualidade de Vida:** Mouse/Teclado + Gamepad com tela de **Calibração ao Vivo** (deadzone configurável 5–35%, radar/eixos em tempo real, botões ativos e botão *Testar Vibração*), áudio híbrido `.ogg`/`.wav`, tradução completa (`pt-BR`, `en`, `es` com `F12`) e `logs/crash.log`.
 
-### Ferramentas de Criação, Debug Pro & Rede Local
-- **Suíte Debug Pro (`F3`) & Modo Treino (`F2`):** toggles individuais de **Hurtboxes** (ciano), **Hitboxes** (vermelho), **Pushboxes** (amarelo), **Projéteis** e **Vetor de Velocidade/Direção**; barra de *frame data* em tempo real de 60 frames; fita lateral com os últimos 15 inputs; métricas de Dano/Proração/Decay; **Frame-Step** (`F5` congela, `F6` avança 1 frame, `F7` câmera lenta) e **Save/Load State** instantâneo (`F8`/`F9`).
-- **Editor In-Game (`F1`):** edição ao vivo de golpes, stats e shaders/pós-processamento com *hot-reload*.
-- **Launcher + `MOD STUDIO` Visual (Tauri nativo):** perfis de modpack, hash BLAKE3 ao vivo, Modo Convidado com repasse `--user`, criação guiada de mods de **Lutador**, **Arena** ou **Regras (`rules.toml`)** com pré-escuta de áudio e botão que valida e exporta `.kpack` pronto.
-- **CLI SDK:** `import-fighter` (pipeline com Blender headless para `.fbx`/`.glb`) e `validate-mod` (verificação estrutural, limite de 30k triângulos e BLAKE3).
-- **Online P2P & Matchmaking em Rede:** WebRTC P2P com Rollback (`GGRS`), trava anti-cheat visual online (bloqueia `F1`/`F2`/`F3` durante partidas), salas de 6 caracteres, Arcade Lobbies até 16 jogadores com modo Espectador, **Partida Rápida (Quick Play)** por hash BLAKE3, lista pública de salas, tratamento de W.O. em desconexões, cálculo de ELO e confirmação de ping alto (`> 140 ms`).
+### Ferramentas de Criação, Distribuição & Rede
+- **Launcher Tauri v2 + `MOD STUDIO` Multi-Golpes:** indicador claro de modo Desktop Nativo vs Preview Web, editor visual de **múltiplos golpes**, flags (`launcher`, `ground_bounce`, `anti_air`, `guard_break`), **cadeias de cancelamento** (`triggers.toml`), áudio/VFX e botão **"Testar no Modo Treino"** (`--mod --mode training --fighter`).
+- **Instalador & Scripts `tools/`:** script Inno Setup [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) integrado ao CI para gerar `KAIROS-Setup-v1.0.exe`, além dos assistentes [`tools/setup_prod.ps1`](../tools/setup_prod.ps1), [`tools/doctor.ps1`](../tools/doctor.ps1) e [`tools/publish_v1.ps1`](../tools/publish_v1.ps1).
+- **Online P2P, Persistência Real & Site sem 404:** `kairos-signal` com persistência real de ELO/histórico (Supabase REST ou JSON local fallback), `/ping` para RTT real no navegador de salas, *warm-up* silencioso `/healthz`, `/download` dinâmico sem 404, Worker Cloudflare R2 (`deploy/workers/mod-submit/`) e abertura automática de GitHub Issue pré-preenchida no `/mods`.
 
 ---
 
@@ -64,30 +61,22 @@ Tudo abaixo está implementado no código, compilando sem warnings e coberto por
 
 Esta lista separa com transparência o que depende de configuração/publicação externa do que é limitação atual do produto.
 
-### 4.1. Depende de Publicação ou Configuração Externa
+### 4.1. Depende de Publicação ou Configuração Externa (Automatizado por `tools/setup_prod.ps1`)
 
-1. **Download do `.zip`/`.tar.gz` no Site retorna `Not Found`:**
-   - Os scripts de empacotamento ([`tools/package_release.ps1`](../tools/package_release.ps1) / `.sh`) e o GitHub Actions ([`release.yml`](../.github/workflows/release.yml)) estão implementados, **mas o download público só passa a existir depois que uma tag `v*` concluir com sucesso no GitHub Actions** anexando `kairos-v1.0-windows.zip` e `kairos-v1.0-linux.tar.gz` à aba Releases.
-   - Não há assinatura digital (*Code Signing* pago) para Windows: ao baixar no navegador/PC de terceiros, o **Windows SmartScreen** exibirá aviso de editor desconhecido.
-   - Os links padrão de **Discord**, **itch.io**, **Ko-fi** e **GitHub Sponsors** em [`site/site.config.json`](../site/site.config.json) são endereços-modelo até que as contas/páginas oficiais reais sejam criadas e configuradas.
-2. **Contas em Nuvem (Email/Senha e Google OAuth) & Persistência de ELO:**
-   - As telas e o SQL ([`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql)) estão prontos, **mas o login real na nuvem e o botão Google não autenticam** enquanto você não criar o projeto no Supabase, executar o script SQL, configurar o OAuth no Google Cloud Console e definir `NEXT_PUBLIC_SUPABASE_*` / `VITE_SUPABASE_*` no build. Sem isso, Site e Launcher operam em **Modo Convidado Offline**.
-   - O **ranking ELO e o histórico de partidas** do `kairos-signal` vivem hoje apenas na **memória RAM** do servidor — se o container reiniciar, o placar zera; ainda não há ponte automática gravando no Postgres do Supabase.
-3. **Servidor Online em Produção (`kairos-signal.onrender.com`) & NAT Estrito:**
-   - O serviço no Render precisa de **Manual sync** para receber as novas rotas do Prompt 17 (`/lobbies/public`, `/quickplay/*`, `/leaderboard`, `/history`).
-   - No plano gratuito do Render, o servidor hiberna após ~15 minutos sem tráfego e leva ~20–40s para responder na primeira conexão.
-   - Jogadores atrás de NAT simétrico estrito (ex.: certos roteadores corporativos ou CGNAT 4G) podem falhar no P2P direto enquanto você não subir um servidor **TURN (`coturn`)** externo (template em [`deploy/coturn.conf.example`](../deploy/coturn.conf.example)).
-4. **Envio de Mods e Reportar/DMCA pelo Site (`/mods`):**
-   - O site é 100% estático (HTML/JS no GitHub Pages). Sem configurar `NEXT_PUBLIC_MOD_SUBMIT_API` e um bucket **Cloudflare R2**, os formulários do `/mods` apenas validam o preenchimento localmente no navegador — **eles não fazem upload real de arquivos `.kpack`** sozinhos (a publicação real hoje usa `deploy/r2/publish_mod.ps1` ou GitHub).
+1. **Publicação dos Binários & Instalador (`v1.0.0`):**
+   - O site (`/download`) já consulta a API do GitHub Releases para nunca exibir erro `404 Not Found` enquanto a tag `v*` não for publicada. Basta rodar `tools/publish_v1.ps1` quando quiser disparar o workflow [.github/workflows/release.yml](../.github/workflows/release.yml) (`.zip`, `.tar.gz` e `KAIROS-Setup-v1.0.exe`).
+   - Binários sem certificado pago (*EV Authenticode*) continuam exibindo o aviso padrão do Windows SmartScreen (*Mais informações -> Executar assim mesmo*).
+   - Links de **Discord**, **itch.io**, **Ko-fi** e **GitHub Sponsors** ficam ocultos/redirecionados ao GitHub quando vazios em `site/site.config.json` até serem configurados via `tools/setup_prod.ps1`.
+2. **Contas em Nuvem (Supabase Auth + Postgres ELO) & R2 Worker:**
+   - A persistência real no Postgres (`signal_leaderboard` / `signal_match_history`) e o login Google/Email ativam automaticamente assim que você criar o projeto Supabase, rodar `deploy/supabase/schema.sql` e preencher as variáveis via `tools/setup_prod.ps1`. Sem chaves, `kairos-signal` usa `data/signal_state.json` e o cliente usa Modo Convidado offline.
+   - O deploy opcional do Worker R2 (`deploy/workers/mod-submit/`) habilita upload pré-assinado; sem `NEXT_PUBLIC_MOD_SUBMIT_API`, os formulários do `/mods` já funcionam de verdade abrindo **GitHub Issue pré-preenchida**.
+3. **Servidor Online no Render & NAT Estrito:**
+   - `render.yaml` já usa `autoDeploy: true`, o site e o cliente disparam warm-up automático em `/healthz`, e jogadores atrás de CGNAT/NAT simétrico estrito podem configurar um servidor **TURN (`coturn`)** externo opcional.
 
-### 4.2. Limitações Atuais de Produto / Código
+### 4.2. Pontos Restantes de Escopo / Hardware Real
 
-1. **Arte 3D e Cenários:** **Tetsuo** e **Vex** reutilizam malhas CC0 da família *KayKit* (a diferenciação está em stats, alcance, velocidade e golpes, não em modelos 3D inéditos). Não há sistema de história, dublagem ou expressões faciais, e as 3 arenas são geradas proceduralmente por geometria/shader.
-2. **Alcance do `MOD STUDIO` no Launcher:**
-   - Quando aberto apenas no navegador via `npm run dev`, o Launcher exibe uma simulação/preview — para ler discos, validar e gravar `exports/<id>.kpack` reais é obrigatório rodar o **binário nativo Tauri**.
-   - O criador visual gera o pacote base completo (lutador com golpe inicial `jab`, arena ou `rules.toml`), mas kits com vários golpes encadeados, combos em árvore e lógica customizada `.wat`/`.wasm` ainda exigem edição nos arquivos `.toml` ou no Editor In-Game `F1`.
-3. **Gamepad & Vibração em Hardware Real:** os eventos, remapeamento e *rumble* passam nos testes automatizados em software, mas **ainda não foram calibrados em controles físicos reais** (Xbox, DualSense, Arcade Stick).
-4. **Instalador & Medição de Ping:** não existe instalador tradicional (`setup.exe` / `.msi`), apenas distribuição em pasta portátil (`.zip` / `.tar.gz`); na lista pública de salas online, o ping mostrado inicialmente é uma estimativa reportada pelo host, não um teste de latência medido antes de conectar.
+1. **Arte 3D Base & Áudio de Dublagem:** os 4 lutadores utilizam modelos CC0 da família *KayKit* (agora fortemente diferenciados por escala, proporção `width_scale`, acessórios rígidos e tint cosmético), sem história cinemática ou dublagem de voz, e as 3 arenas são procedurais.
+2. **Teste em Controle Físico:** a calibração ao vivo, deadzone configurável e *rumble* estão implementados e testados via código/interface, mas o *feeling* em controles físicos reais (Xbox, DualSense, Arcade Stick) e o instalador `.exe` final devem ser validados por um operador humano no hardware-alvo antes do anúncio público.
 
 ---
 
@@ -97,12 +86,11 @@ Esta lista separa com transparência o que depende de configuração/publicaçã
 |---|---|---|
 | **Engine 60Hz, Combate, 4 Lutadores & 3 Arenas** | Pronto (local) | — |
 | **Tutorial 2min, Treino, Debug Pro (`F3`), Replays `.krep`** | Pronto (local) | — |
-| **Launcher Desktop Tauri & `MOD STUDIO` (`.kpack`)** | Pronto (local) | Testar em hardware real de gamepad/vibração |
-| **Site Comercial (`/`, `/download`, `/mods`, `/engine`)** | Pronto (estático) | Ajustar URLs reais de Discord/itch.io/Apoio em `site.config.json` |
-| **Online P2P, Quick Play, Salas Públicas & ELO** | Pronto no código | Clicar **Manual sync** no Render (`kairos-signal`) + TURN opcional |
-| **Download `.zip` / Auto-Updater no Site** | Pendente | Publicar tag `v*` com workflow `.github/workflows/release.yml` verde |
-| **Login Email/Google & Ranking Persistente** | Pendente | Criar Supabase + rodar `deploy/supabase/schema.sql` + integrar ELO ao DB |
-| **Upload de Mods pela Web (`/mods`)** | Pendente | Configurar Cloudflare R2 + endpoint `NEXT_PUBLIC_MOD_SUBMIT_API` |
+| **Launcher Tauri & `MOD STUDIO` Multi-Golpes** | Pronto (local) | Testar em hardware real de gamepad/vibração |
+| **Site Comercial & Mod Hub sem 404** | Pronto (estático) | Preencher URLs reais opcionalmente via `tools/setup_prod.ps1` |
+| **Online P2P, RTT Real, Supabase ELO & Quick Play** | Pronto no código | Rodar `tools/setup_prod.ps1` (chaves Supabase) + TURN opcional |
+| **Instalador `.exe`, `.zip` & Auto-Updater** | Workflow pronto | Rodar `tools/publish_v1.ps1` para publicar a tag `v1.0.0` |
+| **Upload R2 / Fallback GitHub Issue (`/mods`)** | Pronto (Issue ativo) | Deploy opcional do Worker `deploy/workers/mod-submit/` para R2 |
 
 ---
 

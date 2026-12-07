@@ -35,13 +35,14 @@
 
 Four balanced archetypes and three arenas ship in [`mods/base/`](mods/base) using real CC0 3D humanoid models & 24 mapped animations ([`mods/base/CREDITS.md`](mods/base/CREDITS.md)) alongside [`mods/template/`](mods/template):
 
-- **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Armored tactical fighter (`Knight.glb`) with ranged kinetic blasts (`energy_blast`), solid guard integrity, and clean dash-cancels.
-- **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Dual-knife close-range specialist (`Rogue_Hooded.glb`) built around 5-frame starters, high-momentum dash chains, dive kicks, and upward combo launchers.
-- **Tetsuo** (`grappler`) — Heavy close-range bruiser with high HP and posture, slow but devastating short-range strikes.
-- **Vex** (`zoner` / aerial) — Space-control specialist with superior air mobility.
+- **Kuro** (`all_rounder`, `#00D4AA`) — *The Kinetic Sentinel*: Armored tactical fighter (`Knight.glb`, 1.78m, 1.00x width) with ranged kinetic blasts, launchers, and clean dash-cancels.
+- **Kaze** (`rushdown`, `#E63946`) — *The Crimson Gale*: Dual-knife close-range specialist (`Rogue_Hooded.glb`, 1.66m, 0.90x agile silhouette) built around fast starters, dive kicks, air launchers, and dash chains.
+- **Tetsuo** (`grappler`, `#D97706`) — *The Iron Titan*: Towering heavy bruiser (`Barbarian.glb`, 1.96m, 1.24x wide silhouette + 2H Axe) with un-techable **Command Grab (`titan_suplex`)**, armor EX, and ground bounce finishers.
+- **Vex** (`zoner`, `#00F0FF`) — *The Void Weaver*: Space-control mage (`Mage.glb`, 1.72m, 0.88x silhouette + 2H Staff & Spellbook) with aerial barrages, double EX projectiles, and singularity beams.
 - **Arenas:** Octagon Dojo, Sky Platform, and Grand Hall (selectable on the character screen), plus Arena Mods and custom `rules.toml` presets (**1-Hit KO**, **Low Gravity**, **Infinite Kairos**).
-- **New in Prompt 17:** 2-minute interactive **Tutorial** (5 auto-advancing lessons), **Replay Theater** (`.krep` KRP2 auto-saved to `replays/`, pause/step/speed, round jump, debug overlays), Gamepad remap + rumble toggle, `logs/crash.log` crash reporting, Launcher **Mod Studio**, and `--user <name>` passed from the Launcher account/guest.
-- **Modes & Match Loop:** **Versus CPU** (`Easy` / `Normal` / `Hard` deterministic AI + `RANDOM` pick), **Watch Mode (`CPU vs CPU`)** with Broadcast/Shoulder camera switching (`1`/`2`/`3`), **Tournament Mode (`4` or `8` fighters)** single-elimination brackets mixing Human & CPU slots, **Local Versus** Best-of-3, **Training Mode** (auto-regen, save/load states, 5-slot dummy, live Frame Data), **Online P2P & 16p Arcade** (`F4`), and **Replays** (`F3`).
+- **Complete Combat & Economy (Prompt 19):** Throws + 7-frame **Throw Tech** (`G` / `LMB+RMB`), directional back-throw **Wall-Splat**, **Command Grabs**, **Launchers**, **Anti-Airs**, **Ground Bounce** (capped 1/combo), deterministic hit priority (`Super > Heavy/EX > Medium > Light`) with simultaneous **Trade**, plus the 3-tier **Kairós Meter Economy** (`25%` EX Special `Shift+E`/`E+F`, `50%` Kairós Cancel `Q`, `100%` Super Attack `E+Q` with 14f Super Flash & dynamic zoom).
+- **Solo Modes, Adaptive AI & Tools:** 7-profile **Adaptive CPU AI** (tracks last 6 player attacks to counter-spam), **Arcade Ladder** (4 escalating stages), **Combo Trials** (4 live trials per fighter = 16 total), **Survival** (+25% HP carry + saved best streak), **Training Mode** (`F10`/`F11` 300-frame / 5s dummy record & loop playback), **Gamepad Live Calibration** (stick radar, deadzone slider, Test Rumble), **Multi-Move Launcher Mod Studio** (`Test in Training Mode` via `--mod <dir> --mode training --fighter <id>`), and **Inno Setup Windows Installer (`KAIROS-Setup-v1.0.exe`)**.
+- **Modes & Match Loop:** **Versus CPU**, **Arcade**, **Combo Trials**, **Survival**, **Watch Mode (`CPU vs CPU`)**, **Tournament Mode (`4` or `8` fighters)**, **Local Versus**, **Training Mode**, **Online P2P & 16p Arcade** (`F4`, with Supabase/JSON ELO persistence & measured RTT ping), and **Replay Theater** (`F11`).
 - **Official Mod Examples Included (`mods/` & `.kpack` downloads):** [`mods/template/`](mods/template), [`mods/examples/soundtrack_example/`](mods/examples/soundtrack_example), and [`mods/examples/vfx_sfx_example/`](mods/examples/vfx_sfx_example) — also available as packed `.kpack` files in `site/public/downloads/examples/`.
 - **Zero-Cost (`R$ 0`) Deploy & Launch Playbook:** Step-by-step hosting automation for GitHub Pages / Cloudflare R2 / Render / Fly.io / GitHub Releases in [`docs/DEPLOY_FREE_GUIDE.md`](docs/DEPLOY_FREE_GUIDE.md) and [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md).
 - **Product Overview & Readiness Matrix (PT-BR):** High-level architecture, end-to-end flow, working features, and pending external activations/limitations in [`docs/PRODUCT_OVERVIEW.md`](docs/PRODUCT_OVERVIEW.md).
@@ -59,9 +60,10 @@ Four balanced archetypes and three arenas ship in [`mods/base/`](mods/base) usin
 | Snap-Step Dash (Max 1 Air-Dash/Jump) | `Left Shift` | L1 / LB |
 | Jump | `Space` | South / Face Down |
 | Heavy / Guard Break | `F` | Triggers / North |
-| Signature Special | `E` | East / Face Right |
-| Kairós Cancel (Offense / Guard Push / Step) | `Q` | L2 / LT |
-| Toggle Soft Lock-On / 360° Free Camera | `Tab` (or `MMB`) | — |
+| Special / EX Special (25%) | `E` / `Shift+E` (or `E+F`) | East / Face Right |
+| Throw / Throw Tech (7f) | `G` / `LMB+RMB` | L3 / Left Stick Click |
+| Kairós Cancel (50%) / Super (100%) | `Q` / `E+Q` | L2 / LT |
+| Toggle Soft Lock-On / 360° Free Camera | `Tab` (or `MMB`) | R3 / Right Stick Click |
 | Spectator Camera (`1` P1 / `2` P2 / `3` Broadcast) | `1` / `2` / `3` / `Esc` | — |
 | Pause / Menus | `Esc` | Start |
 
@@ -79,8 +81,14 @@ Technical overlays (local / offline): `F1` Editor, `F2` Training, `F3` Debug Pro
 # Run full workspace test suite (unit + GGRS rollback + wasmi rollback + WebRTC loopback E2E)
 cargo test -j 2 --workspace
 
-# Launch KAIROS GUI client
+# Launch KAIROS GUI client (or jump straight into Training Mode with a custom mod)
 cargo run -j 2 -p kairos-app
+cargo run -j 2 -p kairos-app -- --mod mods/studio_fighter --mode training --fighter studio_fighter
+
+# Interactive production config, health audit, and v1.0 release helper
+powershell -ExecutionPolicy Bypass -File tools/setup_prod.ps1
+powershell -ExecutionPolicy Bypass -File tools/doctor.ps1
+powershell -ExecutionPolicy Bypass -File tools/publish_v1.ps1
 
 # Run 1,200-frame headless determinism fuzz check (PT-BR / EN / ES)
 cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lang pt-BR

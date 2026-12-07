@@ -658,3 +658,51 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Ter em um único arquivo a fronteira exata entre **o que roda 100% hoje** e **o que ainda depende de ativações externas** (Release `v*`, **Manual sync** no Render, Supabase/OAuth, R2 e hardware físico de gamepad) facilita testes, priorização e alinhamento antes da publicação aberta.
+
+---
+
+## [2026-12-06] — Prompt 19: Fechamento Definitivo do Combate, Economia EX/Super, IA Adaptativa, Modos Solo, Produção Blindada & Scripts `tools/`
+
+### 1. O que foi feito
+
+- **Checkpoint 1 — Agarrão, Throw Tech & Command Grab (`kairos-sim`, `kairos-app`, `mods/base/`):**
+  - Agarrão direcional (`G` / `LMB+RMB`, startup `6f`) ignorando guarda comum (`RMB`), arremessando para frente ou para trás conforme `WASD` (com *Wall-Splat* na borda), janela determinística de **Throw Tech (`7f`)** com `SimEvent::ThrowTech`, e **Command Grab (`titan_suplex`)** do Tetsuo imune a Throw Tech comum.
+- **Checkpoint 2 — Launchers, Antiaéreos, Ground Bounce & Priority/Trade (`kairos-sim`, `mods/base/`):**
+  - Suporte em `moves/*.toml` para `launcher`, `anti_air` e `ground_bounce` com limite rígido de **1 Ground Bounce por combo** (`ground_bounce_used_in_combo`), resolução determinística de prioridade simultânea (`Super > Pesado/EX > Médio > Leve`) gerando `SimEvent::Trade` em empate, e golpes exclusivos nos 4 lutadores base.
+- **Checkpoint 3 — Economia Completa da Barra Kairós (`kairos-sim`, `kairos-render`, `kairos-app`):**
+  - Retenção de `25%` entre rounds e 3 patamares exatos de gasto: **`25%` Especial EX** (`Shift+E`/`E+F`), **`50%` Kairós Cancel** (`Q`) e **`100%` Super Ataque** (`E+Q`) com *Super Flash* de `14f`, zoom dinâmico da câmera e evento `SimEvent::SuperFlash` no VFX/SFX.
+- **Checkpoint 4 — IA Adaptativa, Record/Playback & Modos Solo (`kairos-sim`, `kairos-app`, `locales/`):**
+  - 7 perfis selecionáveis em `CpuProfile` (`Balanced`, `Aggressive`, `Defensive`, `Technical`, `Grappler`, `Zoner`, `Unpredictable`) com histórico de 6 ataques e contra-adaptação ao atingir spam.
+  - Treino (`F2`) com gravação/loop do Dummy (`F10`/`F11`) de até `300` frames (`5s`) usando máscara segura de bits.
+  - Modos Solo completos: **Arcade** (escada de 4 estágios por personagem), **Combo Trials** (4 desafios por lutador = 16 no total com checklist via `SimEvent`) e **Sobrevivência** (`+25%` HP entre lutas e recorde salvo em `settings.toml`).
+- **Checkpoint 5 — Persistência Real, RTT Ping, Worker R2 & Site sem 404 (`kairos-signal`, `kairos-app`, `site/`, `deploy/`):**
+  - Novo módulo [crates/kairos-signal/src/store.rs](../crates/kairos-signal/src/store.rs) persistindo `signal_leaderboard` e `signal_match_history` via Supabase PostgREST (`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, schema adicionado em [deploy/supabase/schema.sql](../deploy/supabase/schema.sql)) com fallback atômico em `data/signal_state.json`.
+  - Endpoint `GET /ping` + `Ping`/`Pong` no WebSocket em `kairos-signal`; medição real de `measured_rtt_ms` e banner de aquecimento `/healthz` (`> 3s` no plano Render) em [crates/kairos-app/src/net_ui.rs](../crates/kairos-app/src/net_ui.rs) e no site; `autoDeploy: true` em [render.yaml](../render.yaml) e [deploy/signal/render.yaml](../deploy/signal/render.yaml).
+  - Template de **Cloudflare Worker** em [deploy/workers/mod-submit/](../deploy/workers/mod-submit/README.md) (`POST /submit`, `POST /report` para R2), fallback para **GitHub Issue pré-preenchida** em [site/src/components/ModHubClient.tsx](../site/src/components/ModHubClient.tsx), resolução dinâmica via API do GitHub Releases + fallback seguro em [site/src/components/DownloadClient.tsx](../site/src/components/DownloadClient.tsx), e ocultação/redirecionamento seguro de links vazios em [site/site.config.json](../site/site.config.json).
+- **Checkpoint 6 — Visual 3D, Calibração de Gamepad, Mod Studio Multi-Golpes & Instalador (`kairos-mod`, `kairos-render`, `kairos-app`, `launcher/`, `tools/installer/`, `.github/workflows/release.yml`):**
+  - Campos cosméticos opcionais `width_scale`, `palette_tint` e `palette_tint_strength` em [crates/kairos-mod/src/anim_map.rs](../crates/kairos-mod/src/anim_map.rs) aplicados em [crates/kairos-render/src/skinned.rs](../crates/kairos-render/src/skinned.rs), diferenciando claramente **Kuro** (`1.78m`, `1.00x`), **Kaze** (`1.66m`, `0.90x`), **Tetsuo** (`1.96m`, `1.24x`, `2H_Axe`) e **Vex** (`1.72m`, `0.88x`, `2H_Staff` + `Spellbook_open`).
+  - `gamepad_deadzone` configurável, leitor ao vivo (`GamepadLiveSnapshot`) e botão `Test Rumble` em Configurações -> Controles ([crates/kairos-app/src/ui_screens.rs](../crates/kairos-app/src/ui_screens.rs)), além das flags CLI `--mod`, `--mode` e `--fighter` em [crates/kairos-app/src/main.rs](../crates/kairos-app/src/main.rs).
+  - `MOD STUDIO` evoluído em [launcher/src/main.ts](../launcher/src/main.ts) e [launcher/src-tauri/src/lib.rs](../launcher/src-tauri/src/lib.rs) para criar/editar/remover **múltiplos golpes**, cadeias de cancelamento em `triggers.toml`, flags de combate (`launcher`, `ground_bounce`, `anti_air`, `guard_break`), badge nativo Tauri vs preview navegador e botão **Testar no Modo Treino**.
+  - Script Inno Setup em [tools/installer/kairos_setup.iss](../tools/installer/kairos_setup.iss) conectado ao [.github/workflows/release.yml](../.github/workflows/release.yml) para empacotar `KAIROS-Setup-v1.0.exe`.
+- **Checkpoints 7 & 8 — Scripts `tools/`, Hash `mods/base` & Documentação:**
+  - Criados [tools/setup_prod.ps1](../tools/setup_prod.ps1) / `.sh`, [tools/doctor.ps1](../tools/doctor.ps1) / `.sh` e [tools/publish_v1.ps1](../tools/publish_v1.ps1) / `.sh`, atualizado `.gitignore` e sincronizado `site/public/mods-index.json` para `v1.2.0`.
+
+### 2. Resultados medidos
+
+- **Portão 1 — `cargo test -j 2 --workspace`:** saída `0`, **zero warnings**, **152 testes passaram, 0 falharam, 0 ignorados** (`kairos-app` 36 lib + 20 integração, `kairos-math` 9, `kairos-mod` 23 lib + 2 bin, `kairos-net` 10 lib + 3 loopback, `kairos-render` 14, `kairos-signal` 5, `kairos-sim` 30).
+- **Portão 2 — Determinismo Headless 1.200 frames (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --hash-only`, 2x):**
+  - `RUN1 == RUN2 == b0d1910df0dc061d9f5f16844beafeabe3aa9ea34e8903a74a6c1d75ab207e5b` (`DETERMINISM_MATCH=OK`).
+- **Portão 3 — Auditoria estática:** `0` usos de `f32`/`f64`/`std::time`/`HashMap`/`HashSet` no código de `kairos-math` e `kairos-sim` (apenas os 2 comentários de regra `//!` no topo dos `lib.rs`); `0` ocorrências de termo proibido em arquivos-fonte fora de `docs/AGENT_LOG.md`.
+- **Portão 4 — Site (`npm --prefix site run typecheck && npm --prefix site run build`):** saída `0`, **34/34 rotas estáticas** geradas em `site/out/`.
+- **Portão 5 — Launcher & Doctor:** `npm --prefix launcher run build` OK (`400ms`), `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml` OK (`3/3` testes, `0` warnings) e `powershell -ExecutionPolicy Bypass -File tools/doctor.ps1` OK (`10 PASS | 7 WARN | 0 FAIL`, sem falhas críticas).
+- **Digest `mods/base` (`cargo run -j 2 -p kairos-mod --bin validate-mod -- mods/base --json`):**
+  - `logic_blake3`: `80b69e90f0ce5b2dfef26b4f6e0518a2fdff18c168f84a51bb6c3334874b5fe0` (`62` arquivos lógicos, `49` cosméticos, `6952` triângulos máx., `valid: true`).
+
+### 3. Opinião técnica honesta
+
+- **Estado real do produto:** O núcleo 60Hz, o ecossistema de mods (`import-fighter`, `validate-mod`, `MOD STUDIO` multi-golpes), os modos solo/treino/replay e as proteções web de produção estão sólidos e cobertos por 155 testes Rust + builds Next.js/Vite verdes.
+- **Gargalos e pontos que ainda exigem validação humana / infraestrutura externa:**
+  1. `tools/doctor.ps1` confirmou ao vivo `Signal/healthz` HTTP `200`, mas `/ping` retornou `404` porque a instância atual no Render ainda precisa receber o push desta branch `main` (e as variáveis `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` para sair do fallback JSON local).
+  2. Uma tag `v1.0.0` anterior já existe no GitHub Releases (`GitHubReleases: Latest tag v1.0.0`); ao rodar o `tools/publish_v1.ps1` após configurar seus segredos, recomenda-se usar `-Tag v1.0.1` (ou recriar a tag `v1.0.0`) para disparar o `.github/workflows/release.yml` atualizado com o `KAIROS-Setup-v1.0.exe`.
+  3. A compilação real do `KAIROS-Setup-v1.0.exe` (`ISCC.exe` ausente nesta máquina local, testada via CI `windows-latest`) e o teste tátil de calibração/*rumble* em gamepads físicos (Xbox/DualSense) ainda devem ser conferidos antes da divulgação ampla.
+  4. Como dívida técnica limpa futura: o fallback de `launcher/src/api.ts` fora do Tauri ainda mostra um hash estático ilustrativo no Preview Web (`5b72079c...`), e `store.rs` do `kairos-signal` realiza upsert simples por linha sem pooling async — suficiente para dezenas de salas simultâneas no free tier, mas recomendável trocar para cliente `reqwest`/`sqlx` assíncrono caso o volume diário escale.

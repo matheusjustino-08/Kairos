@@ -2,7 +2,7 @@
 
 ## 3 Camadas de Modding
 1. **Camada 1 — Dados & Editor In-Game (TOML):** Resolve 85% dos casos para Arena Fighter 3D competitivo: status de movimentação livre 360°, gravidade e *air drift*, *stamina* de *dash* e substituição, *guard gauge*, *frame data*, cancelamentos de *dash*, janelas de *tracking*, cápsulas 3D de hitbox/hurtbox, projéteis 3D padrão e layout de arena.
-2. **Camada 2 — Gatilhos Declarativos (`triggers.toml`) & VFS em Camadas:** Mapeamento declarativo de botões (`Light`, `Projectile`, `GuardBreak`) e contextos (`Ground`, `Air`, `Dash`, `Combo`, `Any`) por prioridade, além de patching granular TOML sem duplicar lutadores.
+2. **Camada 2 — Gatilhos Declarativos (`triggers.toml`) & VFS em Camadas:** Mapeamento declarativo de botões (`Light`, `Projectile`, `GuardBreak`, `Throw`, `ExSpecial`, `Super`) e contextos (`Ground`, `Air`, `Dash`, `Combo`, `Any`) por prioridade, além de patching granular TOML sem duplicar lutadores.
 3. **Camada 3 — WebAssembly (`wasmi`):** *Total conversions*, mecânicas complexas e IA customizada.
    - **Stateless:** Lê/escreve apenas no slice `custom_data: [u8; 4096]` do `GameState` via memória linear (offset `0`), com host functions em ponto fixo `I48F16` (`i64` bits).
    - **Fuel Metering:** Teto rígido de instruções por hook (`DEFAULT_FUEL_PER_HOOK = 50_000`) para impedir travamentos (DoS), abortando loops infinitos sem *panic* na engine.
@@ -27,13 +27,13 @@ mods/<id_do_mod>/
 ├── fighters/<fighter_id>/        # Layout multi-lutador (ou raiz para mods single-fighter como /mods/template/)
 │   ├── stats.toml                # Vida, stamina, guard gauge, corrida 360°, pulo, gravidade, dash, esquiva, cápsulas
 │   ├── profile.toml              # Opcional: archetype, accent_color, portrait, ratings (1..=5) — somente UI
-│   ├── anim_map.toml             # Opcional: aliases, target_height_m, facing_offset_deg, attachments — cosmético
+│   ├── anim_map.toml             # Opcional: aliases, target_height, width_scale, palette_tint, palette_tint_strength, yaw_offset_deg, attachments — cosmético
 │   ├── sfx.toml / vfx.toml       # Opcional por lutador: sobrescreve global via effective_{sfx,vfx}_for()
 │   ├── locales/*.toml            # Opcional por lutador: [fighter] (name, title, bio) + [moves.<id>]
 │   ├── triggers.toml             # Tabela declarativa de gatilhos (button, context, move_id, from_move, priority)
 │   ├── model.glb                 # Malha 3D, esqueleto, texturas PBR, animações
 │   ├── baked_motion.bin          # Gerado pelo Asset Baker: Root Motion em ponto fixo I48F16 (60Hz)
-│   └── moves/*.toml              # Frame data, kind (Melee|Projectile), air_ok, tracking_frames, cápsulas 3D, projétil
+│   └── moves/*.toml              # Frame data, kind (Melee|Projectile|Throw|CommandGrab), launcher/anti_air/ground_bounce, kairos_cost/super_flash_frames, armor_hits/wall_bounce/dual_projectile, cápsulas 3D
 └── scripts/*.wasm | *.wat        # Opcional: hooks stateless (on_tick, on_move_start, on_hit)
 ```
 
