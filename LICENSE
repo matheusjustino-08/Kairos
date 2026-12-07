@@ -1,0 +1,37 @@
+# KAIROS Licensing Notice
+
+Copyright (c) 2026 KAIROS Contributors
+
+## 1. Core Engine, Launcher, Website & Signaling Server
+
+Unless explicitly noted otherwise inside a subdirectory, the Rust workspace crates
+(`crates/kairos-*`), the desktop launcher (`launcher/`), the signaling backend
+(`kairos-signal`), and the web frontend (`site/`) are licensed under the:
+
+**PolyForm Noncommercial License 1.0.0** (`LicenseRef-PolyForm-Noncommercial-1.0.0`)
+Full canonical text: https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Under PolyForm Noncommercial 1.0.0, you are permitted to use, copy, modify,
+redistribute, compile, and self-host the software strictly for noncommercial
+purposes, provided original copyright and license notices remain intact. Any
+commercial distribution or paid hosting of the core engine requires a separate
+commercial grant from the project maintainers.
+
+## 2. Modding SDK, Documentation & Starter Templates (MIT / CC0 1.0)
+
+To ensure creators have zero friction when authoring, packaging, and sharing
+mods, fighters, stages, audio, or rulesets for KAIROS:
+
+- Starter fighter/arena/rules templates (`mods/template/`, `site/public/downloads/examples/`)
+- Modding format specifications and documentation (`docs/MODDING_SPEC.md`, `docs/book/`)
+
+are dual-licensed under the **MIT License** (https://opensource.org/license/mit)
+and **Creative Commons CC0 1.0 Universal** (https://creativecommons.org/publicdomain/zero/1.0/).
+You retain full ownership of original mods you create with these templates.
+
+## 3. Base Game Content (`/mods/base/`)
+
+Original KAIROS gameplay definitions, move tables, and sound synthesis code in
+`mods/base/` are provided for noncommercial play and derivative modding within
+KAIROS (`CC BY-NC-SA 4.0`). Third-party 3D rigs, music, and fonts remain under
+their respective permissive licenses listed in `THIRD_PARTY_LICENSES.md`.

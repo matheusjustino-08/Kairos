@@ -143,5 +143,21 @@ Os links da comunidade são configuráveis sem tocar no código:
 - **Site:** `NEXT_PUBLIC_KAIROS_DISCORD_URL`, `NEXT_PUBLIC_KAIROS_ITCH_URL`, `NEXT_PUBLIC_KAIROS_KOFI_URL`, `NEXT_PUBLIC_KAIROS_SPONSORS_URL` (ou os campos equivalentes em [site/site.config.json](../site/site.config.json)).
 - **Launcher:** constante `DISCORD_URL` em [launcher/src/api.ts](../launcher/src/api.ts).
 - **Jogo:** link do Discord exibido no Menu Principal e no lobby Online. A variável de ambiente `KAIROS_DISCORD_URL` tem prioridade; sem ela, vale `links.discord_url` de `design/tokens.json` (lido por `crates/kairos-app/src/ui_theme.rs`).
-- **Envio de mods pelo Hub (`/mods`):** implementamos um template leve de **Cloudflare Worker R$ 0** em [deploy/workers/mod-submit/](../deploy/workers/mod-submit/README.md) (`wrangler deploy`) que valida `mod_id` / BLAKE3 e gera upload pré-assinado para o **Cloudflare R2** + registro DMCA (`POST /submit` e `POST /report`). Sem definir `NEXT_PUBLIC_MOD_SUBMIT_API`, os botões abrem automaticamente **GitHub Issue pré-preenchida** com o payload validado.
+- **Envio de mods pelo Hub (`/mods`):** o site envia `.kpack`/`.zip` diretamente para o bucket `kairos-mods` no **Supabase Storage (`1 GB` grátis, sem cartão)** e grava na fila `mod_submissions` / `mod_reports`, mantendo fallback via **GitHub Issue pré-preenchida** (e suporte opcional ao Worker Cloudflare em `deploy/workers/mod-submit/`).
 - **Ocultação automática de links não configurados:** campos vazios (`""`) em `site/site.config.json` (como Discord/itch.io/Ko-fi/Sponsors) são ocultados ou redirecionados com segurança para o GitHub até serem preenchidos pelo `tools/setup_prod.ps1`.
+
+---
+
+## 7. Domínio / URL Limpa Gratuita (Sem `/Kairos` no Caminho)
+
+O site (`site/`) usa `NEXT_PUBLIC_BASE_PATH` dinâmico (`""` por padrão na raiz e `"/Kairos"` apenas no subdiretório padrão do GitHub Pages). Para ter uma URL limpa em 3 passos sem quebrar o repositório:
+
+### Opção A — Vercel (`kairosgame.vercel.app`) ou Cloudflare Pages (`kairosgame.pages.dev`)
+1. Conecte o repositório `matheusjustino-08/Kairos` no dashboard da **Vercel** (Root Directory: `site`, `vercel.json` já incluso) ou **Cloudflare Pages** (Build command: `npm --prefix site ci && npm --prefix site run build`, Output: `site/out`).
+2. Defina as mesmas variáveis públicas (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SIGNALING_HTTP_URL`) com `NEXT_PUBLIC_BASE_PATH=""` e `NEXT_PUBLIC_SITE_URL="https://kairosgame.vercel.app"`.
+3. Publique — todas as rotas (`/`, `/mods`, `/feedback`, `/profile`, `/legal`, `/download`, `/engine`) passam a responder na raiz limpa, mantendo o espelho do GitHub Pages intacto.
+
+### Opção B — Domínio Próprio ou `kairos.is-a.dev` no GitHub Pages (`CNAME`)
+1. Registre o subdomínio gratuito no projeto `is-a.dev` apontando `CNAME` para `matheusjustino-08.github.io`.
+2. Crie a variável **`SITE_CUSTOM_DOMAIN`** (ex.: `kairos.is-a.dev`) em **GitHub → Settings → Secrets and variables → Actions → Variables**.
+3. O workflow [`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) detectará `SITE_CUSTOM_DOMAIN` automaticamente, compilará com `NEXT_PUBLIC_BASE_PATH=""` e gravará `site/out/CNAME` antes de publicar no GitHub Pages.
