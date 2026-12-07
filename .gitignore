@@ -20,3 +20,6 @@
 /exports/
 /logs/
 /crates/*/target/
+/.env.production.local
+/data/
+/release-assets/
