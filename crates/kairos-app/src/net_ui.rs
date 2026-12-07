@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kairos_mod::download_and_install_mod;
@@ -23,6 +24,14 @@ pub struct MissingModsPrompt {
     pub error_msg: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct SignalProbeResult {
+    rtt_ms: Option<u32>,
+    public_lobbies: Vec<PublicLobbySummary>,
+    leaderboard: Vec<LeaderboardEntry>,
+    match_history: Vec<MatchRecord>,
+}
+
 #[derive(Debug)]
 pub struct OnlineUiState {
     pub open: bool,
@@ -43,6 +52,11 @@ pub struct OnlineUiState {
     pub high_ping_confirm_room: Option<(String, u32)>,
     pub online_match_reported: bool,
     pub opponent_name: String,
+    pub measured_rtt_ms: Option<u32>,
+    warmup_started_at: Option<Instant>,
+    warmup_ready: bool,
+    warmup_triggered_for_open: bool,
+    probe_rx: Option<mpsc::Receiver<SignalProbeResult>>,
 }
 
 impl Default for OnlineUiState {
@@ -72,6 +86,11 @@ impl OnlineUiState {
             high_ping_confirm_room: None,
             online_match_reported: false,
             opponent_name: "Rival".to_owned(),
+            measured_rtt_ms: None,
+            warmup_started_at: None,
+            warmup_ready: false,
+            warmup_triggered_for_open: false,
+            probe_rx: None,
         }
     }
 
@@ -102,6 +121,12 @@ impl OnlineUiState {
             .build()
             .new_agent();
 
+        let ping_start = Instant::now();
+        if agent.get(&format!("{base}/ping")).call().is_ok() {
+            self.measured_rtt_ms = Some(ping_start.elapsed().as_millis().max(1) as u32);
+            self.warmup_ready = true;
+            self.warmup_started_at = None;
+        }
         if let Ok(mut resp) = agent.get(&format!("{base}/lobbies/public")).call()
             && let Ok(body) = resp.body_mut().read_to_string()
             && let Ok(list) = serde_json::from_str::<Vec<PublicLobbySummary>>(&body)
@@ -119,6 +144,78 @@ impl OnlineUiState {
             && let Ok(list) = serde_json::from_str::<Vec<MatchRecord>>(&body)
         {
             self.match_history = list;
+        }
+    }
+
+    pub fn trigger_background_warmup(&mut self) {
+        if self.probe_rx.is_some() {
+            return;
+        }
+        let base = self.http_base();
+        let (tx, rx) = mpsc::channel();
+        self.probe_rx = Some(rx);
+        self.warmup_started_at = Some(Instant::now());
+        self.warmup_ready = false;
+        std::thread::spawn(move || {
+            let agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(25)))
+                .build()
+                .new_agent();
+            // Silent /healthz wake-up ping (Render free tier cold-start ~20s), then real RTT /ping
+            let _ = agent.get(&format!("{base}/healthz")).call();
+            let t0 = Instant::now();
+            let rtt_ms = if agent.get(&format!("{base}/ping")).call().is_ok() {
+                Some(t0.elapsed().as_millis().max(1) as u32)
+            } else {
+                None
+            };
+            let public_lobbies = agent
+                .get(&format!("{base}/lobbies/public"))
+                .call()
+                .ok()
+                .and_then(|mut r| r.body_mut().read_to_string().ok())
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let leaderboard = agent
+                .get(&format!("{base}/leaderboard"))
+                .call()
+                .ok()
+                .and_then(|mut r| r.body_mut().read_to_string().ok())
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let match_history = agent
+                .get(&format!("{base}/history"))
+                .call()
+                .ok()
+                .and_then(|mut r| r.body_mut().read_to_string().ok())
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let _ = tx.send(SignalProbeResult {
+                rtt_ms,
+                public_lobbies,
+                leaderboard,
+                match_history,
+            });
+        });
+    }
+
+    fn poll_background_warmup(&mut self) {
+        if let Some(ref rx) = self.probe_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.measured_rtt_ms = res.rtt_ms;
+            if !res.public_lobbies.is_empty() || self.public_lobbies.is_empty() {
+                self.public_lobbies = res.public_lobbies;
+            }
+            if !res.leaderboard.is_empty() || self.leaderboard.is_empty() {
+                self.leaderboard = res.leaderboard;
+            }
+            if !res.match_history.is_empty() || self.match_history.is_empty() {
+                self.match_history = res.match_history;
+            }
+            self.warmup_ready = res.rtt_ms.is_some();
+            self.warmup_started_at = None;
+            self.probe_rx = None;
         }
     }
 
@@ -313,8 +410,14 @@ impl OnlineUiState {
         }
 
         if !self.open {
+            self.warmup_triggered_for_open = false;
             return;
         }
+        if !self.warmup_triggered_for_open {
+            self.warmup_triggered_for_open = true;
+            self.trigger_background_warmup();
+        }
+        self.poll_background_warmup();
 
         self.poll_quick_play_if_due(online, network, locale, i18n);
 
@@ -386,9 +489,21 @@ impl OnlineUiState {
                         self.start_quick_play(online, network, locale, i18n);
                     }
                     if ui.button(i18n.get(locale, "net.refresh_lobbies")).clicked() {
-                        self.refresh_public_data();
+                        self.trigger_background_warmup();
+                    }
+                    if let Some(rtt) = self.measured_rtt_ms {
+                        ui.small(i18n.format(locale, "net.measured_ping", &[("ms", &rtt.to_string())]));
                     }
                 });
+                if !self.warmup_ready
+                    && let Some(started) = self.warmup_started_at
+                    && started.elapsed() >= Duration::from_secs(3)
+                {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(245, 195, 80),
+                        i18n.get(locale, "net.waking_server"),
+                    );
+                }
                 if let Some(ref qp) = self.quickplay_status {
                     ui.colored_label(egui::Color32::from_rgb(0, 229, 179), qp);
                 }
@@ -404,13 +519,15 @@ impl OnlineUiState {
                             ui.horizontal(|ui| {
                                 let short_hash = &room.required_logic_hash
                                     [..room.required_logic_hash.len().min(10)];
+                                let rtt_ms = self.measured_rtt_ms.unwrap_or(room.host_ping_ms);
                                 ui.monospace(format!(
-                                    "[{}] {} ({}/{}) {} [{}]",
+                                    "[{}] {} ({}/{}) {} {}ms [{}]",
                                     room.room_code,
                                     room.lobby_name,
                                     room.player_count,
                                     room.max_players,
                                     room.region,
+                                    rtt_ms,
                                     short_hash
                                 ));
                                 if ui.button(i18n.get(locale, "net.join_room")).clicked() {

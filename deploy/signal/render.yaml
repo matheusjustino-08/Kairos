@@ -6,6 +6,7 @@ services:
     dockerfilePath: ./deploy/signal/Dockerfile
     dockerContext: .
     plan: free
+    autoDeploy: true
     healthCheckPath: /healthz
     envVars:
       - key: PORT

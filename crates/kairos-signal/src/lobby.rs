@@ -208,6 +208,9 @@ pub enum LobbyClientMsg {
     ChatPreset {
         code: String,
     },
+    Ping {
+        client_ts_ms: u64,
+    },
     SpectatorBatch(SpectatorFrameBatch),
 }
 
@@ -245,6 +248,10 @@ pub enum LobbyServerMsg {
     ChatPreset {
         sender: PeerId,
         code: String,
+    },
+    Pong {
+        client_ts_ms: u64,
+        server_ts_ms: u64,
     },
     SpectatorBatch(SpectatorFrameBatch),
     Error {

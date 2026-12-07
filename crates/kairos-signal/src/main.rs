@@ -19,7 +19,7 @@ async fn main() {
     let listener = TcpListener::bind(bind_addr)
         .await
         .expect("failed to bind KAIROS signaling server TCP listener");
-    let app = build_router(SignalState::new());
+    let app = build_router(SignalState::from_env());
     println!("KAIROS signaling server listening on ws://{bind_addr}");
     axum::serve(listener, app)
         .await

@@ -153,3 +153,39 @@ create policy "Users manage own cloud modpacks"
   on public.cloud_modpacks for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- 7. Dedicated Signaling Server ELO Leaderboard & Match History (`kairos-signal`)
+create table if not exists public.signal_leaderboard (
+  player_key text primary key,
+  player_name text not null,
+  elo integer not null default 1200,
+  wins integer not null default 0 check (wins >= 0),
+  losses integer not null default 0 check (losses >= 0),
+  wo_losses integer not null default 0 check (wo_losses >= 0),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.signal_match_history (
+  id bigint primary key,
+  p1_name text not null,
+  p2_name text not null,
+  p1_fighter text not null,
+  p2_fighter text not null,
+  winner_side smallint check (winner_side in (0, 1)),
+  p1_rounds smallint not null default 0,
+  p2_rounds smallint not null default 0,
+  elo_delta_p1 integer not null default 0,
+  is_wo boolean not null default false,
+  timestamp_unix bigint not null default 0
+);
+
+alter table public.signal_leaderboard enable row level security;
+alter table public.signal_match_history enable row level security;
+
+drop policy if exists "Public signal leaderboard readable" on public.signal_leaderboard;
+create policy "Public signal leaderboard readable"
+  on public.signal_leaderboard for select using (true);
+
+drop policy if exists "Public signal history readable" on public.signal_match_history;
+create policy "Public signal history readable"
+  on public.signal_match_history for select using (true);

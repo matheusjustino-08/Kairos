@@ -1,4 +1,5 @@
 pub mod lobby;
+pub mod store;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -60,6 +61,12 @@ struct QuickPlayTicket {
     matched: Option<QuickPlayTicketResponse>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PingResponse {
+    pub ok: bool,
+    pub ts_ms: u64,
+}
+
 #[derive(Clone, Default)]
 pub struct SignalState {
     rooms: Arc<RwLock<HashMap<String, Room>>>,
@@ -68,11 +75,29 @@ pub struct SignalState {
     leaderboard: Arc<RwLock<BTreeMap<String, LeaderboardEntry>>>,
     history: Arc<RwLock<Vec<MatchRecord>>>,
     seq: Arc<AtomicU64>,
+    store: Arc<store::SignalStore>,
 }
 
 impl SignalState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn from_env() -> Self {
+        Self::with_store(store::SignalStore::from_env())
+    }
+
+    pub fn with_store(store: store::SignalStore) -> Self {
+        let (lb, hist, seq_init) = store.load_initial();
+        Self {
+            rooms: Arc::new(RwLock::new(HashMap::new())),
+            lobbies: Arc::new(RwLock::new(HashMap::new())),
+            quickplay: Arc::new(RwLock::new(Vec::new())),
+            leaderboard: Arc::new(RwLock::new(lb)),
+            history: Arc::new(RwLock::new(hist)),
+            seq: Arc::new(AtomicU64::new(seq_init)),
+            store: Arc::new(store),
+        }
     }
 
     /// Generates an unambiguous 6-character uppercase alphanumeric room code.
@@ -400,6 +425,12 @@ impl SignalState {
         if hist.len() > MAX_HISTORY_RECORDS {
             hist.truncate(MAX_HISTORY_RECORDS);
         }
+        let hist_snap = hist.clone();
+        drop(hist);
+        let lb_snap = self.leaderboard.read().await.clone();
+        let next_seq = self.seq.load(Ordering::Relaxed);
+        self.store
+            .persist_snapshot(lb_snap, hist_snap, next_seq, Some(record.clone()));
         record
     }
 
@@ -658,6 +689,14 @@ impl SignalState {
                     code: clean,
                 });
             }
+            LobbyClientMsg::Ping { client_ts_ms } => {
+                if let Some(peer) = lobby.members.get(&sender) {
+                    let _ = peer.tx.send(LobbyServerMsg::Pong {
+                        client_ts_ms,
+                        server_ts_ms: current_unix_ms(),
+                    });
+                }
+            }
             LobbyClientMsg::SpectatorBatch(batch) => {
                 for &spec_id in &lobby.spectators {
                     if let Some(peer) = lobby.members.get(&spec_id) {
@@ -772,6 +811,20 @@ async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
     resp
 }
 
+fn current_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn handle_ping() -> Json<PingResponse> {
+    Json(PingResponse {
+        ok: true,
+        ts_ms: current_unix_ms(),
+    })
+}
+
 pub fn build_router(state: SignalState) -> Router {
     Router::new()
         .route("/rooms", post(handle_create_room))
@@ -786,6 +839,7 @@ pub fn build_router(state: SignalState) -> Router {
         .route("/leaderboard", get(handle_leaderboard))
         .route("/history", get(handle_history))
         .route("/matches/report", post(handle_report_match))
+        .route("/ping", get(handle_ping))
         .route("/health", get(|| async { "ok" }))
         .route("/healthz", get(|| async { "ok" }))
         .layer(middleware::from_fn(cors_middleware))
@@ -1250,5 +1304,73 @@ mod tests {
         let rq = lb.iter().find(|e| e.player_name == "RageQuitter").unwrap();
         assert_eq!(rq.wo_losses, 1);
         assert_eq!(state.get_history().await[0].is_wo, true);
+    }
+
+    #[tokio::test]
+    async fn local_json_persistence_ping_and_ws_pong_roundtrip_cleanly() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "kairos_sig_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let json_path = tmp_dir.join("signal_state.json");
+
+        {
+            let state = SignalState::with_store(store::SignalStore::with_json_path(&json_path));
+            let rec = state
+                .record_match_result(ReportMatchRequest {
+                    p1_name: "PersistAlpha".into(),
+                    p2_name: "PersistBeta".into(),
+                    p1_fighter: "kuro".into(),
+                    p2_fighter: "tetsuo".into(),
+                    winner_side: Some(0),
+                    p1_rounds: 2,
+                    p2_rounds: 1,
+                    is_wo: false,
+                })
+                .await;
+            assert!(rec.elo_delta_p1 > 0);
+        }
+
+        // Reload fresh SignalState from disk and verify ELO + history survived restart
+        let reloaded = SignalState::with_store(store::SignalStore::with_json_path(&json_path));
+        let lb = reloaded.get_leaderboard().await;
+        let alpha = lb
+            .iter()
+            .find(|e| e.player_name == "PersistAlpha")
+            .expect("persisted winner");
+        assert!(alpha.elo > INITIAL_ELO);
+        assert_eq!(reloaded.get_history().await.len(), 1);
+
+        // Verify /ping handler and WS Ping -> Pong
+        let ping_resp = handle_ping().await.0;
+        assert!(ping_resp.ok);
+        assert!(ping_resp.ts_ms > 0);
+
+        let created = reloaded.create_lobby(CreateLobbyRequest::default()).await;
+        let (_, p1_id, mut rx) = reloaded
+            .join_lobby(&created.room_code, Some("PingUser"), false)
+            .await
+            .expect("join");
+        reloaded
+            .handle_lobby_message(&created.room_code, p1_id, LobbyClientMsg::Ping { client_ts_ms: 987654 })
+            .await;
+        let mut saw_pong = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let LobbyServerMsg::Pong {
+                client_ts_ms,
+                server_ts_ms,
+            } = msg
+            {
+                assert_eq!(client_ts_ms, 987654);
+                assert!(server_ts_ms > 0);
+                saw_pong = true;
+            }
+        }
+        assert!(saw_pong, "WS Ping must emit immediate Pong with client_ts_ms");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
