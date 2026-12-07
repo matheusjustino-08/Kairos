@@ -837,3 +837,35 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - O Supabase Storage (`1 GB` grátis, limite configurado de `50 MB` por `.kpack`) atende o Mod Hub inicial sem exigir cartão de crédito nem Worker separado na Cloudflare; caso a fila de mods da comunidade cresça acima de `1 GB`, aí sim compensará ativar Cloudflare R2 (`10 GB`) ou armazenamento externo dedicando o Worker já pronto em `deploy/workers/mod-submit/`. Vale implementar futuramente um endpoint/painel administrativo simples para aprovar registros de `mod_submissions` e publicar direto no `mods-index.json`.
+
+---
+
+## [2026-12-07] — Prompt 20 (`v1.0.2`): Humanização da Copy, Menu Hierárquico de 6 Itens & Responsividade (`kairos-app`, `launcher/`, `site/`)
+
+### 1. O que foi feito
+
+- **Jogo (`kairos-app` + `locales/{en,pt-BR,es}.toml`):**
+  - Desativado o contador de FPS por padrão (`VideoSettings::show_fps = false` em [settings.rs](../crates/kairos-app/src/settings.rs)), mantendo opção nas Configurações (*Exibir FPS / Debug*).
+  - Substituído o Menu Principal plano de 14 botões por uma árvore hierárquica de **6 itens raiz** (*Jogar*, *Online*, *Treino*, *Replays*, *Configurações*, *Sair*) em [ui_screens.rs](../crates/kairos-app/src/ui_screens.rs) com submenus limpos (`PlaySubmenu` e `TrainingSubmenu`), remoção das numerações `01..14`, `//`, `I48F16`, `BLAKE3`, `60HZ`, `ROLLBACK` e `CONTROLES DETECTADOS` do menu inicial e título da janela.
+  - Estruturado o menu em **3 zonas sem interseção** (`TopBar`, `ContentArea` com `ScrollArea`, `BottomBar`) calculadas dinamicamente em `compute_main_menu_zones` com `compute_ui_scale` ([ui_theme.rs](../crates/kairos-app/src/ui_theme.rs), [ui_widgets.rs](../crates/kairos-app/src/ui_widgets.rs)), além do badge de FPS movido para o canto inferior direito e `ScrollArea::vertical()` na tela de Configurações para manter `1024x600`, `1280x720` e `1920x1080` íntegros sem sobreposição.
+  - Atualizado [input_gameplay.rs](../crates/kairos-app/tests/input_gameplay.rs) para o fluxo `MainMenu -> PlaySubmenu -> CharacterSelect` e adicionados 3 novos testes unitários em `ui_screens::tests` cobrindo os 6 itens raiz, ausência de sobreposição nas 3 resoluções e higiene de jargão nos 3 idiomas.
+- **Launcher (`launcher/`):**
+  - Configurado `minWidth: 900`, `minHeight: 600` e título limpo em [tauri.conf.json](../launcher/src-tauri/tauri.conf.json).
+  - Reestruturada a aba *Jogar* em [main.ts](../launcher/src/main.ts) e [i18n.ts](../launcher/src/i18n.ts) com hero focado no jogo, seletor direto de perfil, CTA **JOGAR**, remoção dos chips técnicos do cabeçalho e gaveta recolhível `<details>` (*Detalhes Técnicos*) para o hash BLAKE3 / ordem VFS.
+  - Aplicado CSS fluido (`overflow: hidden` no shell, `overflow-y: auto` apenas no palco interno, `text-overflow: ellipsis` e breakpoints `<= 960px` e `<= 768px`) em [styles.css](../launcher/src/styles.css).
+- **Site (`site/`):**
+  - Reescrita a copy voltada ao jogador em [pt-BR.ts](../site/src/locales/pt-BR.ts), [en.ts](../site/src/locales/en.ts) e [es.ts](../site/src/locales/es.ts), mantendo especificações de engenharia isoladas em `/engine`.
+  - Adicionado menu mobile responsivo em [SiteHeader.tsx](../site/src/components/SiteHeader.tsx), `overflow-x: clip` em [globals.css](../site/src/app/globals.css), troca do laboratório técnico da Home pelo *Spotlight Interativo de Lutadores* em [KairosLandingClient.tsx](../site/src/components/KairosLandingClient.tsx) e grids `grid-cols-1 md:grid-cols-2 lg:grid-cols-3` + `min-w-0` + `<details>` de assinatura em [ModHubClient.tsx](../site/src/components/ModHubClient.tsx) e [DownloadClient.tsx](../site/src/components/DownloadClient.tsx).
+
+### 2. Resultados medidos
+
+- **Isolamento de simulação:** `git diff -- crates/kairos-sim crates/kairos-math` retornou **vazio** (`0` alterações).
+- **Rust Workspace (`cargo test -j 2 --workspace`):** **156 testes passaram, 0 falhas, 0 warnings** (incluindo `ui_screens::tests::main_menu_has_six_root_items_and_clean_submenus`, `ui_screens::tests::main_menu_zones_never_overlap_across_resolutions`, `ui_screens::tests::main_menu_copy_contains_zero_engineering_jargon` e `input_gameplay` `9/9`).
+- **Launcher Backend (`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`):** **3/3 testes passaram, 0 falhas, 0 warnings**.
+- **Launcher Frontend (`npm --prefix launcher run build`):** compilado com Vite + `tsc --noEmit` sem erros (`372ms`, bundle `dist/assets/index-DMaVlhph.js` `70.13 kB`).
+- **Site Next.js (`npm --prefix site run typecheck && npm --prefix site run build`):** `tsc --noEmit` limpo e **`34/34`** rotas estáticas SSG exportadas sem erros (`756ms`).
+
+### 3. Opinião técnica honesta
+
+- A troca do menu plano de 14 linhas e da copy cheia de termos técnicos por hierarquia de 6 itens, submenus claros e gavetas técnicas recolhíveis resolveu os dois maiores problemas de primeira impressão do produto.
+- A verificação automatizada das 3 resoluções (`1024x600`, `1280x720`, `1920x1080`) validou via `egui::Context` que `TopBar`, `ContentArea`, `BottomBar`, dicas e badge de FPS não se interceptam matematicamente e não causam panics nem cortes nas Configurações; ainda vale uma rápida abertura visual humana da janela Tauri e do navegador em `375px` para conferir o ritmo visual das transições e espaçamentos.
