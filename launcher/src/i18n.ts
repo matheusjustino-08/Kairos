@@ -116,6 +116,10 @@ export interface LauncherDict {
     copyHash: string;
     copiedHash: string;
     vfsTitle: string;
+    playSubtitle: string;
+    technicalDetails: string;
+    modsActive: string;
+    profileSelectLabel: string;
   };
   labels: {
     language: string;
@@ -164,7 +168,7 @@ export interface LauncherDict {
 }
 
 const EN: LauncherDict = {
-  brandSub: "OPEN 3D ARENA // 60HZ ROLLBACK LAUNCHER",
+  brandSub: "3D Fighting Arena",
   rail: {
     play: "PLAY",
     mods: "MODS",
@@ -173,14 +177,14 @@ const EN: LauncherDict = {
     config: "CONFIG",
   },
   tabs: {
-    profiles: "PLAY & PROFILES",
-    modHub: "MOD HUB",
-    modStudio: "MOD STUDIO",
-    importFighter: "IMPORT .GLB",
-    protocol: "CONFIG & PROTOCOL",
+    profiles: "Play",
+    modHub: "Mod Hub",
+    modStudio: "Mod Studio",
+    importFighter: "Import Fighter",
+    protocol: "Settings & Links",
   },
   actions: {
-    play: "PLAY NOW",
+    play: "PLAY",
     newProfile: "NEW",
     duplicate: "DUPLICATE",
     rename: "RENAME",
@@ -223,8 +227,8 @@ const EN: LauncherDict = {
     recoverySent: "Recovery email dispatched cleanly.",
   },
   studio: {
-    title: "VISUAL MOD STUDIO // ZERO CLI NEEDED",
-    subtitle: "Author Fighters (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas, or Custom Rules and export signed .kpack builds.",
+    title: "Mod Studio",
+    subtitle: "Build custom Fighters (.glb + moves + SFX/BGM/VFX), Arenas, or Rules and export .kpack files.",
     modeFighter: "FIGHTER (.GLB)",
     modeArena: "ARENA (.TOML)",
     modeRules: "RULES (rules.toml)",
@@ -275,10 +279,14 @@ const EN: LauncherDict = {
     testTrainingNeedExport: "Export .kpack first to test this fighter in 3D Training Mode.",
   },
   hero: {
-    activeLayers: "ACTIVE VFS LAYERS",
+    activeLayers: "ACTIVE MODS",
     copyHash: "COPY HASH",
     copiedHash: "COPIED",
-    vfsTitle: "MOUNTED VFS STACK",
+    vfsTitle: "Profile Mods",
+    playSubtitle: "Pick your mod profile, sign in or play as guest, and enter the arena.",
+    technicalDetails: "Technical Details",
+    modsActive: "mods active",
+    profileSelectLabel: "Active Profile",
   },
   labels: {
     language: "LOCALE",
@@ -319,15 +327,15 @@ const EN: LauncherDict = {
     noModsInProfile: "NO MODS CONFIGURED IN THIS PROFILE",
     installedModsTitle: "LOCAL MODS DETECTED",
     addModToProfile: "MOUNT TO PROFILE",
-    ready: "READY",
-    previewMode: "BROWSER PREVIEW (RUN WITH TAURI FOR NATIVE IPC)",
+    ready: "Ready to play",
+    previewMode: "Web preview",
     runtimeNativeBadge: "DESKTOP NATIVE (TAURI)",
     runtimePreviewBadge: "BROWSER PREVIEW (NO DISK IPC)",
   },
 };
 
 const PT_BR: LauncherDict = {
-  brandSub: "ARENA 3D ABERTA // LAUNCHER ROLLBACK 60HZ",
+  brandSub: "Arena de Luta 3D",
   rail: {
     play: "JOGAR",
     mods: "MODS",
@@ -336,14 +344,14 @@ const PT_BR: LauncherDict = {
     config: "CONFIG",
   },
   tabs: {
-    profiles: "JOGAR & PERFIS",
-    modHub: "HUB DE MODS",
-    modStudio: "MOD STUDIO",
-    importFighter: "IMPORTAR .GLB",
-    protocol: "CONFIG & PROTOCOLO",
+    profiles: "Jogar",
+    modHub: "Hub de Mods",
+    modStudio: "Mod Studio",
+    importFighter: "Importar Lutador",
+    protocol: "Opções e Links",
   },
   actions: {
-    play: "JOGAR AGORA",
+    play: "JOGAR",
     newProfile: "NOVO",
     duplicate: "DUPLICAR",
     rename: "RENOMEAR",
@@ -386,8 +394,8 @@ const PT_BR: LauncherDict = {
     recoverySent: "Instrucoes enviadas para o e-mail.",
   },
   studio: {
-    title: "MOD STUDIO VISUAL // ZERO TERMINAL",
-    subtitle: "Crie Lutadores (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas ou Regras Custom e exporte .kpack assinados.",
+    title: "Mod Studio",
+    subtitle: "Crie Lutadores (.glb + golpes + áudio/VFX), Arenas ou Regras e exporte arquivos .kpack.",
     modeFighter: "LUTADOR (.GLB)",
     modeArena: "ARENA (.TOML)",
     modeRules: "REGRAS (rules.toml)",
@@ -438,10 +446,14 @@ const PT_BR: LauncherDict = {
     testTrainingNeedExport: "Exporte o .kpack primeiro para testar este lutador no Treino 3D.",
   },
   hero: {
-    activeLayers: "CAMADAS VFS ATIVAS",
+    activeLayers: "MODS ATIVOS",
     copyHash: "COPIAR HASH",
     copiedHash: "COPIADO",
-    vfsTitle: "PILHA VFS MONTADA",
+    vfsTitle: "Mods do Perfil",
+    playSubtitle: "Escolha seu perfil de mods, entre na conta ou jogue como convidado e vá para a arena.",
+    technicalDetails: "Detalhes Técnicos",
+    modsActive: "mods ativos",
+    profileSelectLabel: "Perfil Ativo",
   },
   labels: {
     language: "IDIOMA",
@@ -482,15 +494,15 @@ const PT_BR: LauncherDict = {
     noModsInProfile: "NENHUM MOD MONTADO NESTE PERFIL",
     installedModsTitle: "MODS LOCAIS DETECTADOS",
     addModToProfile: "MONTAR NO PERFIL",
-    ready: "PRONTO",
-    previewMode: "PREVIEW WEB (EXECUTE VIA TAURI PARA COMANDOS NATIVOS)",
+    ready: "Pronto para jogar",
+    previewMode: "Preview web",
     runtimeNativeBadge: "MODO DESKTOP NATIVO (TAURI)",
     runtimePreviewBadge: "PREVIEW NAVEGADOR (SEM DISCO LOCAL)",
   },
 };
 
 const ES: LauncherDict = {
-  brandSub: "ARENA 3D ABIERTA // LAUNCHER ROLLBACK 60HZ",
+  brandSub: "Arena de Lucha 3D",
   rail: {
     play: "JUGAR",
     mods: "MODS",
@@ -499,14 +511,14 @@ const ES: LauncherDict = {
     config: "CONFIG",
   },
   tabs: {
-    profiles: "JUGAR & PERFILES",
-    modHub: "MOD HUB",
-    modStudio: "MOD STUDIO",
-    importFighter: "IMPORTAR .GLB",
-    protocol: "CONFIG & PROTOCOLO",
+    profiles: "Jugar",
+    modHub: "Hub de Mods",
+    modStudio: "Mod Studio",
+    importFighter: "Importar Luchador",
+    protocol: "Opciones y Enlaces",
   },
   actions: {
-    play: "JUGAR AHORA",
+    play: "JUGAR",
     newProfile: "NUEVO",
     duplicate: "DUPLICAR",
     rename: "RENOMBRAR",
@@ -549,8 +561,8 @@ const ES: LauncherDict = {
     recoverySent: "Instrucciones enviadas al correo.",
   },
   studio: {
-    title: "MOD STUDIO VISUAL // SIN TERMINAL",
-    subtitle: "Crea Luchadores (.glb + Frame Data + Hitboxes + SFX/BGM/VFX), Arenas o Reglas Custom y exporta .kpack firmados.",
+    title: "Mod Studio",
+    subtitle: "Crea Luchadores (.glb + golpes + audio/VFX), Arenas o Reglas y exporta archivos .kpack.",
     modeFighter: "LUCHADOR (.GLB)",
     modeArena: "ARENA (.TOML)",
     modeRules: "REGLAS (rules.toml)",
@@ -601,10 +613,14 @@ const ES: LauncherDict = {
     testTrainingNeedExport: "Exporta el .kpack primero para probar este luchador en Entrenamiento 3D.",
   },
   hero: {
-    activeLayers: "CAPAS VFS ACTIVAS",
+    activeLayers: "MODS ACTIVOS",
     copyHash: "COPIAR HASH",
     copiedHash: "COPIADO",
-    vfsTitle: "PILA VFS MONTADA",
+    vfsTitle: "Mods del Perfil",
+    playSubtitle: "Elige tu perfil de mods, inicia sesión o juega como invitado y entra a la arena.",
+    technicalDetails: "Detalles Técnicos",
+    modsActive: "mods activos",
+    profileSelectLabel: "Perfil Activo",
   },
   labels: {
     language: "IDIOMA",
@@ -645,8 +661,8 @@ const ES: LauncherDict = {
     noModsInProfile: "SIN MODS EN ESTE PERFIL",
     installedModsTitle: "MODS LOCALES DETECTADOS",
     addModToProfile: "ANADIR AL PERFIL",
-    ready: "LISTO",
-    previewMode: "VISTA WEB (EJECUTA VIA TAURI PARA ACCIONES NATIVAS)",
+    ready: "Listo para jugar",
+    previewMode: "Vista web",
     runtimeNativeBadge: "MODO ESCRITORIO NATIVO (TAURI)",
     runtimePreviewBadge: "VISTA NAVEGADOR (SIN DISCO LOCAL)",
   },

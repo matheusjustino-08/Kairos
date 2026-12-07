@@ -91,7 +91,7 @@ const state: LauncherState = {
   importFighterId: "custom_fighter",
   importOutputDir: "mods/custom_fighter",
   uriInput: "kairos://join/K9P4X2",
-  statusLine: "READY",
+  statusLine: "Ready to play",
   updateStatus: null,
   hashCopied: false,
   account: loadSavedAccount(),
@@ -329,18 +329,14 @@ function render(): void {
 
       <main class="stage">
         <header class="stage-header">
-          <div>
+          <div style="min-width:0">
             <div class="stage-eyebrow">${esc(d.brandSub)}</div>
             <h1 class="stage-title">${esc(currentTabTitle)}</h1>
           </div>
           <div class="toolbar-row">
-            <span class="chip" style="border-color:${isTauriRuntime() ? "var(--ok)" : "var(--warn)"};color:${isTauriRuntime() ? "var(--ok)" : "var(--warn)"}">
-              ${esc(isTauriRuntime() ? d.labels.runtimeNativeBadge : d.labels.runtimePreviewBadge)}
-            </span>
             ${accountChip}
             ${/^https?:\/\//i.test(DISCORD_URL) ? `<a class="btn" href="${esc(DISCORD_URL)}" target="_blank" rel="noreferrer">${esc(d.actions.discord)}</a>` : ""}
-            <span class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(updaterText)}</span>
-            <button id="btn-check-updates" class="btn">${esc(d.actions.checkUpdates)}</button>
+            <button id="btn-check-updates" class="btn" title="${esc(updaterText)}">${esc(d.actions.checkUpdates)}</button>
             ${
               state.activeTab !== "profiles"
                 ? `<button id="btn-play" class="btn btn-primary">${esc(d.actions.play)}</button>`
@@ -359,8 +355,8 @@ function render(): void {
       </main>
 
       <footer class="status-bar">
-        <span>STATUS // ${esc(state.statusLine)}</span>
-        <span>${isTauriRuntime() ? "TAURI NATIVE RUNTIME" : esc(d.labels.previewMode)}</span>
+        <span class="truncate-text">${esc(state.statusLine)}</span>
+        <span>${isTauriRuntime() ? "KAIROS v1.0.2" : esc(d.labels.previewMode)}</span>
       </footer>
     </div>
 
@@ -452,15 +448,22 @@ function renderProfilesTab(prof: ModProfile): string {
 
   return `
     <section class="hero-deck">
-      <div>
+      <div style="min-width:0">
         <div class="hero-meta-row">
-          <span>${esc(d.labels.activeProfile)} // ${enabledCount}/${sortedMods.length} ${esc(d.hero.activeLayers)}</span>
+          <span>KAIROS · ${enabledCount} ${esc(d.hero.modsActive)}</span>
         </div>
-        <h2 class="hero-profile-name">${esc(prof.name)}</h2>
-        <div class="hero-hash-bar">
-          <span style="color:var(--muted)">${esc(d.labels.logicBlake3)}:</span>
-          <span class="hero-hash-value">${esc(state.profileHash)}</span>
-          <button id="btn-copy-hash" class="btn">${state.hashCopied ? esc(d.hero.copiedHash) : esc(d.hero.copyHash)}</button>
+        <h2 class="hero-profile-name">KAIROS</h2>
+        <p class="muted" style="margin:0 0 12px;max-width:520px">${esc(d.hero.playSubtitle)}</p>
+        <div class="toolbar-row">
+          <label class="muted" for="profile-select" style="font-size:11px">${esc(d.hero.profileSelectLabel)}:</label>
+          <select id="profile-select" class="select-field" style="min-width:160px">
+            ${state.profiles
+              .map(
+                (p) =>
+                  `<option value="${esc(p.name)}" ${p.name === prof.name ? "selected" : ""}>${esc(p.name)}</option>`,
+              )
+              .join("")}
+          </select>
         </div>
       </div>
 
@@ -504,7 +507,7 @@ function renderProfilesTab(prof: ModProfile): string {
       <section class="card">
         <div class="card-header">
           <span>${esc(d.hero.vfsTitle)}</span>
-          <span>${esc(d.labels.modOrder)}</span>
+          <span>${enabledCount}/${sortedMods.length}</span>
         </div>
 
         ${
@@ -520,11 +523,9 @@ function renderProfilesTab(prof: ModProfile): string {
                   cls === "cosmetic"
                     ? `<span class="tag-badge tag-cosmetic">${esc(d.labels.cosmeticBadge)}</span>`
                     : `<span class="tag-badge tag-logic">${esc(d.labels.logicBadge)}</span>`;
-                const ord = String(entry.priority + 1).padStart(2, "0");
                 return `
-                <article class="vfs-card ${state.lastReorderedModId === entry.mod_id ? "flash-reorder" : ""}">
-                  <div class="vfs-priority">${ord}</div>
-                  <div>
+                <article class="vfs-card vfs-card-clean ${state.lastReorderedModId === entry.mod_id ? "flash-reorder" : ""}">
+                  <div style="min-width:0">
                     <div class="vfs-title">${esc(entry.mod_id)}</div>
                     <div class="vfs-path">${esc(entry.path)}</div>
                   </div>
@@ -565,6 +566,18 @@ function renderProfilesTab(prof: ModProfile): string {
         }
       </section>
     </div>
+
+    <details class="tech-details">
+      <summary>${esc(d.hero.technicalDetails)}</summary>
+      <div class="tech-details-body">
+        <div class="hero-hash-bar">
+          <span style="color:var(--muted)">${esc(d.labels.logicBlake3)}:</span>
+          <span class="hero-hash-value">${esc(state.profileHash)}</span>
+          <button id="btn-copy-hash" class="btn">${state.hashCopied ? esc(d.hero.copiedHash) : esc(d.hero.copyHash)}</button>
+        </div>
+        <p class="muted" style="margin:8px 0 0">${esc(d.labels.modOrder)}</p>
+      </div>
+    </details>
   `;
 }
 
@@ -1111,6 +1124,13 @@ function bindEvents(): void {
       await refreshHash();
       render();
     });
+  });
+
+  const profileSelect = document.getElementById("profile-select") as HTMLSelectElement | null;
+  profileSelect?.addEventListener("change", async () => {
+    state.selectedProfileName = profileSelect.value || "default";
+    await refreshHash();
+    render();
   });
 
   document.getElementById("btn-new-profile")?.addEventListener("click", async () => {
