@@ -1,6 +1,23 @@
 # Guia de Deploy 100% Gratuito (`R$ 0`) — Ecossistema KAIROS v1.0
 
-Este guia mostra como colocar **Site**, **Hub de Mods**, **Servidor de Sinalização (`kairos-signal`)** e **Auto-Updater de Releases** no ar pagando **R$ 0/mês**, usando apenas tiers gratuitos oficiais e as automações já incluídas neste repositório.
+Este guia mostra como colocar **Site**, **Hub de Mods**, **Servidor de Sinalização (`kairos-signal`)**, **Supabase Postgres**, **Cloudflare R2** e **Auto-Updater de Releases** no ar pagando **R$ 0/mês**, usando apenas tiers gratuitos oficiais e o automatizador incluído neste repositório.
+
+---
+
+## 0. Modo Expresso (Quase 100% Automático em 2 Comandos)
+
+Você só precisa preencher suas chaves/links **uma vez** e o script [`tools/auto_deploy.ps1`](../tools/auto_deploy.ps1) (ou `.sh`) faz o resto via API/CLI (busca `anon`/`service_role` no Supabase, executa `deploy/supabase/schema.sql`, injeta segredos e dispara deploy no Render, cria o bucket R2 e publica o Worker `kairos-mod-submit`, configura `gh variable set` no GitHub Actions, dispara o GitHub Pages e verifica com `doctor`):
+
+```powershell
+# 1. Copie a planilha de credenciais e preencha o que desejar usar (protegida pelo .gitignore)
+Copy-Item deploy\deploy.env.example .env.deploy.local
+notepad .env.deploy.local
+
+# 2. Rode o auto-deploy completo (use -Interactive se preferir preencher no terminal)
+powershell -ExecutionPolicy Bypass -File tools/auto_deploy.ps1
+```
+
+*(No Linux/macOS: `cp deploy/deploy.env.example .env.deploy.local && ./tools/auto_deploy.sh`.)*
 
 ---
 

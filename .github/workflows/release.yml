@@ -23,6 +23,10 @@ jobs:
           cache: npm
           cache-dependency-path: launcher/package-lock.json
       - name: Build Launcher web assets
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_KAIROS_DISCORD_URL: ${{ vars.VITE_KAIROS_DISCORD_URL }}
         run: |
           npm --prefix launcher ci
           npm --prefix launcher run build
@@ -69,6 +73,10 @@ jobs:
           cache: npm
           cache-dependency-path: launcher/package-lock.json
       - name: Build Launcher web assets
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_KAIROS_DISCORD_URL: ${{ vars.VITE_KAIROS_DISCORD_URL }}
         run: |
           npm --prefix launcher ci
           npm --prefix launcher run build

@@ -42,10 +42,28 @@ if (Test-Path $baseManifest) { Report "PASS" "Content/BaseMod" $baseManifest } e
 if (Test-Path $modsIndex)    { Report "PASS" "Site/ModsIndex"  $modsIndex }    else { Report "FAIL" "Site/ModsIndex"  "Missing site/public/mods-index.json" }
 
 $envFile = Join-Path $Root ".env.production.local"
+$modSubmitApi = ""
 if (Test-Path $envFile) {
     Report "PASS" "Config/EnvLocal" ".env.production.local present"
+    foreach ($line in Get-Content -Path $envFile -Encoding UTF8) {
+        if ($line -match "^\s*NEXT_PUBLIC_MOD_SUBMIT_API\s*=\s*(.+)$") {
+            $modSubmitApi = $Matches[1].Trim().Trim('"').Trim("'")
+        }
+    }
 } else {
-    Report "WARN" "Config/EnvLocal" ".env.production.local absent (run tools/setup_prod.ps1 for Supabase/R2 keys)"
+    Report "WARN" "Config/EnvLocal" ".env.production.local absent (run tools/auto_deploy.ps1 or tools/setup_prod.ps1)"
+}
+
+$ghCli = Get-Command gh -ErrorAction SilentlyContinue
+if ($ghCli) {
+    $null = & gh auth status 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        Report "PASS" "GitHubCLI/Auth" "Authenticated with gh"
+    } else {
+        Report "WARN" "GitHubCLI/Auth" "gh installed but not logged in (run 'gh auth login')"
+    }
+} else {
+    Report "WARN" "GitHubCLI/Auth" "gh CLI not installed (optional for auto_deploy.ps1)"
 }
 
 $siteConfigPath = Join-Path $Root "site\site.config.json"
@@ -81,6 +99,15 @@ try {
     Report "PASS" "GitHubReleases" "Latest tag $($relObj.tag_name)"
 } catch {
     Report "WARN" "GitHubReleases" "No published release tag yet (run tools/publish_v1.ps1 when ready)"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($modSubmitApi)) {
+    try {
+        $wRes = Invoke-WebRequest -Uri ($modSubmitApi.TrimEnd('/') + "/health") -TimeoutSec 6 -UseBasicParsing -ErrorAction Stop
+        Report "PASS" "ModWorker/health" "HTTP $($wRes.StatusCode) ($modSubmitApi)"
+    } catch {
+        Report "WARN" "ModWorker/health" "Failed ($($_.Exception.Message))"
+    }
 }
 
 Write-Host ""

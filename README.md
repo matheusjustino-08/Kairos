@@ -85,7 +85,11 @@ cargo test -j 2 --workspace
 cargo run -j 2 -p kairos-app
 cargo run -j 2 -p kairos-app -- --mod mods/studio_fighter --mode training --fighter studio_fighter
 
-# Interactive production config, health audit, and v1.0 release helper
+# One-command automated cloud deploy (Supabase + Render + Cloudflare R2 + GitHub Pages/Vars)
+Copy-Item deploy\deploy.env.example .env.deploy.local
+powershell -ExecutionPolicy Bypass -File tools/auto_deploy.ps1
+
+# Or interactive local config, health audit, and v1.0 release helper
 powershell -ExecutionPolicy Bypass -File tools/setup_prod.ps1
 powershell -ExecutionPolicy Bypass -File tools/doctor.ps1
 powershell -ExecutionPolicy Bypass -File tools/publish_v1.ps1

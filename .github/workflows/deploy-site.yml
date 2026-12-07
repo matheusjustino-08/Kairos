@@ -36,6 +36,14 @@ jobs:
       - name: Install, Typecheck, and Export Static Site
         env:
           NEXT_PUBLIC_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SIGNALING_HTTP_URL: ${{ vars.NEXT_PUBLIC_SIGNALING_HTTP_URL }}
+          NEXT_PUBLIC_MOD_SUBMIT_API: ${{ vars.NEXT_PUBLIC_MOD_SUBMIT_API }}
+          NEXT_PUBLIC_KAIROS_DISCORD_URL: ${{ vars.NEXT_PUBLIC_KAIROS_DISCORD_URL }}
+          NEXT_PUBLIC_KAIROS_ITCH_URL: ${{ vars.NEXT_PUBLIC_KAIROS_ITCH_URL }}
+          NEXT_PUBLIC_KAIROS_KOFI_URL: ${{ vars.NEXT_PUBLIC_KAIROS_KOFI_URL }}
+          NEXT_PUBLIC_KAIROS_SPONSORS_URL: ${{ vars.NEXT_PUBLIC_KAIROS_SPONSORS_URL }}
         run: |
           npm --prefix site ci
           npm --prefix site run typecheck

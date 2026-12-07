@@ -706,3 +706,28 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
   2. Uma tag `v1.0.0` anterior já existe no GitHub Releases (`GitHubReleases: Latest tag v1.0.0`); ao rodar o `tools/publish_v1.ps1` após configurar seus segredos, recomenda-se usar `-Tag v1.0.1` (ou recriar a tag `v1.0.0`) para disparar o `.github/workflows/release.yml` atualizado com o `KAIROS-Setup-v1.0.exe`.
   3. A compilação real do `KAIROS-Setup-v1.0.exe` (`ISCC.exe` ausente nesta máquina local, testada via CI `windows-latest`) e o teste tátil de calibração/*rumble* em gamepads físicos (Xbox/DualSense) ainda devem ser conferidos antes da divulgação ampla.
   4. Como dívida técnica limpa futura: o fallback de `launcher/src/api.ts` fora do Tauri ainda mostra um hash estático ilustrativo no Preview Web (`5b72079c...`), e `store.rs` do `kairos-signal` realiza upsert simples por linha sem pooling async — suficiente para dezenas de salas simultâneas no free tier, mas recomendável trocar para cliente `reqwest`/`sqlx` assíncrono caso o volume diário escale.
+
+---
+
+## [2026-12-06] — Automação Total de Deploy (`tools/auto_deploy.ps1`, `.sh` & `deploy/deploy.env.example`)
+
+### 1. O que foi feito
+
+- Criada a planilha modelo [deploy/deploy.env.example](../deploy/deploy.env.example) (e adicionado `/.env.deploy.local` ao `.gitignore`) reunindo Supabase, Render, Cloudflare R2/Worker, links opcionais e flags do GitHub Actions em um único arquivo.
+- Implementados [tools/auto_deploy.ps1](../tools/auto_deploy.ps1) e [tools/auto_deploy.sh](../tools/auto_deploy.sh) cobrindo:
+  1. Supabase Management API (`/api-keys?reveal=true` + execução automática de `deploy/supabase/schema.sql` em `/database/query`);
+  2. Render API v1 (localiza `kairos-signal`, grava `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` via `PUT /env-vars/{key}` e dispara `POST /deploys`);
+  3. Cloudflare (`npx wrangler r2 bucket create` + `wrangler deploy` de `deploy/workers/mod-submit/` capturando a URL `.workers.dev` automaticamente);
+  4. Sincronização local de `.env.production.local`, `site/site.config.json` e links em `design/tokens.json`;
+  5. `gh variable set` no GitHub Actions para [.github/workflows/deploy-site.yml](../.github/workflows/deploy-site.yml) e [.github/workflows/release.yml](../.github/workflows/release.yml), push de configs, trigger de `deploy-site.yml` e tag opcional via `publish_v1`;
+  6. Diagnóstico final via [tools/doctor.ps1](../tools/doctor.ps1) (atualizado com checagem de `gh auth status` e `/health` do Worker).
+- Removido link hardcoded de Discord em [launcher/src/api.ts](../launcher/src/api.ts) / [launcher/src/main.ts](../launcher/src/main.ts), passando a ler `VITE_KAIROS_DISCORD_URL` do build do GitHub Actions.
+
+### 2. Resultados medidos
+
+- `powershell -ExecutionPolicy Bypass -File tools/auto_deploy.ps1 -DryRun`: saída `0` (`11 PASS | 7 WARN | 0 FAIL`), já confirmando ao vivo **`Signal/healthz: HTTP 200`** e **`Signal/ping: HTTP 200`** no Render após o push da `main`.
+- `npm --prefix launcher run build`: saída `0` (`544ms`).
+
+### 3. Opinião técnica honesta
+
+- Agora o usuário precisa apenas criar suas contas gratuitas, preencher os tokens desejados uma única vez em `.env.deploy.local` e rodar `tools/auto_deploy.ps1`. O único passo humano inevitável continua sendo a criação inicial do projeto no painel do Supabase/Render/Cloudflare e a autenticação única do `gh auth login`.

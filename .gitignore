@@ -21,5 +21,6 @@
 /logs/
 /crates/*/target/
 /.env.production.local
+/.env.deploy.local
 /data/
 /release-assets/

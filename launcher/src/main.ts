@@ -338,7 +338,7 @@ function render(): void {
               ${esc(isTauriRuntime() ? d.labels.runtimeNativeBadge : d.labels.runtimePreviewBadge)}
             </span>
             ${accountChip}
-            <a class="btn" href="${DISCORD_URL}" target="_blank" rel="noreferrer">${esc(d.actions.discord)}</a>
+            ${/^https?:\/\//i.test(DISCORD_URL) ? `<a class="btn" href="${esc(DISCORD_URL)}" target="_blank" rel="noreferrer">${esc(d.actions.discord)}</a>` : ""}
             <span class="muted" style="font-family:var(--font-mono);font-size:10px">${esc(updaterText)}</span>
             <button id="btn-check-updates" class="btn">${esc(d.actions.checkUpdates)}</button>
             ${

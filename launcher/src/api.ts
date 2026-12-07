@@ -118,7 +118,10 @@ export interface StudioExportResult {
   max_glb_triangles: number;
 }
 
-export const DISCORD_URL = "https://discord.gg/kairos-arena";
+const RAW_META_ENV =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
+export const DISCORD_URL = String(RAW_META_ENV.VITE_KAIROS_DISCORD_URL ?? "").trim();
 
 const ACCOUNT_STORAGE_KEY = "kairos_launcher_account_v1";
 
