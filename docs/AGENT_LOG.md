@@ -1145,3 +1145,23 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Como os contadores reais de download do **GitHub Releases** e o pulso ao vivo do **Signaling** alimentam o dashboard de forma independente, o painel `/insights` entrega números reais imediatamente mesmo antes de o SQL histórico estar ativo. Para destravar a persistência histórica completa no painel web e os gráficos por dia/lutador/arena/rota, é necessário executar a **Seção 10** de [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no SQL Editor do Supabase e garantir o redeploy do serviço `kairos-signal` no Render.
+
+---
+
+## Rollout em Produção dos Insights (`Supabase` + `Render` + `GitHub Pages`) (`2026-12-08`)
+
+### 1. O que foi feito
+
+- Aplicada a **Seção 10** de [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no projeto Supabase de produção (`wfabxcflgwagkjafangg`) via Supabase Management API, criando `public.ecosystem_events` (RLS ativa) e a RPC pública `public.get_ecosystem_insights(integer)`.
+- Validados todos os endpoints em produção após deploy simultâneo do GitHub Pages e do Render.
+
+### 2. Resultados medidos
+
+- **Supabase Management API (`/database/query`):** `HTTP 201` (`ecosystem_events`, `rls=True`, `window_days=30`, `by_day_len=30`).
+- **Supabase PostgREST RPC pública (`/rest/v1/rpc/get_ecosystem_insights`):** **`HTTP 200`** (`totals_keys=11`).
+- **Render Signaling Live (`https://kairos-signal.onrender.com/insights`):** **`HTTP 200`**.
+- **GitHub Pages (`https://matheusjustino-08.github.io/Kairos/pt-BR/insights/`):** **`HTTP 200`**.
+
+### 3. Opinião técnica honesta
+
+- Todo o pipeline de observabilidade (Site, GitHub Releases, Signaling ao vivo e Warehouse Supabase) está 100% conectado em produção. Resta apenas gerar uma nova tag de release (ex.: `v1.0.5`) quando desejar distribuir aos usuários finais os binários desktop do Launcher e do `kairos-app` com telemetria opt-out e o novo instalador visual embutidos.
