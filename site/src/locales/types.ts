@@ -216,14 +216,28 @@ export interface SiteDictionary {
     submitSignIn: string;
     submitSignUp: string;
     submitRecover: string;
+    submitting: string;
     continueWithGoogle: string;
     continueAsGuest: string;
     googleNotConfigured: string;
+    confirmEmailNotice: string;
     recoverySent: string;
     signedInAs: string;
     offlineBadge: string;
     cloudBadge: string;
     close: string;
+    errors: {
+      invalid_credentials: string;
+      email_not_confirmed: string;
+      email_already_registered: string;
+      google_disabled: string;
+      weak_password: string;
+      rate_limited: string;
+      network_error: string;
+      session_expired: string;
+      timeout: string;
+      unknown: string;
+    };
   };
   downloadPage: {
     badge: string;
@@ -406,6 +420,7 @@ export interface SiteDictionary {
     badge: string;
     heading: string;
     sub: string;
+    loadingProfile: string;
     loggedOutTitle: string;
     loggedOutBody: string;
     signInBtn: string;
@@ -417,9 +432,16 @@ export interface SiteDictionary {
     savedNote: string;
     displayNameLabel: string;
     usernameLabel: string;
+    usernameHint: string;
     avatarBadgeLabel: string;
     favoriteFighterLabel: string;
     preferredLangLabel: string;
+    invalidUsername: string;
+    usernameTaken: string;
+    rlsDenied: string;
+    saveErrorGeneric: string;
+    timeoutNotice: string;
+    retryBtn: string;
     statsTitle: string;
     eloLabel: string;
     winsLabel: string;

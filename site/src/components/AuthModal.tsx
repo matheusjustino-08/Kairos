@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import type { SiteDictionary } from "@/locales/types";
+import { useEffect, useState } from "react";
+import type { SiteDictionary, SiteLocale } from "@/locales/types";
 import {
-  buildGoogleOAuthUrl,
+  classifyAuthError,
+  getSupabaseConfig,
   requestPasswordRecovery,
   signInAsGuest,
   signInWithEmail,
+  signInWithGoogle,
   signUpWithEmail,
   type KairosAuthUser,
 } from "@/lib/supabaseAuth";
@@ -15,12 +17,19 @@ interface AuthModalProps {
   open: boolean;
   onClose: () => void;
   dict: SiteDictionary["auth"];
+  locale?: SiteLocale;
   onAuthenticated: (user: KairosAuthUser) => void;
 }
 
 type AuthTab = "signin" | "signup" | "recover";
 
-export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalProps) {
+export function AuthModal({
+  open,
+  onClose,
+  dict,
+  locale = "en",
+  onAuthenticated,
+}: AuthModalProps) {
   const [tab, setTab] = useState<AuthTab>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,12 +39,47 @@ export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalPro
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) {
+      setBusy(false);
+      setError(null);
+      setNotice(null);
+    }
+  }, [open]);
+
   if (!open) return null;
 
-  const googleUrl = buildGoogleOAuthUrl();
+  const supabaseConfigured = getSupabaseConfig().configured;
+
+  const translateError = (err: unknown): string => {
+    const code = classifyAuthError(err);
+    switch (code) {
+      case "invalid_credentials":
+        return dict.errors.invalid_credentials;
+      case "email_not_confirmed":
+        return dict.errors.email_not_confirmed;
+      case "email_already_registered":
+        return dict.errors.email_already_registered;
+      case "google_disabled":
+        return dict.errors.google_disabled;
+      case "weak_password":
+        return dict.errors.weak_password;
+      case "rate_limited":
+        return dict.errors.rate_limited;
+      case "network_error":
+        return dict.errors.network_error;
+      case "session_expired":
+        return dict.errors.session_expired;
+      case "timeout":
+        return dict.errors.timeout;
+      default:
+        return dict.errors.unknown;
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -50,15 +94,38 @@ export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalPro
           password,
           displayName,
           favoriteFighter,
+          locale,
         });
-        onAuthenticated(res.user);
-        onClose();
+        if (res.requiresEmailConfirmation || !res.user) {
+          setNotice(dict.confirmEmailNotice);
+        } else {
+          onAuthenticated(res.user);
+          onClose();
+        }
       } else {
-        await requestPasswordRecovery(email);
+        await requestPasswordRecovery(email, locale);
         setNotice(dict.recoverySent);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(translateError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleClick = async () => {
+    if (busy) return;
+    setError(null);
+    setNotice(null);
+    if (!supabaseConfigured) {
+      setNotice(dict.googleNotConfigured);
+      return;
+    }
+    setBusy(true);
+    try {
+      await signInWithGoogle(locale);
+    } catch (err) {
+      setError(translateError(err));
     } finally {
       setBusy(false);
     }
@@ -126,6 +193,7 @@ export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalPro
                 <input
                   type="text"
                   required
+                  maxLength={24}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Challenger"
@@ -196,7 +264,9 @@ export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalPro
             disabled={busy}
             className="w-full border border-[#FF4F17] bg-[#FF4F17] py-2.5 font-mono text-xs font-bold uppercase tracking-[0.16em] text-[#090A0C] hover:bg-[#F4F3EF] hover:border-[#F4F3EF] cursor-pointer transition-colors disabled:opacity-60"
           >
-            {tab === "signin"
+            {busy
+              ? dict.submitting
+              : tab === "signin"
               ? dict.submitSignIn
               : tab === "signup"
               ? dict.submitSignUp
@@ -204,27 +274,24 @@ export function AuthModal({ open, onClose, dict, onAuthenticated }: AuthModalPro
           </button>
 
           <div className="border-t border-[#242832] pt-3 space-y-2.5">
-            {googleUrl ? (
-              <a
-                href={googleUrl}
-                className="block w-full border border-[#242832] bg-[#090A0C] py-2.5 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17]"
-              >
-                {dict.continueWithGoogle}
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setNotice(dict.googleNotConfigured)}
-                className="w-full border border-[#242832] bg-[#090A0C] py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:border-[#F4F3EF] hover:text-[#F4F3EF] cursor-pointer"
-              >
-                {dict.continueWithGoogle}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleGoogleClick}
+              className={`w-full border border-[#242832] bg-[#090A0C] py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] cursor-pointer disabled:opacity-60 ${
+                supabaseConfigured
+                  ? "text-[#F4F3EF] hover:border-[#FF4F17]"
+                  : "text-[#8A919E] hover:border-[#F4F3EF] hover:text-[#F4F3EF]"
+              }`}
+            >
+              {dict.continueWithGoogle}
+            </button>
 
             <button
               type="button"
+              disabled={busy}
               onClick={handleGuest}
-              className="w-full border border-[#242832] py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:border-[#18D26E] hover:text-[#18D26E] cursor-pointer"
+              className="w-full border border-[#242832] py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#8A919E] hover:border-[#18D26E] hover:text-[#18D26E] cursor-pointer disabled:opacity-60"
             >
               {dict.continueAsGuest}
             </button>

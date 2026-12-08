@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { withBasePath } from "@/lib/basePath";
-import { getSavedSession, saveSession, type KairosAuthUser } from "@/lib/supabaseAuth";
+import { signOutAccount, subscribeAuthSession, type KairosAuthUser } from "@/lib/supabaseAuth";
 import type { SiteDictionary, SiteLocale } from "@/locales/types";
 import { SUPPORTED_LOCALES } from "@/locales/types";
 import { AuthModal } from "./AuthModal";
@@ -33,7 +33,10 @@ export function SiteHeader({
   const [user, setUser] = useState<KairosAuthUser | null>(null);
 
   useEffect(() => {
-    setUser(getSavedSession());
+    const unsubscribe = subscribeAuthSession((snap) => {
+      setUser(snap.user);
+    });
+    return unsubscribe;
   }, []);
 
   const prefix = localizedPrefix || locale !== "en" ? `/${locale}` : "";
@@ -115,8 +118,7 @@ export function SiteHeader({
                 <button
                   type="button"
                   onClick={() => {
-                    saveSession(null);
-                    setUser(null);
+                    void signOutAccount();
                   }}
                   className="border-l border-[#242832] pl-2 text-[#8A919E] hover:text-[#FF4F17] cursor-pointer"
                 >
@@ -244,8 +246,7 @@ export function SiteHeader({
                 <button
                   type="button"
                   onClick={() => {
-                    saveSession(null);
-                    setUser(null);
+                    void signOutAccount();
                     setMobileOpen(false);
                   }}
                   className="text-[#8A919E] hover:text-[#FF4F17] cursor-pointer"
@@ -262,6 +263,7 @@ export function SiteHeader({
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         dict={dict.auth}
+        locale={locale}
         onAuthenticated={(u) => setUser(u)}
       />
     </>
