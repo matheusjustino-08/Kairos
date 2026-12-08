@@ -129,6 +129,7 @@ impl FighterSelectUi {
         let title = i18n.get(locale, "fighter_select.title").to_owned();
 
         egui::Window::new(title)
+            .frame(crate::ui_theme::kairos_window_frame())
             .default_width(430.0)
             .show(ctx, |ui| {
                 if online_locked {

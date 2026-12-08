@@ -88,12 +88,12 @@ impl TutorialState {
         if !self.active || self.completed {
             return;
         }
-        state.fighters[0].hp = cfg.fighters[0].max_hp.max(1000);
+        state.fighters[0].hp = kairos_sim::effective_max_hp(cfg.fighters[0].max_hp, &state.rules);
         if self.lesson_idx >= 3 {
             state.fighters[0].kairos_meter = MAX_KAIROS_METER;
         }
-        let p2_max = cfg.fighters[1].max_hp.max(1000);
-        if self.lesson_idx != 3 && state.fighters[1].hp < p2_max / 4 {
+        let p2_max = kairos_sim::effective_max_hp(cfg.fighters[1].max_hp, &state.rules);
+        if self.lesson_idx != 3 && state.fighters[1].hp < (p2_max / 4).max(1) {
             state.fighters[1].hp = p2_max;
         }
     }

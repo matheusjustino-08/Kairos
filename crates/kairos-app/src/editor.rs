@@ -94,6 +94,7 @@ impl EditorState {
 
         let title = i18n.get(locale, "editor.title").to_owned();
         egui::Window::new(title)
+            .frame(crate::ui_theme::kairos_window_frame())
             .default_width(390.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {

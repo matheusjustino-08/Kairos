@@ -10,7 +10,13 @@ use kairos_net::{
 };
 
 use crate::i18n::{I18n, Locale};
-use crate::ui_theme::discord_url;
+use crate::ui_screens::compute_main_menu_zones;
+use crate::ui_theme::{
+    BG_PANEL, BG_PANEL_ELEVATED, DANGER_RED, GUARD_AMBER, HAIRLINE, HAIRLINE_BRIGHT,
+    SIGNAL_ACCENT, STAMINA_CYAN, TEXT_MUTED, TEXT_PRIMARY, discord_url, font_body, font_display,
+    font_mono, kairos_window_frame,
+};
+use crate::ui_widgets::{draw_chamfered_rect, draw_vignette_scrim, fullscreen_overlay_area};
 
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const HIGH_PING_THRESHOLD_MS: u32 = 140;
@@ -367,7 +373,8 @@ impl OnlineUiState {
         i18n: &I18n,
         online: &mut OnlineSessionManager,
         network: &NetworkIceConfig,
-    ) {
+    ) -> bool {
+        let mut back_to_menu = false;
         let ping_ms = online.metrics.ping_ms;
         let ping_str = ping_ms.to_string();
         let jitter_str = format!("{:.1}", online.metrics.jitter_ms);
@@ -384,34 +391,34 @@ impl OnlineUiState {
             &[("ping", &ping_str), ("jitter", &jitter_str)],
         );
 
-        // Compact top-right telemetry badge visible during active room/match.
-        if online.is_active() {
-            egui::Window::new(i18n.get(locale, "menu.online_visual_locked"))
-                .anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0])
-                .title_bar(false)
-                .resizable(false)
+        // Compact dark top-right telemetry badge visible during active room/match.
+        if online.is_active() && !self.open {
+            egui::Area::new(egui::Id::unique("kairos_online_telemetry_badge"))
+                .anchor(egui::Align2::RIGHT_TOP, [-16.0, 96.0])
+                .interactable(false)
                 .show(ctx, |ui| {
-                    let color = if ping_ms > HIGH_PING_THRESHOLD_MS {
-                        egui::Color32::from_rgb(255, 79, 23)
-                    } else {
-                        egui::Color32::from_rgb(245, 195, 80)
-                    };
-                    ui.colored_label(color, &ping_jitter_text);
-                    ui.small(i18n.format(
-                        locale,
-                        "net.rollback_stability",
-                        &[
-                            ("rb", "2"),
-                            ("stab", i18n.get(locale, stability_key)),
-                        ],
-                    ));
-                    ui.small(i18n.get(locale, "menu.online_visual_locked"));
+                    kairos_window_frame().show(ui, |ui| {
+                        let color = if ping_ms > HIGH_PING_THRESHOLD_MS {
+                            SIGNAL_ACCENT
+                        } else {
+                            GUARD_AMBER
+                        };
+                        ui.colored_label(color, &ping_jitter_text);
+                        ui.small(i18n.format(
+                            locale,
+                            "net.rollback_stability",
+                            &[
+                                ("rb", "2"),
+                                ("stab", i18n.get(locale, stability_key)),
+                            ],
+                        ));
+                    });
                 });
         }
 
         if !self.open {
             self.warmup_triggered_for_open = false;
-            return;
+            return false;
         }
         if !self.warmup_triggered_for_open {
             self.warmup_triggered_for_open = true;
@@ -421,224 +428,389 @@ impl OnlineUiState {
 
         self.poll_quick_play_if_due(online, network, locale, i18n);
 
-        let title = i18n.get(locale, "net.title").to_owned();
-        egui::Window::new(title)
-            .default_width(470.0)
+        let screen = ctx.content_rect();
+        let zones = compute_main_menu_zones(screen, false);
+        let s = zones.ui_scale;
+        let pad_x = (40.0 * s).clamp(20.0, 52.0);
+        let modal_open =
+            self.high_ping_confirm_room.is_some() || self.missing_mods_prompt.is_some();
+
+        fullscreen_overlay_area("kairos_online_screen", egui::Order::Foreground)
+            .interactable(!modal_open)
             .show(ctx, |ui| {
-                let short_hash = &hash_hex(&online.logic_hash)[..16];
-                ui.horizontal(|ui| {
-                    ui.label(i18n.format(locale, "net.logic_hash_label", &[("hash", short_hash)]));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.hyperlink_to(i18n.get(locale, "menu.discord"), discord_url());
-                    });
-                });
+                ui.set_clip_rect(screen);
+                let painter = ui.painter();
+                draw_vignette_scrim(painter, screen, false, 0.94);
 
-                ui.horizontal(|ui| {
-                    ui.label(i18n.get(locale, "net.player_tag"));
-                    ui.text_edit_singleline(&mut self.player_name);
-                });
+                // TopBar
+                let title_pos = egui::Pos2::new(zones.top_bar.min.x + pad_x, zones.top_bar.min.y + 18.0 * s);
+                painter.text(
+                    title_pos,
+                    egui::Align2::LEFT_TOP,
+                    i18n.get(locale, "net.screen_title").to_uppercase(),
+                    font_display((34.0 * s).clamp(24.0, 40.0)),
+                    SIGNAL_ACCENT,
+                );
+                painter.text(
+                    egui::Pos2::new(title_pos.x, title_pos.y + (38.0 * s).clamp(26.0, 44.0)),
+                    egui::Align2::LEFT_TOP,
+                    i18n.get(locale, "net.screen_subtitle"),
+                    font_body((13.0 * s).clamp(11.0, 15.0)),
+                    TEXT_MUTED,
+                );
 
-                ui.horizontal(|ui| {
-                    ui.label(i18n.get(locale, "net.signaling_url"));
-                    ui.text_edit_singleline(&mut self.signaling_url);
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label(i18n.get(locale, "net.room_code"));
-                    ui.text_edit_singleline(&mut self.room_code);
-                });
-
-                ui.horizontal(|ui| {
-                    if ui.button(i18n.get(locale, "net.create_room")).clicked() {
-                        self.wo_banner = None;
-                        self.online_match_reported = false;
-                        let code = generate_local_room_code();
-                        self.room_code = code.clone();
-                        let seed = seed_from_clock();
-                        let mut net_cfg = network.clone();
-                        net_cfg.signaling_url = self.signaling_url.trim().to_owned();
-                        online.connect_with_network_config(&code, seed, &net_cfg);
-                    }
-                    if ui.button(i18n.get(locale, "net.join_room")).clicked() {
-                        let code = self.room_code.trim().to_ascii_uppercase();
-                        self.room_code = code.clone();
-                        if online.metrics.ping_ms > HIGH_PING_THRESHOLD_MS {
-                            self.high_ping_confirm_room = Some((code, online.metrics.ping_ms));
+                let back_w = (128.0 * s).clamp(96.0, 150.0);
+                let back_h = (34.0 * s).clamp(28.0, 38.0);
+                let back_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(
+                        zones.top_bar.max.x - pad_x - back_w,
+                        zones.top_bar.center().y - back_h * 0.5,
+                    ),
+                    egui::Vec2::new(back_w, back_h),
+                );
+                let back_resp =
+                    ui.interact(back_rect, ui.make_persistent_id("net_back_btn"), egui::Sense::click());
+                draw_chamfered_rect(
+                    ui.painter(),
+                    back_rect,
+                    6.0,
+                    if back_resp.hovered() {
+                        BG_PANEL_ELEVATED
+                    } else {
+                        BG_PANEL
+                    },
+                    egui::Stroke::new(
+                        1.0,
+                        if back_resp.hovered() {
+                            SIGNAL_ACCENT
                         } else {
-                            self.wo_banner = None;
-                            self.online_match_reported = false;
-                            let seed = seed_from_clock();
-                            let mut net_cfg = network.clone();
-                            net_cfg.signaling_url = self.signaling_url.trim().to_owned();
-                            online.connect_with_network_config(&code, seed, &net_cfg);
-                        }
-                    }
-                    if online.is_active() && ui.button(i18n.get(locale, "net.leave_room")).clicked()
-                    {
-                        online.disconnect();
-                    }
-                });
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if self.quickplay_ticket_id.is_some() {
-                        if ui.button(i18n.get(locale, "net.cancel_quickplay")).clicked() {
-                            self.cancel_quick_play();
-                        }
-                    } else if ui.button(i18n.get(locale, "net.quick_play")).clicked() {
-                        self.start_quick_play(online, network, locale, i18n);
-                    }
-                    if ui.button(i18n.get(locale, "net.refresh_lobbies")).clicked() {
-                        self.trigger_background_warmup();
-                    }
-                    if let Some(rtt) = self.measured_rtt_ms {
-                        ui.small(i18n.format(locale, "net.measured_ping", &[("ms", &rtt.to_string())]));
-                    }
-                });
-                if !self.warmup_ready
-                    && let Some(started) = self.warmup_started_at
-                    && started.elapsed() >= Duration::from_secs(3)
-                {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(245, 195, 80),
-                        i18n.get(locale, "net.waking_server"),
-                    );
-                }
-                if let Some(ref qp) = self.quickplay_status {
-                    ui.colored_label(egui::Color32::from_rgb(0, 229, 179), qp);
+                            HAIRLINE_BRIGHT
+                        },
+                    ),
+                );
+                ui.painter().text(
+                    back_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} (ESC)", i18n.get(locale, "net.back_btn")),
+                    font_body((12.5 * s).clamp(11.0, 14.0)),
+                    TEXT_PRIMARY,
+                );
+                if back_resp.clicked() {
+                    back_to_menu = true;
                 }
 
-                ui.separator();
-                ui.strong(i18n.get(locale, "net.public_lobbies_title"));
-                if self.public_lobbies.is_empty() {
-                    ui.small(i18n.get(locale, "net.no_public_lobbies"));
-                } else {
-                    egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
-                        let lobbies = self.public_lobbies.clone();
-                        for room in lobbies {
-                            ui.horizontal(|ui| {
-                                let short_hash = &room.required_logic_hash
-                                    [..room.required_logic_hash.len().min(10)];
-                                let rtt_ms = self.measured_rtt_ms.unwrap_or(room.host_ping_ms);
-                                ui.monospace(format!(
-                                    "[{}] {} ({}/{}) {} {}ms [{}]",
-                                    room.room_code,
-                                    room.lobby_name,
-                                    room.player_count,
-                                    room.max_players,
-                                    room.region,
-                                    rtt_ms,
-                                    short_hash
-                                ));
-                                if ui.button(i18n.get(locale, "net.join_room")).clicked() {
-                                    self.room_code = room.room_code.clone();
-                                    let seed = seed_from_clock();
-                                    let mut net_cfg = network.clone();
-                                    net_cfg.signaling_url = self.signaling_url.trim().to_owned();
-                                    online.connect_with_network_config(
-                                        &room.room_code,
-                                        seed,
-                                        &net_cfg,
-                                    );
+                // ContentArea
+                let content_rect = egui::Rect::from_min_max(
+                    egui::Pos2::new(zones.content_area.min.x + pad_x, zones.content_area.min.y + 8.0),
+                    egui::Pos2::new(zones.content_area.max.x - pad_x, zones.content_area.max.y - 8.0),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                    ui.set_clip_rect(content_rect);
+                    egui::ScrollArea::vertical()
+                        .id_salt("kairos_online_content_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let wide = content_rect.width() >= 760.0;
+                            let cols = if wide { 2 } else { 1 };
+                            ui.columns(cols, |columns| {
+                                // Column 0: Matchmaking & Room Code
+                                egui::Frame::NONE
+                                    .fill(BG_PANEL)
+                                    .stroke(egui::Stroke::new(1.0, HAIRLINE))
+                                    .inner_margin(egui::Margin::same(14))
+                                    .show(&mut columns[0], |ui| {
+                                        ui.set_min_width((ui.available_width() - 4.0).max(180.0));
+                                        ui.horizontal(|ui| {
+                                            ui.label(i18n.get(locale, "net.player_tag"));
+                                            ui.text_edit_singleline(&mut self.player_name);
+                                        });
+                                        ui.add_space(6.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            if self.quickplay_ticket_id.is_some() {
+                                                if ui.button(i18n.get(locale, "net.cancel_quickplay")).clicked() {
+                                                    self.cancel_quick_play();
+                                                }
+                                            } else if ui.button(i18n.get(locale, "net.quick_play_clean")).clicked() {
+                                                self.start_quick_play(online, network, locale, i18n);
+                                            }
+                                            if ui.button(i18n.get(locale, "net.create_room")).clicked() {
+                                                self.wo_banner = None;
+                                                self.online_match_reported = false;
+                                                let code = generate_local_room_code();
+                                                self.room_code = code.clone();
+                                                let seed = seed_from_clock();
+                                                let mut net_cfg = network.clone();
+                                                net_cfg.signaling_url = self.signaling_url.trim().to_owned();
+                                                online.connect_with_network_config(&code, seed, &net_cfg);
+                                            }
+                                            if online.is_active()
+                                                && ui.button(i18n.get(locale, "net.leave_room")).clicked()
+                                            {
+                                                online.disconnect();
+                                            }
+                                        });
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(i18n.get(locale, "net.room_code_hint"));
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.room_code)
+                                                    .desired_width(110.0),
+                                            );
+                                            if ui.button(i18n.get(locale, "net.join_room")).clicked() {
+                                                let code = self.room_code.trim().to_ascii_uppercase();
+                                                self.room_code = code.clone();
+                                                if online.metrics.ping_ms > HIGH_PING_THRESHOLD_MS {
+                                                    self.high_ping_confirm_room =
+                                                        Some((code, online.metrics.ping_ms));
+                                                } else {
+                                                    self.wo_banner = None;
+                                                    self.online_match_reported = false;
+                                                    let seed = seed_from_clock();
+                                                    let mut net_cfg = network.clone();
+                                                    net_cfg.signaling_url =
+                                                        self.signaling_url.trim().to_owned();
+                                                    online.connect_with_network_config(
+                                                        &code, seed, &net_cfg,
+                                                    );
+                                                }
+                                            }
+                                        });
+
+                                        if !self.warmup_ready
+                                            && let Some(started) = self.warmup_started_at
+                                            && started.elapsed() >= Duration::from_secs(3)
+                                        {
+                                            ui.add_space(4.0);
+                                            ui.colored_label(
+                                                GUARD_AMBER,
+                                                i18n.get(locale, "net.waking_server"),
+                                            );
+                                        }
+                                        if let Some(ref qp) = self.quickplay_status {
+                                            ui.add_space(4.0);
+                                            ui.colored_label(STAMINA_CYAN, qp);
+                                        }
+
+                                        ui.separator();
+                                        let status_text = match &online.phase {
+                                            OnlinePhase::Idle => {
+                                                i18n.get(locale, "net.status_idle").to_owned()
+                                            }
+                                            OnlinePhase::WaitingPeer { room_code } => i18n.format(
+                                                locale,
+                                                "net.status_waiting_peer",
+                                                &[("code", room_code)],
+                                            ),
+                                            OnlinePhase::Handshaking { .. } => {
+                                                i18n.get(locale, "net.status_handshake").to_owned()
+                                            }
+                                            OnlinePhase::Running { local_player } => i18n.format(
+                                                locale,
+                                                "net.status_active",
+                                                &[("player", &(local_player + 1).to_string())],
+                                            ),
+                                            OnlinePhase::Failed(NetError::ModMismatch {
+                                                local,
+                                                remote,
+                                            }) => i18n.format(
+                                                locale,
+                                                "net.mod_mismatch",
+                                                &[
+                                                    ("local", &local[..12.min(local.len())]),
+                                                    ("remote", &remote[..12.min(remote.len())]),
+                                                ],
+                                            ),
+                                            OnlinePhase::Failed(err @ NetError::Socket(_)) => {
+                                                i18n.format(
+                                                    locale,
+                                                    "net.signaling_error",
+                                                    &[("err", &err.to_string())],
+                                                )
+                                            }
+                                            OnlinePhase::Failed(err) => i18n.format(
+                                                locale,
+                                                "net.handshake_failed",
+                                                &[("err", &err.to_string())],
+                                            ),
+                                        };
+                                        ui.label(status_text);
+                                        if let Some(rtt) = self.measured_rtt_ms {
+                                            ui.small(i18n.format(
+                                                locale,
+                                                "net.measured_ping",
+                                                &[("ms", &rtt.to_string())],
+                                            ));
+                                        }
+                                        if let Some(ref wo) = self.wo_banner {
+                                            ui.colored_label(GUARD_AMBER, wo);
+                                        }
+                                        if let Some(ref banner) = self.status_banner {
+                                            ui.colored_label(STAMINA_CYAN, banner);
+                                        }
+                                    });
+
+                                // Column 1 (or stacked below on narrow widths): Public Lobbies & Leaderboard
+                                let right_col = if wide { 1 } else { 0 };
+                                if !wide {
+                                    columns[0].add_space(10.0);
                                 }
+                                egui::Frame::NONE
+                                    .fill(BG_PANEL)
+                                    .stroke(egui::Stroke::new(1.0, HAIRLINE))
+                                    .inner_margin(egui::Margin::same(14))
+                                    .show(&mut columns[right_col], |ui| {
+                                        ui.set_min_width((ui.available_width() - 4.0).max(180.0));
+                                        ui.horizontal(|ui| {
+                                            ui.strong(i18n.get(locale, "net.public_lobbies_title"));
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .button(i18n.get(locale, "net.refresh_lobbies"))
+                                                        .clicked()
+                                                    {
+                                                        self.trigger_background_warmup();
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        if self.public_lobbies.is_empty() {
+                                            ui.small(i18n.get(locale, "net.no_public_lobbies"));
+                                        } else {
+                                            egui::ScrollArea::vertical()
+                                                .id_salt("kairos_public_lobbies_scroll")
+                                                .max_height(130.0)
+                                                .show(ui, |ui| {
+                                                    let lobbies = self.public_lobbies.clone();
+                                                    for room in lobbies {
+                                                        ui.horizontal(|ui| {
+                                                            let rtt_ms = self
+                                                                .measured_rtt_ms
+                                                                .unwrap_or(room.host_ping_ms);
+                                                            ui.label(format!(
+                                                                "[{}] {} ({}/{}) · {} · {} ms",
+                                                                room.room_code,
+                                                                room.lobby_name,
+                                                                room.player_count,
+                                                                room.max_players,
+                                                                room.region,
+                                                                rtt_ms
+                                                            ));
+                                                            if ui
+                                                                .button(i18n.get(locale, "net.join_room"))
+                                                                .clicked()
+                                                            {
+                                                                self.room_code =
+                                                                    room.room_code.clone();
+                                                                let seed = seed_from_clock();
+                                                                let mut net_cfg = network.clone();
+                                                                net_cfg.signaling_url =
+                                                                    self.signaling_url.trim().to_owned();
+                                                                online.connect_with_network_config(
+                                                                    &room.room_code,
+                                                                    seed,
+                                                                    &net_cfg,
+                                                                );
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                        }
+
+                                        ui.separator();
+                                        ui.strong(i18n.get(locale, "net.leaderboard_title"));
+                                        if self.leaderboard.is_empty() {
+                                            ui.small(i18n.get(locale, "net.no_leaderboard"));
+                                        } else {
+                                            for (idx, row) in self.leaderboard.iter().take(5).enumerate() {
+                                                ui.label(format!(
+                                                    "#{} {} — {} ELO ({}W / {}L)",
+                                                    idx + 1,
+                                                    row.player_name,
+                                                    row.elo,
+                                                    row.wins,
+                                                    row.losses
+                                                ));
+                                            }
+                                        }
+
+                                        if !self.match_history.is_empty() {
+                                            ui.separator();
+                                            ui.strong(i18n.get(locale, "net.history_title"));
+                                            for rec in self.match_history.iter().take(4) {
+                                                let wo_tag = if rec.is_wo { " [W.O.]" } else { "" };
+                                                ui.small(format!(
+                                                    "{} ({}) vs {} ({}) · {}-{}{}",
+                                                    rec.p1_name,
+                                                    rec.p1_fighter,
+                                                    rec.p2_name,
+                                                    rec.p2_fighter,
+                                                    rec.p1_rounds,
+                                                    rec.p2_rounds,
+                                                    wo_tag
+                                                ));
+                                            }
+                                        }
+                                    });
                             });
-                        }
-                    });
-                }
 
-                ui.separator();
-                ui.strong(i18n.get(locale, "net.leaderboard_title"));
-                if self.leaderboard.is_empty() {
-                    ui.small(i18n.get(locale, "net.no_leaderboard"));
-                } else {
-                    for (idx, row) in self.leaderboard.iter().take(5).enumerate() {
-                        ui.monospace(format!(
-                            "#{} {:<14} {} ELO ({}W/{}L, {} WO)",
-                            idx + 1,
-                            row.player_name,
-                            row.elo,
-                            row.wins,
-                            row.losses,
-                            row.wo_losses
-                        ));
-                    }
-                }
+                            ui.add_space(10.0);
+                            egui::Frame::NONE
+                                .fill(BG_PANEL)
+                                .stroke(egui::Stroke::new(1.0, HAIRLINE))
+                                .inner_margin(egui::Margin::same(10))
+                                .show(ui, |ui| {
+                                    egui::CollapsingHeader::new(i18n.get(locale, "net.advanced_section"))
+                                        .default_open(false)
+                                        .show(ui, |ui| {
+                                            let short_hash = &hash_hex(&online.logic_hash)[..16];
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.monospace(i18n.format(
+                                                    locale,
+                                                    "net.logic_hash_label",
+                                                    &[("hash", short_hash)],
+                                                ));
+                                                ui.hyperlink_to(
+                                                    i18n.get(locale, "menu.discord"),
+                                                    discord_url(),
+                                                );
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label(i18n.get(locale, "net.signaling_url"));
+                                                ui.text_edit_singleline(&mut self.signaling_url);
+                                            });
+                                            ui.monospace(format!(
+                                                "{ping_jitter_text} | {}",
+                                                i18n.format(
+                                                    locale,
+                                                    "net.rollback_stability",
+                                                    &[
+                                                        ("rb", "2"),
+                                                        ("stab", i18n.get(locale, stability_key))
+                                                    ]
+                                                )
+                                            ));
+                                        });
+                                });
+                        });
+                });
 
-                if !self.match_history.is_empty() {
-                    ui.separator();
-                    ui.strong(i18n.get(locale, "net.history_title"));
-                    for rec in self.match_history.iter().take(4) {
-                        let wo_tag = if rec.is_wo { " [W.O.]" } else { "" };
-                        ui.small(format!(
-                            "{} ({}) vs {} ({}) -> {}-{}{}",
-                            rec.p1_name,
-                            rec.p1_fighter,
-                            rec.p2_name,
-                            rec.p2_fighter,
-                            rec.p1_rounds,
-                            rec.p2_rounds,
-                            wo_tag
-                        ));
-                    }
-                }
-
-                ui.separator();
-                let status_text = match &online.phase {
-                    OnlinePhase::Idle => i18n.get(locale, "net.status_idle").to_owned(),
-                    OnlinePhase::WaitingPeer { room_code } => i18n.format(
-                        locale,
-                        "net.status_waiting_peer",
-                        &[("code", room_code)],
-                    ),
-                    OnlinePhase::Handshaking { .. } => {
-                        i18n.get(locale, "net.status_handshake").to_owned()
-                    }
-                    OnlinePhase::Running { local_player } => i18n.format(
-                        locale,
-                        "net.status_active",
-                        &[("player", &(local_player + 1).to_string())],
-                    ),
-                    OnlinePhase::Failed(NetError::ModMismatch { local, remote }) => i18n.format(
-                        locale,
-                        "net.mod_mismatch",
-                        &[
-                            ("local", &local[..12.min(local.len())]),
-                            ("remote", &remote[..12.min(remote.len())]),
-                        ],
-                    ),
-                    OnlinePhase::Failed(err @ NetError::Socket(_)) => i18n.format(
-                        locale,
-                        "net.signaling_error",
-                        &[("err", &err.to_string())],
-                    ),
-                    OnlinePhase::Failed(err) => i18n.format(
-                        locale,
-                        "net.handshake_failed",
-                        &[("err", &err.to_string())],
-                    ),
-                };
-                ui.label(status_text);
-                ui.label(format!(
-                    "{ping_jitter_text} | {}",
-                    i18n.format(
-                        locale,
-                        "net.rollback_stability",
-                        &[("rb", "2"), ("stab", i18n.get(locale, stability_key))]
-                    )
-                ));
-                if let Some(ref wo) = self.wo_banner {
-                    ui.colored_label(egui::Color32::from_rgb(245, 195, 80), wo);
-                }
-                if let Some(ref banner) = self.status_banner {
-                    ui.separator();
-                    ui.colored_label(egui::Color32::from_rgb(0, 229, 179), banner);
-                }
+                // BottomBar hint
+                ui.painter().text(
+                    egui::Pos2::new(zones.hints_rect.min.x + pad_x, zones.hints_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    format!("ESC: {}", i18n.get(locale, "net.back_btn")),
+                    font_mono((11.0 * s).clamp(10.0, 12.5)),
+                    TEXT_MUTED,
+                );
             });
 
-        // High-Ping (>140ms) confirmation dialog
+        // High-Ping (>140ms) confirmation dialog (styled in KAIROS dark theme)
         if let Some((room_code, ping)) = self.high_ping_confirm_room.take() {
             let mut keep = true;
             egui::Window::new(i18n.get(locale, "net.high_ping_title"))
+                .frame(kairos_window_frame())
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
@@ -670,6 +842,8 @@ impl OnlineUiState {
             let mut keep_open = true;
             let mut trigger_download = false;
             egui::Window::new(i18n.get(locale, "net.missing_mods_title"))
+                .frame(kairos_window_frame())
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(420.0)
@@ -694,7 +868,7 @@ impl OnlineUiState {
                     }
                     if let Some(ref err) = prompt.error_msg {
                         ui.colored_label(
-                            egui::Color32::from_rgb(255, 59, 29),
+                            DANGER_RED,
                             i18n.format(locale, "net.download_failed", &[("err", err)]),
                         );
                     }
@@ -740,6 +914,7 @@ impl OnlineUiState {
                 self.missing_mods_prompt = Some(prompt);
             }
         }
+        back_to_menu
     }
 }
 

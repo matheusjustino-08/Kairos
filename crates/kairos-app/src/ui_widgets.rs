@@ -448,8 +448,8 @@ pub fn draw_health_bar(
         ));
     }
 
-    if fill > 0.002 {
-        let fw = rect.width() * fill;
+    if fill > 0.0 {
+        let fw = (rect.width() * fill).max(3.0).min(rect.width());
         let fill_rect = if right_aligned {
             Rect::from_min_max(Pos2::new(rect.max.x - fw, rect.min.y), rect.max)
         } else {

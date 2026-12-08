@@ -260,19 +260,69 @@ pub fn configure_theme_and_fonts(ctx: &egui::Context) {
 
     ctx.set_fonts(fonts);
 
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.options_mut(|o| o.theme_preference = egui::ThemePreference::Dark);
+
     let mut visuals = egui::Visuals::dark();
+    visuals.dark_mode = true;
     visuals.window_corner_radius = egui::CornerRadius::ZERO;
     visuals.menu_corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
     visuals.widgets.active.corner_radius = egui::CornerRadius::ZERO;
+    visuals.widgets.open.corner_radius = egui::CornerRadius::ZERO;
+
     visuals.panel_fill = BG_PANEL;
     visuals.window_fill = BG_PANEL;
-    visuals.window_stroke = egui::Stroke::new(1.0, HAIRLINE);
+    visuals.extreme_bg_color = BG_VOID;
+    visuals.faint_bg_color = BG_PANEL_ELEVATED;
+    visuals.code_bg_color = BG_VOID;
+    visuals.window_stroke = egui::Stroke::new(1.0, HAIRLINE_BRIGHT);
+    visuals.window_shadow = egui::epaint::Shadow::NONE;
+    visuals.popup_shadow = egui::epaint::Shadow::NONE;
+    visuals.override_text_color = Some(TEXT_PRIMARY);
+    visuals.hyperlink_color = SIGNAL_ACCENT;
     visuals.selection.bg_fill = SIGNAL_ACCENT;
     visuals.selection.stroke = egui::Stroke::new(1.0, TEXT_DARK);
+
+    visuals.widgets.noninteractive.bg_fill = BG_PANEL;
+    visuals.widgets.noninteractive.weak_bg_fill = BG_PANEL_ELEVATED;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, HAIRLINE);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_MUTED);
+
+    visuals.widgets.inactive.bg_fill = BG_PANEL_ELEVATED;
+    visuals.widgets.inactive.weak_bg_fill = BG_PANEL_ELEVATED;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, HAIRLINE);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(30, 34, 44);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(30, 34, 44);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, SIGNAL_ACCENT);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+
+    visuals.widgets.active.bg_fill = SIGNAL_ACCENT;
+    visuals.widgets.active.weak_bg_fill = SIGNAL_ACCENT;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TEXT_DARK);
+
+    visuals.widgets.open.bg_fill = BG_PANEL_ELEVATED;
+    visuals.widgets.open.weak_bg_fill = BG_PANEL_ELEVATED;
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, HAIRLINE_BRIGHT);
+    visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+
+    ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
+    ctx.set_visuals_of(egui::Theme::Light, visuals.clone());
     ctx.set_visuals(visuals);
+}
+
+/// Editorial dark frame used by compact floating tool panels and confirmation dialogs
+/// so no `egui::Window` ever renders light-gray defaults.
+pub fn kairos_window_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(BG_PANEL)
+        .stroke(egui::Stroke::new(1.0, HAIRLINE_BRIGHT))
+        .inner_margin(egui::Margin::same(12))
 }
 
 fn read_optional_font(candidate_paths: &[&str]) -> Option<Vec<u8>> {

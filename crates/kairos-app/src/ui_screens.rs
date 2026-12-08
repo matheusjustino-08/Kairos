@@ -97,11 +97,27 @@ pub enum UiScreenAction {
     OpenOnlineLobby,
     OpenReplays,
     Rematch,
+    ReturnToMainMenu,
+    LeaveOnlineRoom,
+    OpenTrainingOptions,
     SaveSettings,
     SaveControls,
     TestRumble,
     CycleLocale,
     ExitApp,
+}
+
+/// Unified pause menu entries shared across keyboard, gamepad, and pointer rendering.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PauseAction {
+    Resume,
+    TrainingOptions,
+    Rematch,
+    MoveList,
+    ChangeFighters,
+    Settings,
+    MainMenu,
+    LeaveRoom,
 }
 
 /// Manages screen state machine, explicit keyboard/gamepad focus indices, and 60 FPS UI animations.
@@ -316,6 +332,7 @@ pub struct UiFlowState {
     pub combo_trial_snapshot: Option<ComboTrialSession>,
     pub survival_best_streak: u32,
     pub spectator_hud: Option<SpectatorHudInfo>,
+    pub active_session_mode: SessionMode,
     pub gamepad_snapshot: crate::input_router::GamepadLiveSnapshot,
     pub pending_actions: Vec<UiScreenAction>,
 }
@@ -363,6 +380,7 @@ impl Default for UiFlowState {
             combo_trial_snapshot: None,
             survival_best_streak: 0,
             spectator_hud: None,
+            active_session_mode: SessionMode::Local,
             gamepad_snapshot: Default::default(),
             pending_actions: Vec::new(),
         }
@@ -372,6 +390,56 @@ impl Default for UiFlowState {
 impl UiFlowState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns the unified Pause menu options appropriate for the active mode and session.
+    pub fn pause_items_for_context(&self) -> Vec<PauseAction> {
+        match self.active_session_mode {
+            SessionMode::Online => vec![
+                PauseAction::Resume,
+                PauseAction::MoveList,
+                PauseAction::Settings,
+                PauseAction::LeaveRoom,
+            ],
+            SessionMode::Spectating | SessionMode::Replay | SessionMode::ReplayTakeover => vec![
+                PauseAction::Resume,
+                PauseAction::Settings,
+                PauseAction::MainMenu,
+            ],
+            SessionMode::Local => match self.launch_mode {
+                PendingLaunchMode::Training => vec![
+                    PauseAction::Resume,
+                    PauseAction::TrainingOptions,
+                    PauseAction::Settings,
+                    PauseAction::Rematch,
+                    PauseAction::MoveList,
+                    PauseAction::ChangeFighters,
+                    PauseAction::MainMenu,
+                ],
+                PendingLaunchMode::Tutorial | PendingLaunchMode::ComboTrials => vec![
+                    PauseAction::Resume,
+                    PauseAction::Rematch,
+                    PauseAction::Settings,
+                    PauseAction::MoveList,
+                    PauseAction::MainMenu,
+                ],
+                _ if self.in_tournament_match => vec![
+                    PauseAction::Resume,
+                    PauseAction::Rematch,
+                    PauseAction::Settings,
+                    PauseAction::MoveList,
+                    PauseAction::MainMenu,
+                ],
+                _ => vec![
+                    PauseAction::Resume,
+                    PauseAction::Rematch,
+                    PauseAction::Settings,
+                    PauseAction::MoveList,
+                    PauseAction::ChangeFighters,
+                    PauseAction::MainMenu,
+                ],
+            },
+        }
     }
 
     pub fn is_menu_or_paused(&self) -> bool {
@@ -993,10 +1061,16 @@ impl UiFlowState {
                             }
                         }
                         NavAction::Up if *paused && !*show_move_list => {
-                            *pause_cursor = (*pause_cursor + 6) % 7;
+                            let count = self.pause_items_for_context().len().max(1);
+                            if let AppScreen::InMatch { pause_cursor, .. } = &mut self.screen {
+                                *pause_cursor = (*pause_cursor + count - 1) % count;
+                            }
                         }
                         NavAction::Down if *paused && !*show_move_list => {
-                            *pause_cursor = (*pause_cursor + 1) % 7;
+                            let count = self.pause_items_for_context().len().max(1);
+                            if let AppScreen::InMatch { pause_cursor, .. } = &mut self.screen {
+                                *pause_cursor = (*pause_cursor + 1) % count;
+                            }
                         }
                         NavAction::Left | NavAction::Right | NavAction::Secondary
                             if *paused && *show_move_list =>
@@ -1153,31 +1227,72 @@ impl UiFlowState {
         current_p1: &str,
         current_p2: &str,
     ) {
-        match idx {
-            0 => {
-                if let AppScreen::InMatch { paused, show_move_list, .. } = &mut self.screen {
+        let items = self.pause_items_for_context();
+        let Some(&action) = items.get(idx).or_else(|| items.last()) else {
+            return;
+        };
+        match action {
+            PauseAction::Resume => {
+                if let AppScreen::InMatch {
+                    paused,
+                    show_move_list,
+                    ..
+                } = &mut self.screen
+                {
                     *paused = false;
                     *show_move_list = false;
                 }
             }
-            1 => {
+            PauseAction::TrainingOptions => {
+                if let AppScreen::InMatch {
+                    paused,
+                    show_move_list,
+                    ..
+                } = &mut self.screen
+                {
+                    *paused = false;
+                    *show_move_list = false;
+                }
+                self.pending_actions
+                    .push(UiScreenAction::OpenTrainingOptions);
+            }
+            PauseAction::Rematch => {
+                if let AppScreen::InMatch {
+                    paused,
+                    show_move_list,
+                    ..
+                } = &mut self.screen
+                {
+                    *paused = false;
+                    *show_move_list = false;
+                }
+                self.reset_match_hud();
+                self.pending_actions.push(UiScreenAction::Rematch);
+            }
+            PauseAction::MoveList => {
                 if let AppScreen::InMatch { show_move_list, .. } = &mut self.screen {
                     *show_move_list = true;
                 }
             }
-            2 => self.enter_screen(AppScreen::Settings {
+            PauseAction::Settings => self.enter_screen(AppScreen::Settings {
                 return_to_match: true,
                 tab: 0,
                 row_cursor: 0,
                 awaiting_rebind: None,
             }),
-            3 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
-            4 => self.pending_actions.push(UiScreenAction::CycleLocale),
-            5 => {
+            PauseAction::ChangeFighters => {
+                self.open_character_select(pack, current_p1, current_p2, self.launch_mode);
+            }
+            PauseAction::LeaveRoom => {
                 self.reset_match_hud();
+                self.pending_actions.push(UiScreenAction::LeaveOnlineRoom);
                 self.enter_screen(AppScreen::MainMenu);
             }
-            _ => self.pending_actions.push(UiScreenAction::ExitApp),
+            PauseAction::MainMenu => {
+                self.reset_match_hud();
+                self.pending_actions.push(UiScreenAction::ReturnToMainMenu);
+                self.enter_screen(AppScreen::MainMenu);
+            }
         }
     }
 
@@ -1208,6 +1323,7 @@ impl UiFlowState {
                 }
                 _ => {
                     self.in_tournament_match = false;
+                    self.pending_actions.push(UiScreenAction::ReturnToMainMenu);
                     self.enter_screen(AppScreen::MainMenu);
                 }
             }
@@ -1219,14 +1335,20 @@ impl UiFlowState {
                     .pending_actions
                     .push(UiScreenAction::AdvanceSoloNext { winner_side }),
                 1 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
-                _ => self.enter_screen(AppScreen::MainMenu),
+                _ => {
+                    self.pending_actions.push(UiScreenAction::ReturnToMainMenu);
+                    self.enter_screen(AppScreen::MainMenu);
+                }
             }
             return;
         }
         match idx {
             0 => self.pending_actions.push(UiScreenAction::Rematch),
             1 => self.open_character_select(pack, current_p1, current_p2, self.launch_mode),
-            _ => self.enter_screen(AppScreen::MainMenu),
+            _ => {
+                self.pending_actions.push(UiScreenAction::ReturnToMainMenu);
+                self.enter_screen(AppScreen::MainMenu);
+            }
         }
     }
 
@@ -1252,6 +1374,7 @@ impl UiFlowState {
         fps_ema: f32,
     ) {
         self.survival_best_streak = settings.survival_best_streak;
+        self.active_session_mode = active_mode;
         match self.screen {
             AppScreen::MainMenu => {
                 self.draw_main_menu(ctx, locale, i18n, pack, p1_id, p2_id, settings, fps_ema);
@@ -2175,6 +2298,7 @@ impl UiFlowState {
             });
         }
         if go_back {
+            self.pending_actions.push(UiScreenAction::ReturnToMainMenu);
             self.enter_screen(AppScreen::MainMenu);
             return;
         }
@@ -2690,14 +2814,16 @@ impl UiFlowState {
     ) {
         let screen = ctx.content_rect();
         let lang = locale.as_code();
-        let p1_max_hp = pack
+        let p1_base_hp = pack
             .fighter_pack(p1_id)
-            .map(|fp| fp.stats.max_hp as f32)
-            .unwrap_or(1000.0);
-        let p2_max_hp = pack
+            .map(|fp| fp.stats.max_hp)
+            .unwrap_or(1000);
+        let p2_base_hp = pack
             .fighter_pack(p2_id)
-            .map(|fp| fp.stats.max_hp as f32)
-            .unwrap_or(1000.0);
+            .map(|fp| fp.stats.max_hp)
+            .unwrap_or(1000);
+        let p1_max_hp = kairos_sim::effective_max_hp(p1_base_hp, &state.rules) as f32;
+        let p2_max_hp = kairos_sim::effective_max_hp(p2_base_hp, &state.rules) as f32;
         let p1_max_stm = pack
             .fighter_pack(p1_id)
             .map(|fp| fp.stats.max_stamina as f32)
@@ -3513,12 +3639,15 @@ impl UiFlowState {
         p1_id: &str,
         p2_id: &str,
     ) {
+        let actions = self.pause_items_for_context();
+        if actions.is_empty() {
+            return;
+        }
         let mut cursor = match self.screen {
-            AppScreen::InMatch { pause_cursor, .. } => pause_cursor,
+            AppScreen::InMatch { pause_cursor, .. } => pause_cursor.min(actions.len() - 1),
             _ => return,
         };
         let screen = ctx.content_rect();
-        let lang = locale.as_code();
         let accent = P1_DEFAULT_ACCENT;
 
         fullscreen_overlay_area("kairos_pause_overlay", egui::Order::Foreground).show(ctx, |ui| {
@@ -3527,7 +3656,9 @@ impl UiFlowState {
             draw_vignette_scrim(painter, screen, false, 0.85);
 
             let panel_w = 380.0_f32.min(screen.width() * 0.82);
-            let panel_h = 492.0;
+            let step_h = 52.0_f32.min((screen.height() - 120.0) / (actions.len() as f32).max(1.0));
+            let btn_h = (step_h - 8.0).clamp(32.0, 44.0);
+            let panel_h = (88.0 + (actions.len() as f32) * step_h).min(screen.height() - 28.0);
             let panel = Rect::from_center_size(screen.center(), Vec2::new(panel_w, panel_h));
             draw_chamfered_rect(
                 painter,
@@ -3551,36 +3682,36 @@ impl UiFlowState {
                 Stroke::new(1.0, accent),
             );
 
-            let items: [(&str, Option<String>, Color32); 7] = [
-                (i18n.get(locale, "pause.resume"), None, accent),
-                (i18n.get(locale, "pause.move_list"), None, STAMINA_CYAN),
-                (i18n.get(locale, "pause.settings"), None, STAMINA_CYAN),
-                (i18n.get(locale, "pause.fighter_select"), None, P2_DEFAULT_ACCENT),
-                (
-                    i18n.get(locale, "pause.language"),
-                    Some(lang.to_uppercase()),
-                    GUARD_AMBER,
-                ),
-                (i18n.get(locale, "pause.main_menu"), None, TEXT_PRIMARY),
-                (i18n.get(locale, "pause.quit"), None, DANGER_RED),
-            ];
-
             let mut clicked = None;
             let mut hovered = None;
-            for (i, (lbl, sub, col)) in items.iter().enumerate() {
+            for (i, action) in actions.iter().enumerate() {
+                let (lbl, col) = match action {
+                    PauseAction::Resume => (i18n.get(locale, "pause.resume"), accent),
+                    PauseAction::TrainingOptions => {
+                        (i18n.get(locale, "pause.training_options"), STAMINA_CYAN)
+                    }
+                    PauseAction::Rematch => (i18n.get(locale, "pause.rematch"), GUARD_AMBER),
+                    PauseAction::MoveList => (i18n.get(locale, "pause.move_list"), STAMINA_CYAN),
+                    PauseAction::ChangeFighters => {
+                        (i18n.get(locale, "pause.fighter_select"), P2_DEFAULT_ACCENT)
+                    }
+                    PauseAction::Settings => (i18n.get(locale, "pause.settings"), STAMINA_CYAN),
+                    PauseAction::MainMenu => (i18n.get(locale, "pause.main_menu"), TEXT_PRIMARY),
+                    PauseAction::LeaveRoom => (i18n.get(locale, "pause.leave_room"), DANGER_RED),
+                };
                 let rect = Rect::from_min_size(
-                    Pos2::new(panel.min.x + 24.0, panel.min.y + 78.0 + (i as f32) * 54.0),
-                    Vec2::new(panel_w - 48.0, 44.0),
+                    Pos2::new(panel.min.x + 24.0, panel.min.y + 76.0 + (i as f32) * step_h),
+                    Vec2::new(panel_w - 48.0, btn_h),
                 );
                 let (c, h) = draw_menu_button(
                     ui,
                     &format!("pause_btn_{i}"),
                     rect,
                     lbl,
-                    sub.as_deref(),
+                    None,
                     cursor == i,
-                    self.pause_hover_anim[i],
-                    *col,
+                    self.pause_hover_anim[i.min(6)],
+                    col,
                 );
                 if h {
                     hovered = Some(i);

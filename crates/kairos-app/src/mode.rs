@@ -142,12 +142,9 @@ impl SessionCoordinator {
     }
 
     pub fn enter_spectator_mode(&mut self, session: SpectatorSession) {
+        self.reset_mode_state(false);
         self.spectator = Some(session);
         self.spectator_camera = CameraMode::Broadcast;
-        self.net_ui.open = false;
-        self.editor.open = false;
-        self.training.open = false;
-        self.ui_flow.reset_match_hud();
         self.ui_flow.enter_screen(AppScreen::InMatch {
             paused: false,
             show_move_list: false,
@@ -157,9 +154,77 @@ impl SessionCoordinator {
     }
 
     pub fn leave_spectator_mode(&mut self) {
-        self.spectator = None;
-        self.ui_flow.spectator_hud = None;
+        self.reset_mode_state(true);
         self.ui_flow.enter_screen(AppScreen::MainMenu);
+    }
+
+    /// Cleans all transient per-mode overlays, dummy/save state, solo ladders, and debug toggles
+    /// so leaving or switching modes never leaks state into another mode.
+    pub fn reset_mode_state(&mut self, reset_sim_to_full_hp: bool) {
+        self.editor.open = false;
+        self.editor.paused = false;
+        self.editor.preview_mode = false;
+        self.editor.step_forward_requested = false;
+        self.editor.step_back_requested = false;
+        self.preview_hitbox = None;
+
+        self.training.open = false;
+        self.training.debug_pro_open = false;
+        self.training.show_frame_data = false;
+        self.training.frame_step_paused = false;
+        self.training.frame_step_one = false;
+        self.training.slow_mo_scale = 1.0;
+        self.training.stop_dummy();
+        self.training.saved_state = None;
+
+        self.fighter_select.open = false;
+        self.replay_ui.open = false;
+        self.replay_ui.show_debug_overlay = false;
+        self.net_ui.open = false;
+        self.tutorial.stop();
+
+        self.arcade = None;
+        self.survival = None;
+        self.combo_trials = None;
+        self.solo_match_settled = false;
+        self.ui_flow.in_tournament_match = false;
+        self.ui_flow.reset_match_hud();
+
+        if reset_sim_to_full_hp {
+            if self.online.is_active() {
+                self.online.disconnect();
+            }
+            self.spectator = None;
+            self.ui_flow.spectator_hud = None;
+            self.replay_ui.player = None;
+            self.cpu_p1_enabled = false;
+            self.cpu_enabled = false;
+            let cfg = self.runner.cfg.clone();
+            let seed = self.runner.state.seed;
+            let fresh = GameState::new_match(&cfg, seed, kairos_sim::MatchRules::sandbox());
+            let _ = self.runner.reset_state(fresh);
+            self.online.state = GameState::new_match(&cfg, seed, kairos_sim::MatchRules::sandbox());
+            self.round_start_frames = vec![0];
+            self.match_replay_saved = false;
+        }
+    }
+
+    /// Closes full-screen Online/Replay browsers when `Esc`/`Back` is pressed before an active match.
+    pub fn handle_overlay_back_if_open(&mut self) -> bool {
+        if self.net_ui.open && !self.online.is_active() {
+            self.reset_mode_state(true);
+            self.ui_flow.enter_screen(AppScreen::MainMenu);
+            return true;
+        }
+        if self.replay_ui.open {
+            if self.replay_ui.player.is_some() {
+                return false;
+            }
+            self.reset_mode_state(true);
+            self.ui_flow.enter_screen(AppScreen::MainMenu);
+            return true;
+        }
+        false
     }
 
     pub fn start_watcher(&mut self) {
@@ -201,6 +266,7 @@ impl SessionCoordinator {
     }
 
     pub fn update_ui_visuals(&mut self, dt_secs: f32, p1_max_hp: f32, p2_max_hp: f32) {
+        self.ui_flow.active_session_mode = self.active_mode();
         self.ui_flow.watch_mode_active = self.is_watch_only();
         self.ui_flow.watch_cam_key = match self.watch_camera {
             CameraMode::BehindShoulder { player_index: 0 } => "hud.cam_p1",
@@ -283,14 +349,25 @@ impl SessionCoordinator {
         i18n: &I18n,
     ) -> ShortcutOutcome {
         let online_locked = self.is_online_locked();
+        let active_mode = self.active_mode();
+        let in_main_menu = matches!(self.ui_flow.screen, AppScreen::MainMenu);
+        let in_training_match = matches!(self.ui_flow.screen, AppScreen::InMatch { .. })
+            && self.ui_flow.launch_mode == PendingLaunchMode::Training
+            && active_mode == SessionMode::Local
+            && !self.tutorial.active
+            && self.combo_trials.is_none();
+        let in_replay_match =
+            matches!(active_mode, SessionMode::Replay | SessionMode::ReplayTakeover);
+
         match shortcut {
             GlobalShortcut::Quit => {
                 self.save_session_replay_once(locale, i18n);
                 return ShortcutOutcome::Exit;
             }
-            GlobalShortcut::ToggleEditor if !online_locked => {
+            GlobalShortcut::ToggleEditor if !online_locked && (in_training_match || in_main_menu) => {
                 self.editor.open = !self.editor.open;
-                if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.editor.open {
+                if in_main_menu && self.editor.open {
+                    self.ui_flow.launch_mode = PendingLaunchMode::Training;
                     self.ui_flow.enter_screen(AppScreen::InMatch {
                         paused: false,
                         show_move_list: false,
@@ -299,9 +376,9 @@ impl SessionCoordinator {
                     });
                 }
             }
-            GlobalShortcut::ToggleTraining if !online_locked => {
+            GlobalShortcut::ToggleTraining if !online_locked && (in_training_match || in_main_menu) => {
                 self.training.open = !self.training.open;
-                if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.training.open {
+                if in_main_menu && self.training.open {
                     self.ui_flow.launch_mode = PendingLaunchMode::Training;
                     self.ui_flow.enter_screen(AppScreen::InMatch {
                         paused: false,
@@ -312,42 +389,48 @@ impl SessionCoordinator {
                 }
             }
             GlobalShortcut::ToggleReplay if !online_locked => {
-                if self.ui_flow.launch_mode == PendingLaunchMode::Training
+                if in_training_match
                     && matches!(self.ui_flow.screen, AppScreen::InMatch { paused: false, .. })
                     && !self.training.open
                 {
                     self.training.loop_playback = true;
                     self.training.toggle_playback();
-                } else {
+                } else if in_main_menu || self.replay_ui.open {
                     self.replay_ui.open = !self.replay_ui.open;
-                    if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.replay_ui.open {
+                    if in_main_menu && self.replay_ui.open {
                         self.ui_flow.enter_screen(AppScreen::InMatch {
                             paused: false,
                             show_move_list: false,
                             move_list_player: 0,
                             pause_cursor: 0,
                         });
+                    } else if !self.replay_ui.open {
+                        self.reset_mode_state(true);
+                        self.ui_flow.enter_screen(AppScreen::MainMenu);
                     }
                 }
             }
-            GlobalShortcut::ToggleOnline => {
+            GlobalShortcut::ToggleOnline if in_main_menu || self.net_ui.open => {
                 self.net_ui.open = !self.net_ui.open;
-                if matches!(self.ui_flow.screen, AppScreen::MainMenu) && self.net_ui.open {
+                if in_main_menu && self.net_ui.open {
                     self.ui_flow.enter_screen(AppScreen::InMatch {
                         paused: false,
                         show_move_list: false,
                         move_list_player: 0,
                         pause_cursor: 0,
                     });
+                } else if !self.net_ui.open && !self.online.is_active() {
+                    self.reset_mode_state(true);
+                    self.ui_flow.enter_screen(AppScreen::MainMenu);
                 }
             }
             GlobalShortcut::ToggleFighterSelect if !online_locked => {
-                if self.ui_flow.launch_mode == PendingLaunchMode::Training
+                if in_training_match
                     && matches!(self.ui_flow.screen, AppScreen::InMatch { paused: false, .. })
                     && !self.training.open
                 {
                     self.training.toggle_record();
-                } else {
+                } else if in_main_menu || (!self.ui_flow.in_tournament_match && active_mode == SessionMode::Local) {
                     self.ui_flow.open_character_select(
                         &self.pack,
                         &self.fighter_select.p1_id,
@@ -356,31 +439,45 @@ impl SessionCoordinator {
                     );
                 }
             }
-            GlobalShortcut::SaveState if !online_locked => {
+            GlobalShortcut::SaveState if !online_locked && in_training_match => {
                 self.training.save_state(&self.runner.state, locale, i18n);
             }
-            GlobalShortcut::LoadStateOrReturnTakeover if !online_locked => {
+            GlobalShortcut::LoadStateOrReturnTakeover
+                if !online_locked && (in_replay_match || in_training_match) =>
+            {
                 if let Some(player) = &mut self.replay_ui.player
                     && player.return_to_paused_frame()
                 {
                     return ShortcutOutcome::None;
                 }
-                if let Some(restored) = self.training.load_state(locale, i18n) {
+                if in_training_match
+                    && let Some(restored) = self.training.load_state(locale, i18n)
+                {
                     let _ = self.runner.reset_state(restored);
                 }
             }
-            GlobalShortcut::ToggleDebugPro if !online_locked => {
+            GlobalShortcut::ToggleDebugPro
+                if !online_locked
+                    && (in_training_match
+                        || in_replay_match
+                        || (active_mode == SessionMode::Local
+                            && self.ui_flow.launch_mode == PendingLaunchMode::LocalVersus)) =>
+            {
                 self.training.debug_pro_open = !self.training.debug_pro_open;
                 self.replay_ui.show_debug_overlay = self.training.debug_pro_open;
             }
-            GlobalShortcut::ToggleFrameStepPause if !online_locked => {
+            GlobalShortcut::ToggleFrameStepPause
+                if !online_locked && (in_training_match || in_replay_match) =>
+            {
                 if let Some(player) = &mut self.replay_ui.player {
                     player.paused = !player.paused;
                 } else {
                     self.training.frame_step_paused = !self.training.frame_step_paused;
                 }
             }
-            GlobalShortcut::FrameStepOne if !online_locked => {
+            GlobalShortcut::FrameStepOne
+                if !online_locked && (in_training_match || in_replay_match) =>
+            {
                 if let Some(player) = &mut self.replay_ui.player {
                     player.step_forward_one();
                 } else {
@@ -388,7 +485,7 @@ impl SessionCoordinator {
                     self.training.frame_step_one = true;
                 }
             }
-            GlobalShortcut::CycleSlowMo if !online_locked => {
+            GlobalShortcut::CycleSlowMo if !online_locked && in_training_match => {
                 self.training.slow_mo_scale = if self.training.slow_mo_scale > 0.75 {
                     0.5
                 } else if self.training.slow_mo_scale > 0.35 {
@@ -784,6 +881,9 @@ impl SessionCoordinator {
                     launch_mode,
                     mut cpu_difficulty,
                 } => {
+                    self.reset_mode_state(false);
+                    self.spectator = None;
+                    self.replay_ui.player = None;
                     let is_tutorial = launch_mode == PendingLaunchMode::Tutorial;
                     let is_trials = launch_mode == PendingLaunchMode::ComboTrials;
                     let is_arcade = launch_mode == PendingLaunchMode::Arcade;
@@ -911,12 +1011,8 @@ impl SessionCoordinator {
                         };
                         self.fighter_select.p1_id = p1.fighter_id.clone();
                         self.fighter_select.p2_id = p2.fighter_id.clone();
-                        self.fighter_select.open = false;
-                        self.editor.open = false;
-                        self.replay_ui.open = false;
-                        self.net_ui.open = false;
-                        self.training.open = false;
-                        self.training.show_frame_data = false;
+                        self.reset_mode_state(false);
+                        self.replay_ui.player = None;
 
                         self.cpu_p1_enabled = p1_cpu.is_some();
                         self.cpu_p1 = CpuController::new(
@@ -1032,7 +1128,8 @@ impl SessionCoordinator {
                         );
                         if let Some(hp) = carry_hp {
                             let mut st = self.runner.state.clone();
-                            st.fighters[0].hp = hp.min(self.runner.cfg.fighters[0].max_hp);
+                            let eff_max = st.effective_max_hp(&self.runner.cfg, 0);
+                            st.fighters[0].hp = hp.clamp(1, eff_max);
                             let _ = self.runner.reset_state(st);
                         }
                         self.cpu_p2.reset();
@@ -1067,16 +1164,23 @@ impl SessionCoordinator {
                     }
                 }
                 UiScreenAction::OpenOnlineLobby => {
-                    self.training.open = false;
-                    self.editor.open = false;
-                    self.replay_ui.open = false;
+                    self.reset_mode_state(false);
+                    self.replay_ui.player = None;
                     self.net_ui.open = true;
                 }
                 UiScreenAction::OpenReplays => {
-                    self.training.open = false;
-                    self.editor.open = false;
-                    self.net_ui.open = false;
+                    self.reset_mode_state(false);
+                    self.replay_ui.refresh_list();
                     self.replay_ui.open = true;
+                }
+                UiScreenAction::ReturnToMainMenu | UiScreenAction::LeaveOnlineRoom => {
+                    self.reset_mode_state(true);
+                    batch.title_dirty = true;
+                }
+                UiScreenAction::OpenTrainingOptions => {
+                    if !self.is_online_locked() {
+                        self.training.open = true;
+                    }
                 }
                 UiScreenAction::SaveSettings => {
                     batch.save_settings = true;

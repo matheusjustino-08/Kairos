@@ -15,7 +15,7 @@ use kairos_app::settings::{
     WindowMode,
 };
 use kairos_app::training::TrainingUiAction;
-use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData};
+use kairos_app::ui_screens::{AppScreen, DiagnosticsOverlayData, UiScreenAction};
 use kairos_mod::{BaseModPack, KairosUri, ModProfile, ModVfs, default_profiles_dir, sanitize_profile_name};
 use kairos_render::WireframeRenderer;
 use kairos_render::camera::{CameraMode, RenderInterp, fix_to_f32, vec3_fix_to_glam};
@@ -857,7 +857,10 @@ impl KairosApp {
                     self.fps_ema,
                 );
 
-                session.net_ui.ui(ctx, locale, i18n, &mut session.online, &self.settings.network);
+                if session.net_ui.ui(ctx, locale, i18n, &mut session.online, &self.settings.network) {
+                    session.ui_flow.pending_actions.push(UiScreenAction::ReturnToMainMenu);
+                    session.ui_flow.enter_screen(AppScreen::MainMenu);
+                }
                 if let Some((room_code, extra_dirs)) = session.net_ui.downloaded_mods_ready.take() {
                     let mut mount_dirs = vec![session.pack.root_dir.clone()];
                     for d in extra_dirs {
@@ -902,16 +905,20 @@ impl KairosApp {
                     requested_locale = ed_out.requested_locale;
                     sync_sim_config = ed_out.sync_sim_config;
 
-                    session.replay_ui.ui(
+                    if session.replay_ui.ui(
                         ctx,
                         locale,
                         i18n,
+                        &session.pack,
                         &session.runner.cfg,
                         state_snapshot.seed,
                         state_snapshot.frame,
                         &session.runner.recorded_inputs,
                         &logic_mods_snapshot,
-                    );
+                    ) {
+                        session.ui_flow.pending_actions.push(UiScreenAction::ReturnToMainMenu);
+                        session.ui_flow.enter_screen(AppScreen::MainMenu);
+                    }
 
                     apply_matchup = session.fighter_select.ui(
                         ctx,
@@ -1448,9 +1455,21 @@ impl ApplicationHandler for KairosApp {
             }
             let p1_id = self.session.fighter_select.p1_id.clone();
             let p2_id = self.session.fighter_select.p2_id.clone();
+            let filtered_nav: Vec<NavAction> = nav_actions
+                .iter()
+                .copied()
+                .filter(|act| {
+                    if matches!(act, NavAction::Back | NavAction::Pause)
+                        && self.session.handle_overlay_back_if_open()
+                    {
+                        return false;
+                    }
+                    true
+                })
+                .collect();
             self.session
                 .ui_flow
-                .apply_nav_actions(&nav_actions, &self.session.pack, &p1_id, &p2_id);
+                .apply_nav_actions(&filtered_nav, &self.session.pack, &p1_id, &p2_id);
         }
 
         let focus_sig = self.ui_focus_signature();
@@ -1468,22 +1487,6 @@ impl ApplicationHandler for KairosApp {
             self.last_ui_focus_sig = focus_sig;
         }
 
-        let p1_max_hp = self
-            .session
-            .pack
-            .fighter_pack(&self.session.fighter_select.p1_id)
-            .map(|fp| fp.stats.max_hp as f32)
-            .unwrap_or(1000.0);
-        let p2_max_hp = self
-            .session
-            .pack
-            .fighter_pack(&self.session.fighter_select.p2_id)
-            .map(|fp| fp.stats.max_hp as f32)
-            .unwrap_or(1000.0);
-        self.session.ui_flow.cam_soft_lock = self.input.lock_on_active;
-        self.session
-            .update_ui_visuals(dt_secs, p1_max_hp, p2_max_hp);
-
         let ui_batch =
             self.session
                 .apply_ui_actions(self.renderer.as_mut(), self.locale, &self.i18n);
@@ -1492,6 +1495,25 @@ impl ApplicationHandler for KairosApp {
             event_loop.exit();
             return;
         }
+
+        let active_rules = self.session.render_state().rules;
+        let p1_base_hp = self
+            .session
+            .pack
+            .fighter_pack(&self.session.fighter_select.p1_id)
+            .map(|fp| fp.stats.max_hp)
+            .unwrap_or(1000);
+        let p2_base_hp = self
+            .session
+            .pack
+            .fighter_pack(&self.session.fighter_select.p2_id)
+            .map(|fp| fp.stats.max_hp)
+            .unwrap_or(1000);
+        let p1_max_hp = kairos_sim::effective_max_hp(p1_base_hp, &active_rules) as f32;
+        let p2_max_hp = kairos_sim::effective_max_hp(p2_base_hp, &active_rules) as f32;
+        self.session.ui_flow.cam_soft_lock = self.input.lock_on_active;
+        self.session
+            .update_ui_visuals(dt_secs, p1_max_hp, p2_max_hp);
         let cue = self.current_bgm_cue();
         self.audio
             .update_bgm(&cue, &self.settings.audio, self.window_focused);

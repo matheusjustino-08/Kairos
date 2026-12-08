@@ -50,7 +50,7 @@ impl EguiBridge {
             egui::ViewportId::ROOT,
             window,
             Some(window.scale_factor() as f32),
-            window.theme(),
+            Some(winit::window::Theme::Dark),
             None,
         );
         let egui_renderer = egui_wgpu::Renderer::new(

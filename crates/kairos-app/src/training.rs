@@ -397,6 +397,7 @@ impl TrainingState {
             };
             if self.open {
                 egui::Window::new(hud_title)
+                    .frame(crate::ui_theme::kairos_window_frame())
                     .default_pos([24.0, 128.0])
                     .resizable(false)
                     .show(ctx, draw_readout);
@@ -428,6 +429,7 @@ impl TrainingState {
 
         let menu_title = i18n.get(locale, "training.title").to_owned();
         egui::Window::new(menu_title)
+            .frame(crate::ui_theme::kairos_window_frame())
             .default_width(340.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -613,6 +615,7 @@ impl TrainingState {
         // 1. Live Frame Data + 3D Collision Layers + Frame-Step Control Panel (Bottom-Center)
         let title = i18n.get(locale, "debug_pro.title").to_owned();
         egui::Window::new(title)
+            .frame(crate::ui_theme::kairos_window_frame())
             .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
             .resizable(false)
             .show(ctx, |ui| {
