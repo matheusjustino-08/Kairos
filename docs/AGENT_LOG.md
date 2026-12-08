@@ -1049,3 +1049,22 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Com a `v1.0.4` unificando todos os fixes recentes e `docs/LAUNCH_CHECKLIST.md` servindo como guia único, o trabalho pendente agora é puramente operacional/humano (SQL idempotente no Supabase, teste em hardware/rede real e canais da comunidade).
+
+---
+
+## Configuração Remota de Produção no Supabase (`schema.sql` + Auth URLs) (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Schema & Backfill Aplicados em Produção (`wfabxcflgwagkjafangg`):** Aplicado [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) via Supabase Management API (`/database/query` -> `HTTP 201`), validando todas as 9 tabelas públicas, trigger `on_auth_user_created` (`tgenabled = O`), policies `SELECT`/`INSERT`/`UPDATE` em `profiles` e `player_stats`, e `elo_rating` default `1000`.
+- **Auth URL Configuration Corrigida (`/config/auth`):** Identificado em produção que `site_url` estava em `http://localhost:3000` e `uri_allow_list` estava vazia (`""`). Atualizado via `PATCH /config/auth` (`HTTP 200`) para `site_url = https://matheusjustino-08.github.io/Kairos` e `uri_allow_list` incluindo `/Kairos/**`, `/Kairos/profile/`, `/Kairos/pt-BR/profile/`, `/Kairos/es/profile/` e portas locais de dev (`4173`/`1420`).
+- **Checklist Atualizado (`docs/LAUNCH_CHECKLIST.md`):** Marcados como concluídos os itens do banco e redirecionamentos de URL do Supabase, mantendo apenas o toggle opcional de Google OAuth (`external_google_enabled = false`) caso o operador adicione credenciais do Google Cloud.
+
+### 2. Resultados medidos
+
+- **Management API (`wfabxcflgwagkjafangg`):** `/database/query` (`HTTP 201`) e `/config/auth` (`HTTP 200`) aplicados e conferidos por re-leitura; `auth_users = 0`, `profiles = 0`, `player_stats = 0`.
+- **REST API pública (`apikey` anon):** `GET /rest/v1/profiles?select=id&limit=1` e `GET /rest/v1/player_stats?select=user_id&limit=1` responderam **`HTTP 200`**.
+
+### 3. Opinião técnica honesta
+
+- Ter `site_url = http://localhost:3000` e `uri_allow_list` vazia no projeto Supabase explicava qualquer bloqueio/redirecionamento errado ao confirmar e-mail ou voltar de fluxos de autenticação no GitHub Pages; com isso corrigido no servidor e as policies aplicadas, E-mail/Senha e `/profile` já operam em produção sem passos manuais de SQL. Para habilitar o botão Google OAuth, falta apenas colar `Client ID` e `Client Secret` do Google Cloud no painel Supabase Auth.

@@ -8,10 +8,9 @@ Este checklist organiza **apenas as pendências operacionais, validações human
 ## Etapa 1 — Produção & Banco de Dados (15–30 min · Alto Impacto)
 
 - [ ] **Confirmar conclusão da release `v1.0.4` no GitHub Releases:** validar que os artefatos `KAIROS-Setup-v1.0.4.exe`, `kairos-v1.0.4-windows.zip`, `kairos-v1.0.4-linux.tar.gz`, `latest.json` e `SHA256SUMS.txt` foram publicados como *Latest*.
-- [ ] **Reexecutar [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no SQL Editor do Supabase:** script 100% idempotente que ativa a policy `INSERT` de `player_stats`, ajusta o default inicial para `ELO 1000` e faz backfill de contas antigas.
-- [ ] **Conferir OAuth e URLs de Redirecionamento no Supabase (`Authentication -> URL Configuration`):**
-  - Permitir `https://matheusjustino-08.github.io/Kairos/profile/` (e o domínio raiz se publicar em Vercel/domínio próprio).
-  - Confirmar se o provedor Google está habilitado no painel Supabase Auth.
+- [x] **Aplicar [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no Supabase em produção (`wfabxcflgwagkjafangg`):** executado via API (`HTTP 201`), com 9 tabelas públicas, trigger `on_auth_user_created` ativo, policies `SELECT`/`INSERT`/`UPDATE` em `profiles` e `player_stats` e default `elo_rating = 1000`.
+- [x] **Configurar URLs de Redirecionamento no Supabase (`Authentication -> URL Configuration`):** atualizado `site_url` para `https://matheusjustino-08.github.io/Kairos` (estava `http://localhost:3000`) e `uri_allow_list` com `/Kairos/**`, `/Kairos/{,pt-BR/,es/}profile/` e `localhost` (`4173`/`1420`).
+  - [ ] *(Opcional)* **Ativar Login Google OAuth no Supabase (`Authentication -> Providers -> Google`):** atualmente `external_google_enabled = false`; caso queira login via Google além de E-mail/Senha e Convidado, basta inserir `Client ID` e `Client Secret` do Google Cloud no painel.
 - [ ] **Publicação opcional em domínio raiz limpo:** publicar `site/` em Vercel (`NEXT_PUBLIC_BASE_PATH=""` usando [`site/vercel.json`](../site/vercel.json)) ou domínio próprio caso queira URL sem `/Kairos`.
 
 ---
