@@ -641,7 +641,12 @@ impl KairosApp {
                     BgmCue::Victory
                 } else {
                     BgmCue::Battle {
-                        arena_id: self.session.pack.arena.name.clone(),
+                        arena_id: self
+                            .session
+                            .pack
+                            .arena_def(&self.session.fighter_select.arena_id)
+                            .map(|a| a.name.clone())
+                            .unwrap_or_else(|| self.session.fighter_select.arena_id.clone()),
                         fighter_id: Some(self.session.fighter_select.p1_id.clone()),
                         round_seed: self.session.render_state().seed,
                     }
@@ -703,6 +708,9 @@ impl KairosApp {
                 renderer.camera.snap();
             }
             played_confirm = true;
+        } else if batch.title_dirty {
+            self.visual_snapshots
+                .snap_to_state(self.session.render_state());
         }
         if played_confirm {
             self.audio.play_sfx(
@@ -1362,6 +1370,9 @@ impl ApplicationHandler for KairosApp {
             }
             self.smoke_frames_remaining = Some(rem - 1);
             if rem == 18 {
+                self.session
+                    .ui_flow
+                    .sync_arena_idx(&self.session.pack, &self.session.fighter_select.arena_id);
                 self.session.ui_flow.open_character_select(
                     &self.session.pack,
                     &self.session.fighter_select.p1_id,

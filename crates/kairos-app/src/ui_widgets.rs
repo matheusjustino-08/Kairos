@@ -564,23 +564,32 @@ pub fn draw_stepper_row(
 ) -> (i8, bool) {
     let row_resp = ui.interact(rect, ui.make_persistent_id(format!("{id}_row")), Sense::hover());
     draw_row_bg(ui.painter(), rect, focused, accent);
+    let compact = rect.width() < 340.0;
+    let pad_x = if compact { 10.0 } else { 16.0 };
+    let label_font = if compact { 12.5 } else { 14.5 };
+    let value_font = if compact { 10.5 } else { 12.5 };
+    let btn_w = if compact { 24.0 } else { 32.0 };
     ui.painter().text(
-        Pos2::new(rect.min.x + 16.0, rect.center().y),
+        Pos2::new(rect.min.x + pad_x, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        font_body(14.5),
+        font_body(label_font),
         TEXT_PRIMARY,
     );
 
-    let ctrl_w = 210.0_f32.min(rect.width() * 0.44);
+    let ctrl_w = if compact {
+        (rect.width() * 0.64).clamp(112.0, 210.0)
+    } else {
+        210.0_f32.min(rect.width() * 0.44)
+    };
     let ctrl_rect = Rect::from_min_size(
-        Pos2::new(rect.max.x - ctrl_w - 12.0, rect.min.y + 6.0),
+        Pos2::new(rect.max.x - ctrl_w - pad_x, rect.min.y + 6.0),
         Vec2::new(ctrl_w, rect.height() - 12.0),
     );
-    let left_rect = Rect::from_min_size(ctrl_rect.min, Vec2::new(32.0, ctrl_rect.height()));
+    let left_rect = Rect::from_min_size(ctrl_rect.min, Vec2::new(btn_w, ctrl_rect.height()));
     let right_rect = Rect::from_min_size(
-        Pos2::new(ctrl_rect.max.x - 32.0, ctrl_rect.min.y),
-        Vec2::new(32.0, ctrl_rect.height()),
+        Pos2::new(ctrl_rect.max.x - btn_w, ctrl_rect.min.y),
+        Vec2::new(btn_w, ctrl_rect.height()),
     );
     let mid_rect = Rect::from_min_max(
         Pos2::new(left_rect.max.x + 4.0, ctrl_rect.min.y),
@@ -618,13 +627,15 @@ pub fn draw_stepper_row(
         BG_BAR_TRACK,
         Stroke::new(1.0, if focused { accent } else { HAIRLINE }),
     );
-    ui.painter().text(
-        mid_rect.center(),
-        Align2::CENTER_CENTER,
-        value_label,
-        font_mono(12.5),
-        TEXT_PRIMARY,
-    );
+    ui.painter()
+        .with_clip_rect(mid_rect.shrink2(Vec2::new(3.0, 0.0)))
+        .text(
+            mid_rect.center(),
+            Align2::CENTER_CENTER,
+            value_label,
+            font_mono(value_font),
+            TEXT_PRIMARY,
+        );
 
     let delta = if l_resp.clicked() {
         -1

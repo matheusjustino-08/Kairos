@@ -12,6 +12,7 @@ use kairos_app::ui_theme::{BG_PANEL, configure_theme_and_fonts};
 use kairos_math::{Fix, Vec3Fix};
 use kairos_mod::BaseModPack;
 use kairos_net::{ReplayFile, ReplayPlayer};
+use kairos_render::arena::build_arena_mesh;
 use kairos_render::skinned::SkinnedModelAsset;
 use kairos_sim::{
     CpuDifficulty, FighterState, GameState, MAX_KAIROS_METER, MatchRules, MoveKind, RawInput,
@@ -726,4 +727,74 @@ fn assets_audio_i18n_and_responsive_screens_audit() {
         assert!(!vout.shapes.is_empty());
         vout.textures_delta.clear();
     }
+}
+
+#[test]
+fn character_select_arena_switch_updates_preview_sim_and_match_config() {
+    let (mut session, i18n) = new_coordinator();
+    assert_eq!(
+        session.ui_flow.selected_arena_id(&session.pack),
+        session.fighter_select.arena_id,
+        "initial Character Select arena index must match active rendered arena"
+    );
+
+    let arena_ids: Vec<String> = session
+        .pack
+        .arena_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(arena_ids.len(), 3, "expected 3 base arenas");
+
+    let mut mesh_signatures = std::collections::BTreeSet::new();
+    for (idx, aid) in arena_ids.iter().enumerate() {
+        session.ui_flow.arena_idx = idx;
+        assert_eq!(session.ui_flow.selected_arena_id(&session.pack), *aid);
+
+        // Live PreviewMatchup when toggling arena updates fighter_select + runner.cfg
+        session.ui_flow.pending_actions.push(UiScreenAction::PreviewMatchup {
+            p1_id: "kuro".to_owned(),
+            p2_id: "kaze".to_owned(),
+            arena_id: aid.clone(),
+        });
+        let batch = session.apply_ui_actions(None, Locale::PtBr, &i18n);
+        assert!(batch.title_dirty);
+        assert_eq!(session.fighter_select.arena_id, *aid);
+
+        let expected_verts = match aid.as_str() {
+            "sky_platform" => 6,
+            _ => 8,
+        };
+        assert_eq!(session.runner.cfg.arena.vertex_count, expected_verts);
+
+        let (verts, indices) = build_arena_mesh(&session.runner.cfg);
+        assert!(!verts.is_empty());
+        assert!(!indices.is_empty());
+        mesh_signatures.insert((
+            session.runner.cfg.arena.vertex_count,
+            session.runner.cfg.arena.vertices[0].x.to_bits(),
+            verts.len(),
+            indices.len(),
+        ));
+
+        // EnterMatch from CharacterSelect uses the exact same arena
+        session.ui_flow.pending_actions.push(UiScreenAction::EnterMatch {
+            p1_id: "tetsuo".to_owned(),
+            p2_id: "vex".to_owned(),
+            arena_id: aid.clone(),
+            rules_preset: RulesPreset::Standard,
+            launch_mode: PendingLaunchMode::LocalVersus,
+            cpu_difficulty: CpuDifficulty::Normal,
+        });
+        let m_batch = session.apply_ui_actions(None, Locale::PtBr, &i18n);
+        assert!(m_batch.match_started);
+        assert_eq!(session.fighter_select.arena_id, *aid);
+        assert_eq!(session.runner.cfg.arena.vertex_count, expected_verts);
+    }
+
+    assert_eq!(
+        mesh_signatures.len(),
+        3,
+        "all 3 arenas must yield distinct 3D arena meshes and sim geometry"
+    );
 }

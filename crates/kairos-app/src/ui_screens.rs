@@ -71,7 +71,11 @@ pub enum AppScreen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiScreenAction {
     None,
-    PreviewMatchup { p1_id: String, p2_id: String },
+    PreviewMatchup {
+        p1_id: String,
+        p2_id: String,
+        arena_id: String,
+    },
     EnterMatch {
         p1_id: String,
         p2_id: String,
@@ -623,6 +627,22 @@ impl UiFlowState {
         self.stat_bar_anim = 0.0;
     }
 
+    pub fn selected_arena_id(&self, pack: &BaseModPack) -> String {
+        let arena_ids = pack.arena_ids();
+        arena_ids
+            .get(self.arena_idx % arena_ids.len().max(1))
+            .copied()
+            .unwrap_or("octagon_dojo")
+            .to_owned()
+    }
+
+    pub fn sync_arena_idx(&mut self, pack: &BaseModPack, arena_id: &str) {
+        let arena_ids = pack.arena_ids();
+        if let Some(pos) = arena_ids.iter().position(|id| *id == arena_id) {
+            self.arena_idx = pos;
+        }
+    }
+
     pub fn open_character_select(&mut self, pack: &BaseModPack, p1_id: &str, p2_id: &str, mode: PendingLaunchMode) {
         let ids = pack.fighter_ids();
         let p1_idx = ids.iter().position(|id| *id == p1_id).unwrap_or(0);
@@ -1017,10 +1037,12 @@ impl UiFlowState {
                     }
                     let next_p1 = fighter_ids[*p1_idx].to_owned();
                     let next_p2 = fighter_ids[*p2_idx].to_owned();
+                    let arena_id = self.selected_arena_id(pack);
                     self.stat_bar_anim = 0.0;
                     self.pending_actions.push(UiScreenAction::PreviewMatchup {
                         p1_id: next_p1,
                         p2_id: next_p2,
+                        arena_id,
                     });
                 }
                 NavAction::Right => {
@@ -1033,10 +1055,12 @@ impl UiFlowState {
                     }
                     let next_p1 = fighter_ids[*p1_idx].to_owned();
                     let next_p2 = fighter_ids[*p2_idx].to_owned();
+                    let arena_id = self.selected_arena_id(pack);
                     self.stat_bar_anim = 0.0;
                     self.pending_actions.push(UiScreenAction::PreviewMatchup {
                         p1_id: next_p1,
                         p2_id: next_p2,
+                        arena_id,
                     });
                 }
                 NavAction::Up | NavAction::Down | NavAction::Secondary => {
@@ -1897,10 +1921,7 @@ impl UiFlowState {
         let mut go_back = false;
 
         let arena_ids: Vec<String> = pack.arena_ids().into_iter().map(str::to_owned).collect();
-        let arena_id_selected = arena_ids
-            .get(self.arena_idx % arena_ids.len().max(1))
-            .cloned()
-            .unwrap_or_else(|| "octagon_dojo".to_owned());
+        let mut arena_id_selected = self.selected_arena_id(pack);
 
         fullscreen_overlay_area("kairos_char_select", egui::Order::Middle).show(ctx, |ui| {
             ui.set_clip_rect(screen);
@@ -2279,6 +2300,7 @@ impl UiFlowState {
                 }
                 preview_dirty = true;
             }
+            arena_id_selected = self.selected_arena_id(pack);
 
             let rules_row_rect = Rect::from_center_size(
                 Pos2::new(center_x, layout.rules_y),
@@ -2358,6 +2380,7 @@ impl UiFlowState {
             self.pending_actions.push(UiScreenAction::PreviewMatchup {
                 p1_id: fighter_ids[p1_idx].clone(),
                 p2_id: fighter_ids[p2_idx].clone(),
+                arena_id: arena_id_selected.clone(),
             });
         }
         if go_back {

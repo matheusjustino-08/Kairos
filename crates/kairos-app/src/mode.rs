@@ -86,6 +86,9 @@ impl SessionCoordinator {
         let prefer_zoner_p1 = fighter_select.p1_id == "kuro";
         let prefer_zoner = fighter_select.p2_id == "kuro";
 
+        let mut ui_flow = UiFlowState::new();
+        ui_flow.sync_arena_idx(&pack, &fighter_select.arena_id);
+
         Ok(Self {
             runner,
             online,
@@ -96,7 +99,7 @@ impl SessionCoordinator {
             editor: EditorState::new(),
             training: TrainingState::new(),
             fighter_select,
-            ui_flow: UiFlowState::new(),
+            ui_flow,
             cpu_p1_enabled: false,
             cpu_p1: CpuController::new(0, CpuDifficulty::Normal, prefer_zoner_p1),
             cpu_enabled: false,
@@ -431,6 +434,7 @@ impl SessionCoordinator {
                 {
                     self.training.toggle_record();
                 } else if in_main_menu || (!self.ui_flow.in_tournament_match && active_mode == SessionMode::Local) {
+                    self.ui_flow.sync_arena_idx(&self.pack, &self.fighter_select.arena_id);
                     self.ui_flow.open_character_select(
                         &self.pack,
                         &self.fighter_select.p1_id,
@@ -866,9 +870,14 @@ impl SessionCoordinator {
         for action in actions {
             match action {
                 UiScreenAction::None => {}
-                UiScreenAction::PreviewMatchup { p1_id, p2_id } => {
+                UiScreenAction::PreviewMatchup {
+                    p1_id,
+                    p2_id,
+                    arena_id,
+                } => {
                     self.fighter_select.p1_id = p1_id;
                     self.fighter_select.p2_id = p2_id;
+                    self.fighter_select.arena_id = arena_id;
                     self.apply_fighter_matchup(renderer.as_deref_mut(), locale, i18n);
                     batch.title_dirty = true;
                     batch.audio_reload = true;
