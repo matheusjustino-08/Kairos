@@ -1,17 +1,17 @@
-# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual do Produto
+# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual (`v1.0.3`)
 
-Este documento explica em alto nível **como o KAIROS funciona de ponta a ponta**, o que **já opera hoje como produto completo** e o que **ainda não funciona ou depende de configuração/publicação externa**.
+Este documento explica em alto nível **como o KAIROS funciona de ponta a ponta**, o que **já opera hoje como produto completo** e o estado real das **publicações, instaladores e serviços externos**.
 
 ---
 
 ## 1. O que é o KAIROS (em 1 minuto)
 
-O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um **ecossistema integrado em 4 peças** que compartilham o mesmo Design System ([`design/tokens.json`](../design/tokens.json)) e a mesma regra de **determinismo absoluto em ponto fixo (`I48F16`)**:
+O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um **ecossistema integrado em 4 peças** que compartilham o mesmo Design System ([`design/tokens.json`](../design/tokens.json)), tradução completa (**`pt-BR`**, **`en`**, **`es`**) e a mesma regra de **determinismo absoluto em ponto fixo (`I48F16`)**:
 
-1. **Site Oficial & Hub de Mods ([`site/`](../site)):** vitrine comercial estática (Next.js) com apresentação dos lutadores, página `/download` (detecção Windows/Linux + guia + aviso SmartScreen), catálogo `/mods` (com versionamento, dependências e formulários de envio/DMCA), página técnica `/engine` e suporte trilingue (`pt-BR`, `en`, `es`).
-2. **Launcher Desktop & Mod Studio ([`launcher/`](../launcher)):** aplicativo em **Tauri v2** (TypeScript + backend Rust) que gerencia perfis de mods, calcula hashes **BLAKE3** ao vivo, oferece login unificado (ou Modo Convidado em 1 clique), abre o **Mod Studio visual** para criar/empacotar `.kpack` sem usar terminal e inicia o jogo com `--profile`, `--lang` e `--user`.
-3. **Jogo / Engine Desktop ([`crates/kairos-app`](../crates/kairos-app) + crates centrais):** o cliente 3D em Rust + `wgpu` + `egui` + `cpal` + `gilrs`. Roda a simulação física e de combate a **60 Hz exatos** sem números de ponto flutuante (`f32`/`f64`) na lógica de luta, carregando personagens, golpes, arenas e regras diretamente de `/mods/base/` e mods externos.
-4. **Servidor de Sinalização & Matchmaking ([`crates/kairos-signal`](../crates/kairos-signal)):** serviço leve (`axum` + WebSockets/HTTP) já publicado em produção (`kairos-signal.onrender.com`) que aproxima jogadores P2P (salas por código de 6 letras), coordena **Salas Arcade (até 16 jogadores)**, pareia lutas no **Quick Play** por hash BLAKE3, mede RTT real via `/ping` e persiste o placar **ELO** e histórico via Supabase REST (ou JSON local em `data/signal_state.json`).
+1. **Site Oficial, Hub de Mods & Conta ([`site/`](../site)):** vitrine comercial estática (Next.js exportando **46/46 rotas**) com apresentação dos lutadores, `/download` (detecção Windows/Linux + instalador + aviso SmartScreen), catálogo `/mods`, mural de sugestões `/feedback`, perfil do jogador `/profile`, documentação técnica isolada em `/engine` e termos/licenças em `/legal`. Suporta tanto subpath (`/Kairos`) no GitHub Pages quanto domínio raiz limpo (`NEXT_PUBLIC_BASE_PATH=""` / Vercel).
+2. **Launcher Desktop & Mod Studio ([`launcher/`](../launcher)):** aplicativo em **Tauri v2** (TypeScript + backend Rust) com login unificado (e-mail/senha, Google OAuth e Modo Convidado livre), sincronização do `display_name` (`--user <nome>`), verificação de atualizações, cálculo de hashes **BLAKE3** (em gaveta recolhível), instalador via protocolo `kairos://` e **Mod Studio visual** para criar/empacotar `.kpack` sem usar terminal.
+3. **Jogo / Engine Desktop ([`crates/kairos-app`](../crates/kairos-app) + crates centrais):** cliente 3D em Rust + `wgpu` + `egui` (tema escuro global sem janelas cinza-claro) + `cpal` + `gilrs`. Roda a simulação física e de combate a **60 Hz exatos** sem ponto flutuante (`f32`/`f64`) na lógica de luta, com menu principal limpo de 6 itens, submenus hierárquicos e conteúdo carregado via `ModVfs` (`/mods/base/`).
+4. **Servidor de Sinalização & Matchmaking ([`crates/kairos-signal`](../crates/kairos-signal)):** serviço leve (`axum` + WebSockets/HTTP) em produção (`kairos-signal.onrender.com`) que conecta jogadores P2P por código de sala, coordena **Salas Arcade (até 16 jogadores)**, pareia lutas no **Quick Play** por hash BLAKE3, mede RTT via `/ping` e persiste o placar **ELO** e histórico em Postgres no Supabase (com fallback JSON local).
 
 ---
 
@@ -19,7 +19,7 @@ O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um *
 
 ```mermaid
 flowchart LR
-    Site["Site Oficial & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher (Tauri v2)"]
+    Site["Site Oficial, Perfil & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher v1.0.3 (Tauri v2)"]
     Creator["Criador de Mods (.glb / .wav / .ogg)"] -->|Mod Studio visual ou import-fighter CLI| Kpack[".kpack + Hash BLAKE3"]
     Kpack -->|Instala em mods/ e perfil| Launcher
     Launcher -->|"Inicia (--profile --lang --user)"| Game["KAIROS Jogo Desktop (60Hz I48F16 + wgpu)"]
@@ -29,85 +29,51 @@ flowchart LR
 
 ### A regra de ouro: Lógica vs. Cosmético (Hash BLAKE3)
 
-Para permitir mods livres sem quebrar partidas online, a engine divide tudo em duas caixas separadas:
-
-- **Mods de Lógica (`type = "logic"`):** stats, hitboxes, *frame data*, polígonos de arena, regras (`rules.toml`) e scripts `wasmi` *stateless*. Qualquer byte alterado muda o **hash BLAKE3 de lógica**. Dois jogadores só lutam online se tiverem exatamente o mesmo hash (ou se o cliente baixar os mods obrigatórios da sala automaticamente em sandbox).
-- **Mods Cosméticos:** modelos 3D (`.glb`), animações (`anim_map.toml`), shaders/cores (`visuals.toml`), trilha sonora (`soundtrack.toml`), efeitos sonoros (`sfx.toml`), VFX (`vfx.toml`), idiomas (`locales/*.toml`), overlays de Debug Pro e replays. Esses arquivos **nunca alteram a simulação nem o hash BLAKE3 de lógica**, garantindo zero *desync*.
+- **Mods de Lógica (`type = "logic"`):** stats, hitboxes, *frame data*, polígonos de arena, regras (`rules.toml`) e scripts `wasmi` *stateless*. Qualquer byte alterado muda o **hash BLAKE3 de lógica**. Jogadores online só lutam com o mesmo hash (ou baixando os mods da sala automaticamente em sandbox).
+- **Mods Cosméticos:** modelos 3D (`.glb`), animações (`anim_map.toml`), shaders/cores (`visuals.toml`), trilha sonora (`soundtrack.toml`), efeitos sonoros (`sfx.toml`), VFX (`vfx.toml`), idiomas (`locales/*.toml`), overlays de Debug Pro e replays. Esses arquivos **nunca alteram a simulação nem o hash BLAKE3 de lógica**.
 
 ---
 
-## 3. O Que JÁ Funciona Hoje Como Produto (100% Operacional Localmente)
+## 3. O Que Já Funciona Hoje (Atualizado até `v1.0.3`)
 
-Tudo abaixo está implementado no código, compilando sem warnings e coberto por testes automatizados:
+### Combate 3D, Elenco & Estabilidade (`kairos-sim` + `mods/base/`)
+- **Combate 60 Hz (`I48F16`):** movimentação livre 360°, combos encadeados com magnetismo/*lunge*, **Agarrão** direcional (`G` / `LMB+RMB`, com *Wall-Splat* máx. 1 por combo), **Throw Tech** (7 frames), **Command Grab** (`titan_suplex`), **Launchers**, **Antiaéreos** e **Ground Bounce** (máx. 1/combo), **Prioridade + Trade**, **Perfect Parry** (5f), esquiva **Snap-Step**, **Barra Kairós** (`25%` EX, `50%` Cancel, `100%` Super com *Super Flash* de 14f), bypass de guarda em **Back-Hit** (`dot < -0.25`) e sistema anti-combo infinito.
+- **Invariantes & Blindagem (Prompt 22):** corrigido o bug de combatentes iniciando com `0` de vida (`Fighter::new` com piso `.max(1)`, `effective_max_hp` unificado entre `sim.rs`, HUD e `OneHitKo`), fallback seguro de `FSM` em golpes ausentes, piso de gravidade aérea e fuzz determinístico de `3600` frames validado.
+- **4 lutadores e 3 arenas:** **Kuro**, **Kaze**, **Tetsuo** e **Vex** em **Octagon Dojo**, **Sky Platform** e **Grand Hall**, além de presets (`Padrão`, `1-Hit KO`, `Baixa Gravidade`, `Kairós Infinito`).
 
-### Combate 3D, Elenco & Conteúdo Base (`mods/base/`)
-- **Sistema de combate 60 Hz (`I48F16`):** movimentação livre 360°, combos encadeados com magnetismo/*lunge*, **Agarrão** direcional (`G` / `LMB+RMB`, com *Wall-Splat* na borda), **Throw Tech** (janela determinística de 7 frames), **Command Grab** não-techável (`titan_suplex` do Tetsuo), **Launchers**, **Antiaéreos** e **Ground Bounce** (máx. 1/combo), **Prioridade + Trade simultâneo**, Defesa com janela de 5f para **Perfect Parry**, esquiva **Snap-Step**, economia completa da **Barra Kairós** (`25%` Especial EX, `50%` *Kairós Cancel* e `100%` Super Ataque com *Super Flash* de 14f e zoom dinâmico) e sistema anti-combo infinito.
-- **4 lutadores jogáveis e visualmente diferenciados:** **Kuro** (`Knight.glb`, 1.78m, escudo + espada), **Kaze** (`Rogue_Hooded.glb`, 1.66m/0.90x, adagas duplas e capuz carmesim), **Tetsuo** (`Barbarian.glb`, 1.96m/1.24x largura, machado 2M + tint ferro/vermelho) e **Vex** (`Mage.glb`, 1.72m/0.88x largura, cajado 2M + grimório + tint ciano místico).
-- **3 arenas e 4 presets de regras:** **Octagon Dojo**, **Sky Platform** e **Grand Hall**, além de presets (`Padrão`, `1-Hit KO`, `Baixa Gravidade`, `Kairós Infinito`) e `rules.toml`.
+### Interface, Modos & Qualidade de Vida (`kairos-app`)
+- **UI Limpa e Responsiva (Prompts 20 & 22):** menu principal hierárquico de 6 itens, submenus claros, tema escuro global travado em `egui` (imune ao tema claro do Windows, zero janelas cinza-claro), telas editoriais em tela cheia para **Online** e **Replay Theater** (com detalhes técnicos em gaveta recolhível), Seleção de Lutadores com alinhamento responsivo sem sobreposição de botões em `ENTER ARENA` e **FPS/Debug desligados por padrão**.
+- **Modos & Atalhos Unificados:** **Versus CPU** (7 perfis de IA adaptativa), **Arcade**, **Combo Trials**, **Sobrevivência** (+25% HP com clamp seguro e recorde), **Treino (`F2`)** com gravação/loop do Dummy (`F10`/`F11`), **CPU vs CPU**, **Torneio 4/8**, **Local Versus**, **Tutorial de 5 lições** e **Replay Theater (`F11`)**, com menu de pausa unificado por contexto e atalhos `F1`–`F11` isolados por modo.
+- **i18n Completo:** **525 chaves idênticas** em [`locales/{en,pt-BR,es}.toml`](../locales) na engine e **163 chaves idênticas** em [`launcher/src/i18n.ts`](../launcher/src/i18n.ts).
 
-### Modos de Jogo & Experiência do Jogador
-- **Solo, Treino & Sofá:** **Versus CPU** com **7 perfis de IA adaptativa** (lê repetição nos últimos 6 golpes para punir spam), **Arcade** (escada de 4 lutas por lutador), **Combo Trials** (4 desafios por lutador com checklist ao vivo), **Sobrevivência** (+25% HP e recorde salvo), **Treino (`F2`)** com gravação/loop do Dummy (`F10`/`F11`, até 300f/5s), **CPU vs CPU**, **Torneio 4/8** e **Local Versus**.
-- **Tutorial Interativo de 2 Minutos & Replay Theater (`F11`):** 5 lições práticas auto-avançáveis e replays `.krep` (`KRP2`) com pausa/step `-1f`/`+1f`, velocidade, salto por round, overlays de debug e **Takeover** ao vivo.
-- **Controles, Gamepad ao Vivo & Qualidade de Vida:** Mouse/Teclado + Gamepad com tela de **Calibração ao Vivo** (deadzone configurável 5–35%, radar/eixos em tempo real, botões ativos e botão *Testar Vibração*), áudio híbrido `.ogg`/`.wav`, tradução completa (`pt-BR`, `en`, `es` com `F12`) e `logs/crash.log`.
-
-### Ferramentas de Criação, Distribuição & Rede
-- **Launcher Tauri v2 + `MOD STUDIO` Multi-Golpes:** indicador claro de modo Desktop Nativo vs Preview Web, editor visual de **múltiplos golpes**, flags (`launcher`, `ground_bounce`, `anti_air`, `guard_break`), **cadeias de cancelamento** (`triggers.toml`), áudio/VFX e botão **"Testar no Modo Treino"** (`--mod --mode training --fighter`).
-- **Instalador, Scripts `tools/` & Auto-Deploy:** script Inno Setup [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) integrado ao CI para gerar `KAIROS-Setup-v1.0.exe`, além do automatizador completo [`tools/auto_deploy.ps1`](../tools/auto_deploy.ps1) (+ [`deploy/deploy.env.example`](../deploy/deploy.env.example)), [`tools/setup_prod.ps1`](../tools/setup_prod.ps1), [`tools/doctor.ps1`](../tools/doctor.ps1) e [`tools/publish_v1.ps1`](../tools/publish_v1.ps1).
-- **Online P2P, Site no Ar & Persistência Real:** Site já publicado em `https://matheusjustino-08.github.io/Kairos/`, servidor `kairos-signal` no ar em `https://kairos-signal.onrender.com` (`/ping`, `/lobbies/public`, `/leaderboard` respondendo HTTP 200 com `autoDeploy: true`), persistência de ELO/histórico (Supabase REST ou JSON local fallback), `/download` dinâmico sem 404, Worker Cloudflare R2 (`deploy/workers/mod-submit/`) e GitHub Issue pré-preenchida no `/mods`.
+### Conta Unificada, Perfil, Feedback & Legal (Prompts 21 & 23)
+- **Sessão & Perfil (`/profile` + `deploy/supabase/schema.sql`):** cliente `@supabase/supabase-js` singleton com timeout de segurança de 5s, sincronização em tempo real entre Cabeçalho/Modal/`/profile` sem F5, redirecionamento OAuth respeitando `basePath` (`/profile/` ou `/Kairos/profile/`), trigger `handle_new_user()` com backfill idempotente e policies completas de RLS (`profiles` + `player_stats` `INSERT`/`UPDATE`), auto-bootstrap via `upsert`, validação de `username` e estatísticas blindadas contra `NaN%` (padrão `ELO 1000`).
+- **Mural de Feedback (`/feedback`) & Legal (`/legal`):** sugestões da comunidade salvas na tabela `public.suggestions` (com fallback automático para GitHub Issue), upvote único por navegador, documentação legal na raiz (`LICENSE` PolyForm Noncommercial, `THIRD_PARTY_LICENSES.md`, `MODDING_TERMS.md`), favicons completos, OpenGraph (`1200x630`) e página `404` customizada.
 
 ---
 
-## 4. O Que Já Está no Ar vs. O Que Falta Ativar
+## 4. Distribuição, Instalador Windows & Versionamento Dinâmico
 
-Esta lista separa com transparência o que **já está publicado e funcionando online hoje** do que **ainda depende dos seus tokens/decisões** (quase 100% automatizável via `tools/auto_deploy.ps1`).
+### Por que o instalador padrão usa Inno Setup (`.exe`) e como fica `.msi` vs `.exe`
+- O ecossistema KAIROS instala **5 executáveis interdependentes** (`kairos-launcher.exe`, `kairos-app.exe`, `kairos-signal.exe`, `import-fighter.exe`, `validate-mod.exe`) além das pastas `mods/`, `locales/`, `assets/`, `design/` e `deploy/`.
+- Embora `launcher/src-tauri/tauri.conf.json` tenha `"targets": "all"` (que gera um `.msi` apenas para o binário isolado do `kairos-launcher`), o instalador completo da suíte é empacotado no CI via **Inno Setup 6** ([`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss)), gerando **`KAIROS-Setup-v<versão>.exe`** com instalação *per-user* sem exigir privilégio de Administrador, além dos arquivos portáteis `kairos-v<versão>-windows.zip` e `kairos-v<versão>-linux.tar.gz`. *(Nota: [`site/src/components/DownloadClient.tsx`](../site/src/components/DownloadClient.tsx) detecta automaticamente `.msi` ou `.exe` caso um `.msi` completo venha a ser anexado no futuro.)*
 
-### 4.1. Infraestrutura Já Publicada Hoje (Verificada Online)
+### Versionamento Dinâmico nos Releases (Sem `v1.0` Fixo)
+- Os jobs e scripts [`tools/package_release.ps1`](../tools/package_release.ps1), [`tools/package_release.sh`](../tools/package_release.sh), [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) e [`.github/workflows/release.yml`](../.github/workflows/release.yml) agora leem a tag disparada dinamicamente (`v1.0.3`, `v1.0.4`, etc.), renomeiam os jobs para `Package Windows Release Bundle` / `Package Linux Release Bundle` e geram os artefatos, `SHA256SUMS.txt` e `latest.json` com a versão exata da tag.
 
-- **Site Oficial (`GitHub Pages`):** no ar em <https://matheusjustino-08.github.io/Kairos/> (`HTTP 200`), atualizado automaticamente a cada push na `main` via [`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) (já com o **Devlog `v1.0.1`** trilíngue publicado).
-- **Servidor Online (`Render`) + Banco (`Supabase Postgres`):** `kairos-signal` no ar em <https://kairos-signal.onrender.com> (`/healthz`, `/ping`, `/lobbies/public`, `/leaderboard` em `HTTP 200`) e conectado ao projeto **Supabase** (`wfabxcflgwagkjafangg`) com as **6 tabelas e políticas RLS já aplicadas e validadas (`HTTP 200`)** — portanto **ELO e histórico de partidas já persistem em Postgres real**, não zeram mais ao reiniciar o servidor. *(No plano gratuito do Render o servidor hiberna após ~15 min sem tráfego; o site e o jogo fazem warm-up automático em `/healthz`.)*
-- **Releases no GitHub (`v1.0.0`):** já existem 4 arquivos publicados na release `v1.0.0` (`kairos-v1.0-windows.zip` `25.27 MB`, `kairos-v1.0-linux.tar.gz` `27.59 MB`, `latest.json`, `SHA256SUMS.txt`), então `/download` entrega download direto sem 404.
-- **Hub de Mods 100% Sem Cartão (`/mods` + Supabase Storage):** o catálogo estático (`mods-index.json`), os `.kpack` oficiais, o Launcher (`kairos://`), o **upload direto de `.kpack`/`.zip` até 50 MB no Supabase Storage** (bucket público `kairos-mods`, 1 GB grátis sem cartão), a gravação em fila no Postgres (`mod_submissions` e `mod_reports`) e o fallback via **GitHub Issue pré-preenchida** funcionam integralmente sem Cloudflare R2 e sem cadastro de cartão.
+---
 
-### 4.2. O que muda sem o Cloudflare R2 (usando Supabase Storage grátis)?
+## 5. Status Atual de Serviços, Builds e Releases
 
-| Funcionalidade | Sem R2 — Supabase Storage Ativo (R$ 0 / Sem Cartão) | Se você ativar R2 no futuro |
+| Área | Status Medido | Observação Operacional |
 |---|---|---|
-| **Baixar mods oficiais e do catálogo** | **Não muda:** baixa normal pelo Site (`mods-index.json`), GitHub Releases ou `kairos://` no Launcher | Mesmos arquivos passam a poder vir de um bucket `r2.dev` |
-| **Enviar mod novo pelo site (`/mods`)** | Autor anexa o `.kpack`/`.zip` direto (até **50 MB**, bucket `kairos-mods`, **1 GB** grátis sem cartão) ou cola uma URL externa + BLAKE3; o site sobe o arquivo para o **Supabase Storage**, grava na tabela **`mod_submissions`** (`status = 'pending'`) e gera link de Issue para revisão | Worker R2 (`deploy/workers/mod-submit/`) amplia o teto gratuito para **10 GB** (exige cartão na Cloudflare) |
-| **Reportar mod / DMCA** | Salvo direto na tabela **`mod_reports`** no Supabase Postgres (com fallback para GitHub Issue `mod-report`) | Também pode gravar via Worker R2 |
-| **Auto-download de mod obrigatório em sala P2P** | **Não muda:** `kairos-net` baixa o `.kpack` direto das URLs HTTPS públicas (incluindo links públicos do `kairos-mods` no Supabase Storage) com checagem BLAKE3 em sandbox | Igual (apenas o link de origem seria `.r2.dev`) |
-
-### 4.3. Pendências Finais de Ativação
-
-1. **Publicação Atualizada do Site com Login + Upload Supabase (`deploy-site.yml`):**
-   - As variáveis públicas (`NEXT_PUBLIC_SUPABASE_*`, `VITE_SUPABASE_*`, `NEXT_PUBLIC_SIGNALING_HTTP_URL`) já foram gravadas nas variáveis do **GitHub Actions** e o workflow `deploy-site.yml` publica o site estático atualizado com Login Cloud (Email/Google) e Upload direto no Supabase Storage. *(No Launcher desktop local, basta manter `.env.production.local` sincronizado.)*
-2. **Atualização dos Binários (`v1.0.1` + Instalador `.exe`):**
-   - Os arquivos atualmente anexados à tag `v1.0.0` pertencem ao build anterior (sem Agarrão/EX/Super/Modos Solo e sem `KAIROS-Setup-v1.0.exe`). Rode `powershell -ExecutionPolicy Bypass -File tools/publish_v1.ps1 -Tag v1.0.1` (ou defina `RELEASE_TAG=v1.0.1` no `.env.deploy.local`) para gerar e publicar os novos binários e o instalador `.exe`.
-   - Binários sem certificado pago (*EV Authenticode*) continuam exibindo o aviso padrão do Windows SmartScreen (*Mais informações -> Executar assim mesmo*).
-3. **Links Opcionais & NAT Estrito:**
-   - **Discord, itch.io, Ko-fi e GitHub Sponsors:** permanecem ocultos/redirecionados ao GitHub quando vazios; basta preencher no `.env.deploy.local` quando quiser exibi-los.
-   - **NAT Estrito (opcional):** jogadores atrás de CGNAT/NAT simétrico estrito podem exigir servidor **TURN (`coturn`)** externo ([`deploy/coturn.conf.example`](../deploy/coturn.conf.example)).
-
-### 4.4. Pontos Restantes de Escopo / Hardware Real
-
-1. **Arte 3D Base & Áudio de Dublagem:** os 4 lutadores utilizam modelos CC0 da família *KayKit* (diferenciados por escala, proporção `width_scale`, acessórios rígidos e tint cosmético), sem história cinemática ou dublagem de voz, e as 3 arenas são procedurais.
-2. **Teste em Controle Físico & Instalador Local:** a calibração ao vivo, deadzone configurável e *rumble* estão implementados e testados em software, mas o *feeling* em controles físicos reais (Xbox, DualSense, Arcade Stick) e o instalador `KAIROS-Setup-v1.0.exe` (gerado no CI `windows-latest`) devem ser validados por um operador humano antes do anúncio público.
+| **Engine 60Hz, QA & Suíte Rust (`cargo test -j 2 --workspace`)** | **165/165 passaram (`0` warnings)** | Inclui suíte `qa_audit.rs`, fuzz `3600f`, determinismo BLAKE3 `2×` headless e teste de layout responsivo |
+| **Launcher Tauri (`launcher/`)** | **`3/3` Rust (`0` warnings) + Vite `421ms` (`0` erros)** | Versão sincronizada para `1.0.3`; login/sessão/convidado e `--user` validados |
+| **Site Next.js (`site/`)** | **`tsc --noEmit` `0` erros + `46/46` rotas SSG** | Validado tanto na raiz (`""`) quanto em `/Kairos` |
+| **Site no Ar (`GitHub Pages`) & Banco (`Supabase`)** | **Publicado (`HTTP 200`)** | Reexecutar [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no SQL Editor caso existam usuários antigos sem backfill; conferir URLs Google OAuth |
+| **Servidor Online (`kairos-signal` Render)** | **No ar (`HTTP 200`)** | Plano gratuito hiberna após inatividade; `/healthz` faz warm-up automático |
+| **GitHub Releases (`v1.0.0` vs `v1.0.2`/`v1.0.3`)** | **`v1.0.0` publicada; `v1.0.2`/`v1.0.3` na fila do Actions (`queued`)** | Assim que os runners do GitHub Actions processarem a fila (ou ao disparar nova tag após liberar os runners), os binários atualizados serão publicados em `/releases` |
 
 ---
 
-## 5. Resumo Executivo (Status Atual)
-
-| Área | Status | O que falta |
-|---|---|---|
-| **Engine 60Hz, Combate, 4 Lutadores & 3 Arenas** | **Pronto (local)** | — |
-| **Tutorial 2min, Treino, Arcade/Trials/Sobrevivência, Replays** | **Pronto (local)** | — |
-| **Launcher Tauri & `MOD STUDIO` Multi-Golpes** | **Pronto (local)** | Testar em gamepad físico real |
-| **Site Comercial + Devlog `v1.0.1` (`GitHub Pages`)** | **No ar (`HTTP 200`)** | Links opcionais de Discord/itch/apoio em `.env.deploy.local` |
-| **Servidor Online (`kairos-signal` Render) + Postgres ELO** | **Ativo no ar (`HTTP 200`)** | TURN opcional só para NAT simétrico estrito |
-| **Releases (`/download`)** | **No ar (`v1.0.0`)** | Rodar `tools/publish_v1.ps1 -Tag v1.0.1` para incluir Prompt 19 + `.exe` |
-| **Login Email/Google no Site & Launcher (Supabase)** | **Variáveis gravadas no Actions** | Rodar `npm --prefix launcher run tauri build` p/ release desktop com login cloud |
-| **Upload de Mods, Fila & DMCA (`/mods` Supabase Storage)** | **Ativo no ar (1 GB grátis, sem cartão)** | Aprovar entradas pendentes em `mod_submissions` (ou usar R2 se quiser 10 GB) |
-
----
-
-*Guias operacionais relacionados: [`DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md) (infraestrutura R$ 0), [`MODDING_SPEC.md`](MODDING_SPEC.md) (especificação de mods) e [`AGENT_LOG.md`](AGENT_LOG.md) (histórico técnico medido).*
+*Guias relacionados: [`QA_AUDIT_REPORT.md`](QA_AUDIT_REPORT.md), [`DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md), [`MODDING_SPEC.md`](MODDING_SPEC.md) e [`AGENT_LOG.md`](AGENT_LOG.md).*

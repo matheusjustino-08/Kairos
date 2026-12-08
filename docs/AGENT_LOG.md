@@ -979,3 +979,27 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Assim que os runners do GitHub Actions liberarem a fila da conta (`v1.0.2` run `47953541204`) ou após uma nova tag (`v1.0.3`) já incluindo esta correção de layout na Seleção de Lutadores e os fixes do Prompt 23, os instaladores Windows/Linux e `latest.json` passam a aparecer automaticamente em Releases.
+
+---
+
+## Versionamento Dinâmico (`v1.0.3`), Auditoria de Instalador Windows (`.exe`/`.msi`) & `PRODUCT_OVERVIEW.md` (`2026-12-07`)
+
+### 1. O que foi feito
+
+- **Versionamento Dinâmico nos Releases (`.github/workflows/release.yml`, `tools/package_release.{ps1,sh}`, `tools/installer/kairos_setup.iss`, `Cargo.toml`, `launcher/`):**
+  - Removidos rótulos fixos `"v1.0"` / `"1.0.0"` dos jobs (`Package Windows Release Bundle` / `Package Linux Release Bundle`), dos arquivos `.zip`/`.tar.gz`/`KAIROS-Setup-<tag>.exe` e dos manifests (`Cargo.toml`, `launcher/src-tauri/{Cargo.toml,tauri.conf.json}`, `launcher/package.json`, `launcher/src/{main,api}.ts`), sincronizando a versão atual para **`1.0.3`** e derivando os nomes de artefatos e `latest.json` dinamicamente da tag Git.
+- **Suporte `.msi` / `.exe` (`site/src/components/DownloadClient.tsx` + auditoria WiX):**
+  - Testado `dotnet tool install --global wix` localmente (`exit=1`, bloqueado por TLS ao índice `api.nuget.org` neste ambiente). Mantido o instalador Inno Setup (`KAIROS-Setup-<tag>.exe`) como empacotador principal por instalar todos os 5 executáveis + `mods/`/`locales/`/`assets/`/`design/`/`deploy/` sem exigir privilégio de Administrador, enquanto `DownloadClient.tsx` prioriza `.msi` com fallback para `.exe` caso um `.msi` completo seja anexado no futuro.
+- **Documentação Atualizada (`docs/PRODUCT_OVERVIEW.md`):**
+  - Atualizado integralmente para `v1.0.3` refletindo Prompts 20–23, correção de Seleção de Lutadores, explicação `.exe` vs `.msi`, versionamento dinâmico e status real dos serviços/builds.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **165/165 testes passaram**, 0 falhas, 0 ignorados, **0 warnings**.
+- **`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`:** **3/3 testes passaram**, 0 falhas, **0 warnings**.
+- **`npm --prefix launcher run build`:** `tsc --noEmit` + Vite (`490ms`, exit `0`, `dist/assets/index-DY_v6MwX.js` `78.69 kB`).
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`46/46`** rotas estáticas (`1267ms`).
+
+### 3. Opinião técnica honesta
+
+- Como o Tauri (`"targets": "all"`) gera `.msi` apenas para o binário do launcher isolado e a distribuição completa inclui 5 executáveis + `mods/`, o `.exe` do Inno Setup continua sendo a opção mais prática em modo *per-user* até validarmos um `.wxs` multi-binário em máquina com acesso limpo ao NuGet.
