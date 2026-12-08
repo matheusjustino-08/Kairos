@@ -417,4 +417,31 @@ mod tests {
         let (vp_free, _) = cam.update_and_view_proj_dt(&state, aspect, 1.0 / 60.0);
         assert_ne!(vp_free, vp_wide);
     }
+
+    #[test]
+    fn broadcast_and_free_orbit_always_frame_fighters_above_floor() {
+        let mod_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/base");
+        let cfg = kairos_mod::BaseModPack::load_from_dir(&mod_dir)
+            .expect("mods/base")
+            .to_sim_config()
+            .expect("valid cfg");
+        let state = GameState::new(&cfg);
+        let mut cam = ArenaCamera::new();
+
+        cam.mode = CameraMode::Broadcast;
+        cam.snap();
+        let (vp_bcast, eye_bcast) = cam.update_and_view_proj_dt(&state, 16.0 / 9.0, 1.0 / 60.0);
+        assert!(eye_bcast.y >= 0.60);
+        assert!(vp_bcast.to_cols_array().iter().all(|v| v.is_finite()));
+
+        cam.mode = CameraMode::FreeOrbit {
+            yaw_rad: 0.75,
+            pitch_rad: -0.95,
+            distance: 5.5,
+        };
+        cam.snap();
+        let (vp_orbit, eye_orbit) = cam.update_and_view_proj_dt(&state, 16.0 / 9.0, 1.0 / 60.0);
+        assert!(eye_orbit.y >= 0.60);
+        assert!(vp_orbit.to_cols_array().iter().all(|v| v.is_finite()));
+    }
 }
