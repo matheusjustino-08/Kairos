@@ -962,3 +962,20 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A troca para `@supabase/supabase-js` singleton com timeout de segurança de 5s eliminou tanto o risco de múltiplos `onAuthStateChange` quanto telas presas em carregamento infinito quando a rede ou o projeto Supabase falham.
 - O ponto operacional externo remanescente (fora do repositório) é reexecutar `deploy/supabase/schema.sql` no SQL Editor do projeto Supabase caso ainda exista alguma conta criada antes desta versão do trigger, além de manter Google OAuth habilitado no painel do Supabase Auth com as URLs de callback (`/profile/` e `/Kairos/profile/`).
+
+---
+
+## Correção de Sobreposição na Seleção de Lutadores & Auditoria do Workflow de Release (`2026-12-07`)
+
+### 1. O que foi feito
+
+- **Seleção de Lutadores (`crates/kairos-app/src/ui_screens.rs`):** Extraídos `compute_char_select_layout` e `compute_char_select_chip_metrics`, removendo o piso `.max(64.0)` que fazia o 4º/5º botão (`VEX` / `ALEATÓRIO`) vazar pela borda do card P1/P2 e colidir com os botões centrais `Voltar` / `ENTRAR NA ARENA`, e limitando a largura da coluna central pela folga real entre os cards.
+- **Release Workflow (`.github/workflows/release.yml`):** Removida linha duplicada de `release-assets/SHA256SUMS.txt` no passo `softprops/action-gh-release@v2` e auditado o motivo de `v1.0.2` ainda não aparecer em GitHub Releases (run `#47953541204` do workflow `KAIROS Release & Auto-Updater` criado no push da tag, porém aguardando na fila `queued` dos runners do GitHub Actions).
+
+### 2. Resultados medidos
+
+- **Workspace Rust (`cargo test -j 2 --workspace`):** **165 testes passaram**, 0 falhas, 0 ignorados, **0 warnings** (`kairos-app` lib: `40/40` incluindo `ui_screens::tests::character_select_chips_and_center_cta_never_overlap_across_resolutions` validado em `854x480`, `1024x600`, `1280x720` e `1920x1080`).
+
+### 3. Opinião técnica honesta
+
+- Assim que os runners do GitHub Actions liberarem a fila da conta (`v1.0.2` run `47953541204`) ou após uma nova tag (`v1.0.3`) já incluindo esta correção de layout na Seleção de Lutadores e os fixes do Prompt 23, os instaladores Windows/Linux e `latest.json` passam a aparecer automaticamente em Releases.
