@@ -254,7 +254,7 @@ impl HudSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default)]
     pub video: VideoSettings,
@@ -266,6 +266,21 @@ pub struct AppSettings {
     pub network: kairos_net::NetworkIceConfig,
     #[serde(default)]
     pub survival_best_streak: u32,
+    #[serde(default = "default_true")]
+    pub telemetry_enabled: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            video: VideoSettings::default(),
+            audio: AudioSettings::default(),
+            hud: HudSettings::default(),
+            network: kairos_net::NetworkIceConfig::default(),
+            survival_best_streak: 0,
+            telemetry_enabled: true,
+        }
+    }
 }
 
 impl AppSettings {
@@ -726,6 +741,7 @@ mod tests {
 
         let mut settings = AppSettings::default();
         assert!(!settings.video.show_fps);
+        assert!(settings.telemetry_enabled);
         settings.video.window_mode = WindowMode::BorderlessFullscreen;
         settings.video.vsync = false;
         settings.video.fps_limit = FpsLimit::Fps144;

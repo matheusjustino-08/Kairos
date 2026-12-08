@@ -265,6 +265,19 @@ fn main() {
     });
     event_loop.set_control_flow(ControlFlow::Poll);
 
+    let telemetry = kairos_app::telemetry::TelemetryClient::new(
+        settings.telemetry_enabled && gui_smoke_frames.is_none(),
+        &settings.network.signaling_url,
+        locale.as_code(),
+    );
+    telemetry.emit(
+        "game_start",
+        serde_json::json!({
+            "profile": profile_flag.as_deref().unwrap_or("default"),
+            "mods_count": session.online.logic_mods.len(),
+        }),
+    );
+
     let initial_visual = VisualFrameSnapshots::from_state(session.render_state());
     let applied_window_mode = settings.video.window_mode;
     let mut audio = AudioEngine::new();
@@ -276,6 +289,7 @@ fn main() {
         egui: EguiBridge::new(),
         input: InputRouter::new(),
         session,
+        telemetry,
         visual_snapshots: initial_visual,
         settings,
         controls,
@@ -494,6 +508,7 @@ struct KairosApp {
     egui: EguiBridge,
     input: InputRouter,
     session: SessionCoordinator,
+    telemetry: kairos_app::telemetry::TelemetryClient,
     visual_snapshots: VisualFrameSnapshots,
     settings: AppSettings,
     controls: ControlsConfig,
@@ -517,6 +532,29 @@ struct KairosApp {
 }
 
 impl KairosApp {
+    fn observe_telemetry(&mut self, events: &[kairos_sim::SimEvent]) {
+        let mode_label = match self.session.active_mode() {
+            SessionMode::Online => "online",
+            SessionMode::Spectating => "spectate",
+            SessionMode::Replay => "replay",
+            SessionMode::ReplayTakeover => "replay_takeover",
+            SessionMode::Local => {
+                if self.session.training.show_frame_data {
+                    "training"
+                } else {
+                    "local"
+                }
+            }
+        };
+        self.telemetry.observe_sim_events(
+            events,
+            &self.session.fighter_select.p1_id,
+            &self.session.fighter_select.p2_id,
+            &self.session.fighter_select.arena_id,
+            mode_label,
+        );
+    }
+
     fn ui_focus_signature(&self) -> (u8, usize, usize) {
         match self.session.ui_flow.screen {
             AppScreen::MainMenu => (
@@ -1565,6 +1603,7 @@ impl ApplicationHandler for KairosApp {
                 self.visual_snapshots
                     .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
+                self.observe_telemetry(&events);
                 self.audio.ingest_sim_events_with_cfg(
                     &events,
                     Some(&self.session.runner.cfg),
@@ -1613,6 +1652,7 @@ impl ApplicationHandler for KairosApp {
                 self.visual_snapshots
                     .push_after_step(self.session.render_state());
                 self.session.ui_flow.ingest_sim_events(&events);
+                self.observe_telemetry(&events);
                 self.audio.ingest_sim_events_with_cfg(
                     &events,
                     Some(&self.session.runner.cfg),
@@ -1683,6 +1723,7 @@ impl ApplicationHandler for KairosApp {
                         }
                     }
                     self.session.ui_flow.ingest_sim_events(&events);
+                    self.observe_telemetry(&events);
                     self.audio.ingest_sim_events_with_cfg(
                         &events,
                         Some(&self.session.runner.cfg),
