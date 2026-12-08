@@ -303,13 +303,58 @@ body {
   color: var(--muted);
 }
 
+.hero-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--bg);
+  padding: 3px 9px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--bone);
+}
+
+.hero-status-pill.is-launching {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.hero-status-pill.is-running {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.hero-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.hero-status-pill.is-launching .hero-status-dot {
+  background: var(--warn);
+  animation: kairosPulse 0.9s ease-in-out infinite;
+}
+
+.hero-status-pill.is-running .hero-status-dot {
+  background: var(--ok);
+  box-shadow: 0 0 8px rgba(24, 210, 110, 0.7);
+  animation: kairosPulse 1.4s ease-in-out infinite;
+}
+
 .hero-profile-name {
-  margin: 6px 0 10px;
+  margin: 8px 0 10px;
   font-family: var(--font-display);
-  font-size: 54px;
-  line-height: 0.86;
+  font-size: 52px;
+  line-height: 0.88;
   text-transform: uppercase;
   color: var(--bone);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .hero-hash-bar {
@@ -343,6 +388,10 @@ body {
   position: relative;
   overflow: hidden;
   isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   border: 1px solid var(--accent);
   background: var(--accent);
   color: #090a0c;
@@ -352,9 +401,10 @@ body {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   padding: 13px 34px;
+  min-width: 190px;
   cursor: pointer;
   clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
-  transition: color 220ms var(--ease), border-color 220ms var(--ease);
+  transition: color 220ms var(--ease), border-color 220ms var(--ease), background-color 220ms var(--ease);
 }
 
 .btn-play::before {
@@ -367,8 +417,43 @@ body {
   transition: transform 260ms var(--ease);
 }
 
-.btn-play:hover::before {
+.btn-play:hover:not(:disabled)::before {
   transform: translateX(0);
+}
+
+.btn-play:disabled {
+  cursor: not-allowed;
+}
+
+.btn-play.is-launching {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #090a0c;
+  animation: kairosPulse 0.9s ease-in-out infinite;
+}
+
+.btn-play.is-running {
+  background: var(--elevated);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.btn-play-tri {
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 7px 0 7px 12px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+@keyframes kairosPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.62;
+  }
 }
 
 /* Buttons */

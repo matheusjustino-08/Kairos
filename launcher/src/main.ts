@@ -17,6 +17,7 @@ import {
   getGoogleOAuthAuthorizeUrl,
   handleKairosUri,
   installModFromHub,
+  isGameRunning,
   isTauriRuntime,
   launchGame,
   launchTrainingTest,
@@ -27,6 +28,7 @@ import {
   runImportFighter,
   saveProfile,
   studioCreateAndExportMod,
+  subscribeGameState,
   type HubModItem,
   type LauncherAccount,
   type LocalModInfo,
@@ -39,10 +41,12 @@ import {
 
 type TabId = "profiles" | "modHub" | "modStudio" | "importFighter" | "protocol";
 type AuthTab = "signin" | "signup" | "recover";
+type GameState = "idle" | "launching" | "running";
 
 interface LauncherState {
   locale: Locale;
   activeTab: TabId;
+  gameState: GameState;
   profiles: ModProfile[];
   selectedProfileName: string;
   profileHash: string;
@@ -80,6 +84,7 @@ interface LauncherState {
 const state: LauncherState = {
   locale: "en",
   activeTab: "profiles",
+  gameState: "idle",
   profiles: [],
   selectedProfileName: "default",
   profileHash: "----",
@@ -358,7 +363,13 @@ function render(): void {
             <button id="btn-check-updates" class="btn" title="${esc(updaterText)}">${esc(d.actions.checkUpdates)}</button>
             ${
               state.activeTab !== "profiles"
-                ? `<button id="btn-play" class="btn btn-primary">${esc(d.actions.play)}</button>`
+                ? `<button id="btn-play" class="btn btn-primary" ${state.gameState !== "idle" ? "disabled" : ""}>${esc(
+                    state.gameState === "launching"
+                      ? d.actions.launching
+                      : state.gameState === "running"
+                        ? d.actions.inGame
+                        : d.actions.play,
+                  )}</button>`
                 : ""
             }
           </div>
@@ -466,14 +477,44 @@ function renderProfilesTab(prof: ModProfile): string {
   const availableToAdd = state.installedMods.filter(
     (m) => !prof.mods.some((e) => e.mod_id === m.mod_id),
   );
+  const fighterTag = state.account?.displayName || d.auth.guestBadge;
+  const statusPillClass =
+    state.gameState === "launching"
+      ? "is-launching"
+      : state.gameState === "running"
+        ? "is-running"
+        : "";
+  const statusText =
+    state.gameState === "launching"
+      ? d.hero.statusLaunching
+      : state.gameState === "running"
+        ? d.hero.statusRunning
+        : d.hero.statusReady;
+  const playBtnClass =
+    state.gameState === "launching"
+      ? "btn-play is-launching"
+      : state.gameState === "running"
+        ? "btn-play is-running"
+        : "btn-play";
+  const playBtnLabel =
+    state.gameState === "launching"
+      ? d.actions.launching
+      : state.gameState === "running"
+        ? d.actions.inGame
+        : d.actions.play;
 
   return `
     <section class="hero-deck">
       <div style="min-width:0">
         <div class="hero-meta-row">
-          <span>KAIROS · ${enabledCount} ${esc(d.hero.modsActive)}</span>
+          <span class="hero-status-pill ${statusPillClass}">
+            <span class="hero-status-dot"></span>
+            <span>${esc(statusText)}</span>
+          </span>
+          <span>${enabledCount} ${esc(d.hero.modsActive)}</span>
+          <span>${esc(d.hero.fighterLabel)}: ${esc(fighterTag)}</span>
         </div>
-        <h2 class="hero-profile-name">KAIROS</h2>
+        <h2 class="hero-profile-name">${esc(prof.name)}</h2>
         <p class="muted" style="margin:0 0 12px;max-width:520px">${esc(d.hero.playSubtitle)}</p>
         <div class="toolbar-row">
           <label class="muted" for="profile-select" style="font-size:11px">${esc(d.hero.profileSelectLabel)}:</label>
@@ -489,10 +530,10 @@ function renderProfilesTab(prof: ModProfile): string {
       </div>
 
       <div class="hero-actions">
-        <button id="btn-play" class="btn-play">${esc(d.actions.play)}</button>
-        <div class="toolbar-row">
-          <button id="btn-save-profile" class="btn">${esc(d.actions.save)}</button>
-        </div>
+        <button id="btn-play" class="${playBtnClass}" ${state.gameState !== "idle" ? "disabled" : ""}>
+          ${state.gameState === "idle" ? `<span class="btn-play-tri" aria-hidden="true"></span>` : ""}
+          <span>${esc(playBtnLabel)}</span>
+        </button>
       </div>
     </section>
 
@@ -1025,6 +1066,63 @@ function renderProtocolTab(): string {
   `;
 }
 
+async function runGameProcess(
+  fn: () => Promise<string>,
+  onSuccessMessage: (raw: string) => string,
+): Promise<void> {
+  const d = getDict(state.locale);
+  if (state.gameState !== "idle") {
+    state.statusLine = d.hero.alreadyRunning;
+    render();
+    return;
+  }
+  state.gameState = "launching";
+  state.statusLine = d.hero.statusLaunching;
+  render();
+
+  try {
+    const res = await fn();
+    if (isTauriRuntime()) {
+      state.gameState = "running";
+      state.statusLine = onSuccessMessage(res);
+    } else {
+      state.statusLine = res;
+      window.setTimeout(() => {
+        if (state.gameState === "launching") {
+          state.gameState = "idle";
+          render();
+        }
+      }, 900);
+    }
+  } catch (err) {
+    const msg = String(err);
+    if (msg.includes("GAME_ALREADY_RUNNING")) {
+      state.gameState = "running";
+      state.statusLine = d.hero.alreadyRunning;
+    } else {
+      state.gameState = "idle";
+      state.statusLine = msg;
+    }
+  }
+  render();
+}
+
+async function triggerPlayLaunch(uri: string | null = null): Promise<void> {
+  const d = getDict(state.locale);
+  await runGameProcess(
+    async () => {
+      await saveProfile(activeProfile()).catch(() => {});
+      return launchGame(
+        activeProfile().name,
+        state.locale,
+        uri,
+        state.account?.displayName ?? null,
+      );
+    },
+    () => d.hero.launchSuccess,
+  );
+}
+
 function bindEvents(): void {
   const localeEl = document.getElementById("locale-select") as HTMLSelectElement | null;
   localeEl?.addEventListener("change", () => {
@@ -1131,18 +1229,8 @@ function bindEvents(): void {
     });
   });
 
-  document.getElementById("btn-play")?.addEventListener("click", async () => {
-    try {
-      state.statusLine = await launchGame(
-        activeProfile().name,
-        state.locale,
-        null,
-        state.account?.displayName ?? null,
-      );
-    } catch (err) {
-      state.statusLine = String(err);
-    }
-    render();
+  document.getElementById("btn-play")?.addEventListener("click", () => {
+    void triggerPlayLaunch(null);
   });
 
   document.getElementById("btn-copy-hash")?.addEventListener("click", async () => {
@@ -1228,20 +1316,15 @@ function bindEvents(): void {
     await reloadAll();
   });
 
-  document.getElementById("btn-save-profile")?.addEventListener("click", async () => {
-    await saveProfile(activeProfile());
-    await refreshHash();
-    state.statusLine = `SAVED ${activeProfile().name}`;
-    render();
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-mod]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.toggleMod!;
       const prof = activeProfile();
       const target = prof.mods.find((m) => m.mod_id === id);
       if (target) target.enabled = !target.enabled;
+      await saveProfile(prof).catch(() => {});
       await refreshHash();
+      state.statusLine = getDict(state.locale).hero.autoSaved;
       render();
     });
   });
@@ -1254,7 +1337,9 @@ function bindEvents(): void {
       window.setTimeout(() => {
         if (state.lastReorderedModId === id) state.lastReorderedModId = null;
       }, 550);
+      await saveProfile(activeProfile()).catch(() => {});
       await refreshHash();
+      state.statusLine = getDict(state.locale).hero.autoSaved;
       render();
     });
   });
@@ -1267,7 +1352,9 @@ function bindEvents(): void {
       window.setTimeout(() => {
         if (state.lastReorderedModId === id) state.lastReorderedModId = null;
       }, 550);
+      await saveProfile(activeProfile()).catch(() => {});
       await refreshHash();
+      state.statusLine = getDict(state.locale).hero.autoSaved;
       render();
     });
   });
@@ -1282,7 +1369,9 @@ function bindEvents(): void {
         enabled: true,
         priority: maxPrio + 1,
       });
+      await saveProfile(prof).catch(() => {});
       await refreshHash();
+      state.statusLine = getDict(state.locale).hero.autoSaved;
       render();
     });
   });
@@ -1507,20 +1596,19 @@ function bindEvents(): void {
     render();
   });
 
-  document.getElementById("btn-studio-test-training")?.addEventListener("click", async () => {
-    try {
-      const modDir = state.studioResult?.mod_dir || `mods/${state.studio.mod_id}`;
-      const res = await launchTrainingTest(
-        modDir,
-        state.studio.mod_id,
-        state.locale,
-        state.account?.displayName ?? null,
-      );
-      state.statusLine = res;
-    } catch (err) {
-      state.statusLine = String(err);
-    }
-    render();
+  document.getElementById("btn-studio-test-training")?.addEventListener("click", () => {
+    const d = getDict(state.locale);
+    const modDir = state.studioResult?.mod_dir || `mods/${state.studio.mod_id}`;
+    void runGameProcess(
+      () =>
+        launchTrainingTest(
+          modDir,
+          state.studio.mod_id,
+          state.locale,
+          state.account?.displayName ?? null,
+        ),
+      (res) => (res === "TRAINING_LAUNCHED" ? d.hero.trainingLaunched : d.hero.launchSuccess),
+    );
   });
 
   const glbInput = document.getElementById("import-glb") as HTMLInputElement | null;
@@ -1548,18 +1636,12 @@ function bindEvents(): void {
   uriInput?.addEventListener("change", () => (state.uriInput = uriInput.value));
   document.getElementById("btn-dispatch-uri")?.addEventListener("click", async () => {
     try {
-      const parsed = await handleKairosUri(state.uriInput);
-      const launched = await launchGame(
-        activeProfile().name,
-        state.locale,
-        state.uriInput,
-        state.account?.displayName ?? null,
-      );
-      state.statusLine = `${parsed} | ${launched}`;
+      await handleKairosUri(state.uriInput);
+      await triggerPlayLaunch(state.uriInput);
     } catch (err) {
       state.statusLine = String(err);
+      render();
     }
-    render();
   });
 }
 
@@ -1587,5 +1669,29 @@ async function loadHub(): Promise<void> {
   render();
 }
 
+async function initGameLifecycle(): Promise<void> {
+  state.gameState = (await isGameRunning()) ? "running" : "idle";
+  await subscribeGameState((ev) => {
+    const d = getDict(state.locale);
+    if (ev === "running") {
+      state.gameState = "running";
+      state.statusLine = d.hero.launchSuccess;
+    } else {
+      state.gameState = "idle";
+      state.statusLine = d.hero.gameReturned;
+    }
+    render();
+  });
+  window.addEventListener("focus", async () => {
+    if (state.gameState === "idle") return;
+    const running = await isGameRunning();
+    if (!running && state.gameState === "running") {
+      state.gameState = "idle";
+      state.statusLine = getDict(state.locale).hero.gameReturned;
+      render();
+    }
+  });
+}
+
 applyLauncherDesignTokens();
-void reloadAll();
+void initGameLifecycle().then(() => reloadAll());

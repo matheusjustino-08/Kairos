@@ -18,6 +18,8 @@ export interface LauncherDict {
   };
   actions: {
     play: string;
+    launching: string;
+    inGame: string;
     newProfile: string;
     duplicate: string;
     rename: string;
@@ -135,6 +137,15 @@ export interface LauncherDict {
     technicalDetails: string;
     modsActive: string;
     profileSelectLabel: string;
+    statusReady: string;
+    statusLaunching: string;
+    statusRunning: string;
+    fighterLabel: string;
+    launchSuccess: string;
+    gameReturned: string;
+    alreadyRunning: string;
+    trainingLaunched: string;
+    autoSaved: string;
   };
   labels: {
     language: string;
@@ -200,6 +211,8 @@ const EN: LauncherDict = {
   },
   actions: {
     play: "PLAY",
+    launching: "LAUNCHING...",
+    inGame: "IN GAME",
     newProfile: "NEW",
     duplicate: "DUPLICATE",
     rename: "RENAME",
@@ -317,6 +330,15 @@ const EN: LauncherDict = {
     technicalDetails: "Technical Details",
     modsActive: "mods active",
     profileSelectLabel: "Active Profile",
+    statusReady: "READY",
+    statusLaunching: "STARTING ENGINE",
+    statusRunning: "KAIROS RUNNING",
+    fighterLabel: "FIGHTER",
+    launchSuccess: "KAIROS launched — launcher minimized.",
+    gameReturned: "Session ended — welcome back.",
+    alreadyRunning: "KAIROS is already running.",
+    trainingLaunched: "Training Mode launched.",
+    autoSaved: "Profile order saved.",
   },
   labels: {
     language: "LOCALE",
@@ -382,6 +404,8 @@ const PT_BR: LauncherDict = {
   },
   actions: {
     play: "JOGAR",
+    launching: "ABRINDO...",
+    inGame: "EM EXECUÇÃO",
     newProfile: "NOVO",
     duplicate: "DUPLICAR",
     rename: "RENOMEAR",
@@ -499,6 +523,15 @@ const PT_BR: LauncherDict = {
     technicalDetails: "Detalhes Técnicos",
     modsActive: "mods ativos",
     profileSelectLabel: "Perfil Ativo",
+    statusReady: "PRONTO",
+    statusLaunching: "INICIANDO ENGINE",
+    statusRunning: "KAIROS EM EXECUÇÃO",
+    fighterLabel: "JOGADOR",
+    launchSuccess: "KAIROS iniciado — launcher minimizado.",
+    gameReturned: "Sessão encerrada — bem-vindo de volta.",
+    alreadyRunning: "KAIROS já está em execução.",
+    trainingLaunched: "Modo Treino iniciado.",
+    autoSaved: "Ordem do perfil salva.",
   },
   labels: {
     language: "IDIOMA",
@@ -564,6 +597,8 @@ const ES: LauncherDict = {
   },
   actions: {
     play: "JUGAR",
+    launching: "INICIANDO...",
+    inGame: "EN JUEGO",
     newProfile: "NUEVO",
     duplicate: "DUPLICAR",
     rename: "RENOMBRAR",
@@ -681,6 +716,15 @@ const ES: LauncherDict = {
     technicalDetails: "Detalles Técnicos",
     modsActive: "mods activos",
     profileSelectLabel: "Perfil Activo",
+    statusReady: "LISTO",
+    statusLaunching: "INICIANDO MOTOR",
+    statusRunning: "KAIROS EN JUEGO",
+    fighterLabel: "JUGADOR",
+    launchSuccess: "KAIROS iniciado — launcher minimizado.",
+    gameReturned: "Sesión finalizada — bienvenido de vuelta.",
+    alreadyRunning: "KAIROS ya está en ejecución.",
+    trainingLaunched: "Modo Entrenamiento iniciado.",
+    autoSaved: "Orden del perfil guardado.",
   },
   labels: {
     language: "IDIOMA",

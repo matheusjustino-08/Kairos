@@ -1,6 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use kairos_mod::package::pack_dir_to_kpack_bytes;
 use kairos_mod::{
@@ -9,7 +13,67 @@ use kairos_mod::{
     validate_mod_dir,
 };
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static GAME_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn configure_no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+fn spawn_game_and_track(
+    app: tauri::AppHandle,
+    mut cmd: Command,
+    exe: &Path,
+) -> Result<(), String> {
+    if GAME_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("GAME_ALREADY_RUNNING".to_owned());
+    }
+
+    configure_no_window(&mut cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            GAME_RUNNING.store(false, Ordering::SeqCst);
+            return Err(format!("failed launching {}: {e}", exe.display()));
+        }
+    };
+
+    let _ = app.emit("kairos://game-state", "running");
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        GAME_RUNNING.store(false, Ordering::SeqCst);
+        let _ = app.emit("kairos://game-state", "exited");
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    });
+
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalModInfo {
@@ -304,7 +368,13 @@ fn list_installed_mods() -> Vec<LocalModInfo> {
 }
 
 #[tauri::command]
+fn is_game_running() -> bool {
+    GAME_RUNNING.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
 fn launch_game(
+    app: tauri::AppHandle,
     profile: String,
     lang: String,
     uri: Option<String>,
@@ -328,12 +398,13 @@ fn launch_game(
             cmd.arg("--uri").arg(trimmed);
         }
     }
-    cmd.spawn().map_err(|e| format!("failed launching {}: {e}", exe.display()))?;
-    Ok(format!("LAUNCHED {} (--profile {profile} --lang {lang})", exe.display()))
+    spawn_game_and_track(app, cmd, &exe)?;
+    Ok("LAUNCHED".to_owned())
 }
 
 #[tauri::command]
 fn launch_training_test(
+    app: tauri::AppHandle,
     mod_dir: String,
     fighter_id: String,
     lang: String,
@@ -353,14 +424,8 @@ fn launch_training_test(
             cmd.arg("--user").arg(trimmed);
         }
     }
-    cmd.spawn()
-        .map_err(|e| format!("failed launching {}: {e}", exe.display()))?;
-    Ok(format!(
-        "TRAINING LAUNCHED: {} --mod {} --mode training --fighter {}",
-        exe.display(),
-        mod_dir.trim(),
-        fighter_id.trim()
-    ))
+    spawn_game_and_track(app, cmd, &exe)?;
+    Ok("TRAINING_LAUNCHED".to_owned())
 }
 
 fn sanitize_studio_mod_id(raw: &str) -> Result<String, String> {
@@ -743,7 +808,9 @@ fn run_import_fighter(
 ) -> Result<String, String> {
     let exe = find_companion_binary("import-fighter")
         .ok_or_else(|| "import-fighter binary not found".to_owned())?;
-    let out = Command::new(&exe)
+    let mut cmd = Command::new(&exe);
+    configure_no_window(&mut cmd);
+    let out = cmd
         .current_dir(workspace_root())
         .arg("--fighter")
         .arg(fighter_id.trim())
@@ -860,6 +927,7 @@ pub fn run() {
             duplicate_profile,
             compute_profile_hash,
             list_installed_mods,
+            is_game_running,
             launch_game,
             launch_training_test,
             studio_create_and_export_mod,
@@ -1048,5 +1116,24 @@ mod tests {
         assert_ne!(res.logic_blake3, rres.logic_blake3);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn game_running_flag_prevents_double_claim() {
+        GAME_RUNNING.store(false, Ordering::SeqCst);
+        assert!(!is_game_running());
+        assert!(
+            GAME_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        );
+        assert!(is_game_running());
+        assert!(
+            GAME_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        );
+        GAME_RUNNING.store(false, Ordering::SeqCst);
+        assert!(!is_game_running());
     }
 }

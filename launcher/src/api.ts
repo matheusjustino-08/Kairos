@@ -571,6 +571,30 @@ export async function listInstalledMods(): Promise<LocalModInfo[]> {
   return invoke<LocalModInfo[]>("list_installed_mods");
 }
 
+export async function isGameRunning(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("is_game_running");
+}
+
+export async function subscribeGameState(
+  onChange: (status: "running" | "exited") => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const unlisten = await listen<string>("kairos://game-state", (event) => {
+      if (event.payload === "running" || event.payload === "exited") {
+        onChange(event.payload);
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
 export async function launchGame(
   profile: string,
   lang: Locale,
