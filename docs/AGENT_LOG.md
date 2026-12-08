@@ -895,3 +895,38 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A integração do `/feedback` e `/profile` com Supabase degrada graciosamente quando offline ou sem sessão autenticada, evitando falhas no modo estático exportado (`output: "export"`).
 - O único ponto operacional pendente fora do código web é publicar uma nova tag (`v1.0.2` ou superior) via `tools/publish_v1.ps1` quando quiser refletir as melhorias de UI do Prompt 20 nos binários anexados ao GitHub Releases (atualmente apenas `v1.0.0` de `2026-12-02` está publicada).
+
+---
+
+## Prompt 22 — Ultra Varredura de QA, Bug de 0 de Vida, Unificação de Menus & Tag `v1.0.2` (`2026-12-07`)
+
+### 1. O que foi feito
+
+- **Correção Crítica do Bug de `0` de Vida & Invariantes de HP (`crates/kairos-sim/src/{lib,state,sim}.rs`, `crates/kairos-app/src/{main,mode,replay_ui,tutorial,ui_screens,ui_widgets}.rs`):**
+  - Endurecido `Fighter::new` com piso mínimo `.max(1)` para `max_hp`, `hp`, `max_stamina`, `stamina`, `max_guard_gauge` e `guard_gauge`.
+  - Centralizado `pub fn effective_max_hp(base_max_hp: i32, rules: &MatchRules) -> i32` em `kairos-sim` (unificando cálculo de barra no HUD, `OneHitKo`, `auto_regenerate`, `TimeOver` e Tutorial).
+  - Garantida largura visível mínima (`max(3.0)`) em `draw_health_bar` quando `fill > 0.0`, clamp `1..=eff_max` ao carregar HP no modo *Sobrevivência*, sincronização do `SimConfig` ao abrir `.krep` no *Replay Theater* e ordem de execução `apply_ui_actions` antes de `update_ui_visuals` em `main.rs`.
+- **Erradicação de Janelas `egui` Cinza-Claro & Unificação de Menus/Atalhos (`crates/kairos-app/src/{egui_bridge,ui_theme,ui_screens,mode,main,net_ui,replay_ui,editor,fighter_select,training}.rs`, `locales/{en,pt-BR,es}.toml`):**
+  - Bloqueado vazamento de `Theme::Light` do Windows na ponte `egui_bridge.rs` (`Some(winit::window::Theme::Dark)`) e travado `ThemePreference::Dark` + paleta escura aplicada tanto em `Theme::Dark` quanto `Theme::Light` em `ui_theme.rs`, com `kairos_window_frame()` em todas as janelas auxiliares (`editor.rs`, `fighter_select.rs`, `training.rs`).
+  - Reconstruídos `net_ui.rs` e `replay_ui.rs` em tela cheia escura editorial (`fullscreen_overlay_area`), movendo URLs `wss://...`, hashes BLAKE3 e telemetria para gaveta recolhível e adicionando barra de transporte escura no Replay Theater.
+  - Unificado o menu de pausa via `pause_items_for_context()`, garantido isolamento de estado via `reset_mode_state` / `handle_overlay_back_if_open` e bloqueio estrito de atalhos `F1`–`F11` fora dos contextos permitidos.
+- **Blindagem de `kairos-sim` (`crates/kairos-sim/src/{state,sim}.rs`):**
+  - Fallback defensivo em `FighterState::Attack` para `move_id` ausente, teto de **1 Wall-Splat/Bounce por combo** (`wall_splat_used_in_combo: bool` incluído no `blake3_hash`), bypass de guarda/parry em **Back-Hit** (`dot < -0.25`), piso de gravidade aérea efetiva (`>= 0.002`) em `step_air_gravity_only` e clamping rígido de `kairos_meter`/`stamina`.
+- **Auditoria de Câmera, Assets, i18n, Launcher, Site & Relatório (`crates/kairos-render/src/camera.rs`, `crates/kairos-app/tests/qa_audit.rs`, `launcher/src/main.ts`, `docs/QA_AUDIT_REPORT.md`):**
+  - Adicionados 7 testes ponta a ponta em `qa_audit.rs` + teste `broadcast_and_free_orbit_always_frame_fighters_above_floor` em `camera.rs`.
+  - Corrigida string inicial `"Ready to play"` em `launcher/src/main.ts` para `getDict("en").labels.ready`.
+  - Documentado relatório completo em `docs/QA_AUDIT_REPORT.md` e publicada a nova tag `v1.0.2`.
+
+### 2. Resultados medidos
+
+- **Workspace Rust (`cargo test -j 2 --workspace`):** **164 testes passaram**, 0 falhas, 0 ignorados, **0 warnings** (`kairos-app`: 66, `kairos-math`: 9, `kairos-mod`: 25, `kairos-net`: 13, `kairos-render`: 15, `kairos-signal`: 6, `kairos-sim`: 30 — incluindo os 7 novos testes de `qa_audit.rs` e o teste de câmera em `kairos-render`).
+- **Determinismo Headless 2× (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --lang pt-BR`):** 2 execuções consecutivas com exit code `0` e hash BLAKE3 bit-a-bit idêntico `7ec9f6acd92cac87056fef8106c863d4573b86bd50528dc4906fc02476f593fe` (`frames=1200, check_distance=4, rollbacks=1195, unique_events=155`).
+- **Varredura Anti-Float/Determinismo (`crates/kairos-math/src` + `crates/kairos-sim/src`):** **0 violações** de código (`f32`/`f64`, `std::time`, `HashMap`, `HashSet`, `rand::`).
+- **Paridade i18n:** `locales/{en,pt-BR,es}.toml` com **525/525/525 chaves** idênticas; `launcher/src/i18n.ts` com **150/150/150 chaves** idênticas.
+- **Launcher (`launcher/`):** `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml` **3/3 passaram** (0 warnings); `npm --prefix launcher run build` (`tsc --noEmit` + Vite) concluiu em `407ms` (exit `0`, bundle `dist/assets/index-jltkyY9y.js` `70.14 kB`).
+- **Site Next.js (`site/`):** `npm --prefix site run typecheck` com 0 erros; `next build` gerou **`46/46`** rotas estáticas tanto com `NEXT_PUBLIC_BASE_PATH=""` (`997ms`) quanto com `NEXT_PUBLIC_BASE_PATH="/Kairos"` (`853ms`).
+
+### 3. Opinião técnica honesta
+
+- O problema de telas claras em `egui` acontecia principalmente porque `egui 0.37` seguia o tema claro do Windows antes dos overlays específicos; sobrescrever `Theme::Light` e `Theme::Dark` juntos na raiz + exigir `kairos_window_frame()` impede regressões em futuras janelas modais.
+- O gargalo de UX remanescente para a próxima etapa é apenas visibilidade visual humana em janela real (especialmente fluxos Online P2P com 2 clientes conectados via `kairos-signal` e telas menores do launcher Tauri), já que toda a validação automatizada de renderização em `1024x600`, `1280x720` e `1920x1080` agora está coberta continuamente em `qa_audit.rs`.
