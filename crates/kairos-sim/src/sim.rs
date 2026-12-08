@@ -10,7 +10,7 @@ use crate::state::{
     KNOCKDOWN_FRAMES, KairosCancelKind, MAX_COMBO_HITS_BEFORE_KNOCKDOWN, MAX_KAIROS_METER,
     MAX_PROJECTILES, MatchRules, MoveKind, PERFECT_PARRY_WINDOW_FRAMES, Projectile, RoundPhase,
     SUPER_ATTACK_COST, SimEventKind, SimEventQueue, SimMoveData, THROW_TECH_WINDOW_FRAMES,
-    TriggerContext, WAKEUP_INVULN_FRAMES,
+    TriggerContext, WAKEUP_INVULN_FRAMES, effective_max_hp,
 };
 
 const ENGAGEMENT_RADIUS: Fix = Fix::lit("3.25");
@@ -96,6 +96,12 @@ impl GameState {
     /// Resets the match cleanly for a rematch while preserving the current [`MatchRules`].
     pub fn rematch(&mut self, cfg: &SimConfig, seed: u64) {
         *self = Self::new_match(cfg, seed, self.rules);
+    }
+
+    /// Returns the effective maximum HP for `player` under the active [`MatchRules`].
+    #[inline]
+    pub fn effective_max_hp(&self, cfg: &SimConfig, player: usize) -> i32 {
+        effective_max_hp(cfg.fighters[player.min(1)].max_hp, &self.rules)
     }
 
     /// Advances the deterministic 60Hz 3D Arena Fighter simulation by exactly one frame.
@@ -315,6 +321,7 @@ impl GameState {
                 self.fighters[p].combo_decay_accum = Fix::ZERO;
                 self.fighters[p].ground_bounce_used_in_combo = false;
                 self.fighters[p].pending_ground_bounce = false;
+                self.fighters[p].wall_splat_used_in_combo = false;
                 self.match_stats[1 - p].current_combo = 0;
             }
         }
@@ -389,9 +396,10 @@ impl GameState {
     fn step_round_rules(&mut self, cfg: &SimConfig, frame: u32) {
         if self.rules.auto_regenerate {
             for p in 0..2 {
+                let eff_max_hp = effective_max_hp(cfg.fighters[p].max_hp, &self.rules);
                 if self.fighters[p].hp <= 0 {
-                    self.fighters[p].hp = cfg.fighters[p].max_hp;
-                    self.fighters[p].guard_gauge = cfg.fighters[p].max_guard_gauge;
+                    self.fighters[p].hp = eff_max_hp;
+                    self.fighters[p].guard_gauge = cfg.fighters[p].max_guard_gauge.max(1);
                     self.fighters[p].posture = 0;
                     self.idle_regen_ticks[p] = 0;
                     continue;
@@ -404,8 +412,7 @@ impl GameState {
                 if neutral_me && safe_opp {
                     self.idle_regen_ticks[p] = self.idle_regen_ticks[p].saturating_add(1);
                     if self.idle_regen_ticks[p] >= 90 {
-                        let max_hp = cfg.fighters[p].max_hp;
-                        self.fighters[p].hp = (self.fighters[p].hp + 20).min(max_hp);
+                        self.fighters[p].hp = (self.fighters[p].hp + 20).min(eff_max_hp);
                     }
                 } else {
                     self.idle_regen_ticks[p] = 0;
@@ -447,10 +454,10 @@ impl GameState {
         if !self.rules.infinite_time {
             self.round_timer_frames = self.round_timer_frames.saturating_sub(1);
             if self.round_timer_frames == 0 {
-                let p1_pct = (self.fighters[0].hp.max(0) as u64)
-                    * (cfg.fighters[1].max_hp.max(1) as u64);
-                let p2_pct = (self.fighters[1].hp.max(0) as u64)
-                    * (cfg.fighters[0].max_hp.max(1) as u64);
+                let p1_max = effective_max_hp(cfg.fighters[0].max_hp, &self.rules) as u64;
+                let p2_max = effective_max_hp(cfg.fighters[1].max_hp, &self.rules) as u64;
+                let p1_pct = (self.fighters[0].hp.max(0) as u64) * p2_max;
+                let p2_pct = (self.fighters[1].hp.max(0) as u64) * p1_max;
                 let winner = if p1_pct > p2_pct {
                     self.p1_rounds = self.p1_rounds.saturating_add(1);
                     Some(0u8)
@@ -703,7 +710,17 @@ impl GameState {
                     elapsed,
                     has_connected,
                 } => {
-                    let mv = &moves[move_id as usize];
+                    let Some(mv) = moves.get(move_id as usize) else {
+                        f.armor_remaining = 0;
+                        f.tracking_locked = false;
+                        f.state = if f.grounded {
+                            FighterState::Idle
+                        } else {
+                            FighterState::Jump
+                        };
+                        step_air_gravity_only(f, &stats, rule_grav);
+                        return;
+                    };
                     // Hit-confirm combo routes via declarative trigger table (active + early recovery window)
                     let cancel_window_end = mv.startup_frames + mv.active_frames + 8;
                     if has_connected
@@ -891,6 +908,7 @@ impl GameState {
                         f.combo_decay_accum = Fix::ZERO;
                         f.ground_bounce_used_in_combo = false;
                         f.pending_ground_bounce = false;
+                        f.wall_splat_used_in_combo = false;
                         finish_action_early = true;
                     } else {
                         f.state = FighterState::Knockdown {
@@ -1156,6 +1174,7 @@ impl GameState {
             def.combo_decay_accum = Fix::ZERO;
             def.ground_bounce_used_in_combo = false;
             def.pending_ground_bounce = false;
+            def.wall_splat_used_in_combo = false;
 
             let wall_splat = contact.wall_correction != Vec2Fix::ZERO
                 && matches!(contact.touched_edge, Some((_, EdgeProp::WallSplat)));
@@ -1374,7 +1393,7 @@ impl GameState {
                 let f = &mut self.fighters[p];
                 let wish = wish_direction(f.input_buffer.latest(), lock_dir, lock_dir.perp_right_xz());
                 f.input_buffer.consume_buffered_kairos_cancel(active_tick);
-                f.kairos_meter -= KAIROS_CANCEL_COST_MAIN;
+                f.kairos_meter = (f.kairos_meter - KAIROS_CANCEL_COST_MAIN).clamp(0, MAX_KAIROS_METER);
                 f.tracking_locked = false;
                 f.dash_cooldown_frames = 0;
                 f.landing_frames = 0;
@@ -1413,7 +1432,7 @@ impl GameState {
                 let dist = (self.fighters[opp_idx].pos.xz() - self.fighters[p].pos.xz()).length();
                 let f = &mut self.fighters[p];
                 f.input_buffer.consume_buffered_kairos_cancel(active_tick);
-                f.kairos_meter -= KAIROS_CANCEL_COST_MAIN;
+                f.kairos_meter = (f.kairos_meter - KAIROS_CANCEL_COST_MAIN).clamp(0, MAX_KAIROS_METER);
                 let recover = (stats.max_guard_gauge / 4).max(1);
                 f.posture = (f.posture - recover).max(0);
                 f.guard_gauge = (f.guard_gauge + recover).min(stats.max_guard_gauge);
@@ -1456,7 +1475,7 @@ impl GameState {
             {
                 let f = &mut self.fighters[p];
                 f.input_buffer.consume_buffered_kairos_cancel(active_tick);
-                f.kairos_meter -= KAIROS_CANCEL_COST_STEP;
+                f.kairos_meter = (f.kairos_meter - KAIROS_CANCEL_COST_STEP).clamp(0, MAX_KAIROS_METER);
                 f.vel.x = Fix::ZERO;
                 f.vel.z = Fix::ZERO;
                 f.dash_cooldown_frames = 12;
@@ -1503,7 +1522,7 @@ impl GameState {
         } else {
             (lock_dir, true)
         };
-        f.stamina -= stats.dash_stamina_cost;
+        f.stamina = (f.stamina - stats.dash_stamina_cost).max(0);
         if !f.grounded {
             f.air_dashes_used = f.air_dashes_used.saturating_add(1).min(1);
             if f.vel.y > Fix::ZERO {
@@ -2132,7 +2151,12 @@ impl GameState {
     fn apply_strike_to_defender(&mut self, cfg: &SimConfig, strike: StrikePayload, frame: u32) {
         let atk_idx = strike.atk_idx;
         let def_idx = strike.def_idx;
-        let perfect_parry = matches!(self.fighters[def_idx].state, FighterState::Guard)
+        let def_facing_xz = self.fighters[def_idx].facing.xz();
+        let to_atk = self.fighters[atk_idx].pos.xz() - self.fighters[def_idx].pos.xz();
+        let is_back_hit = to_atk.length() > Fix::lit("0.05")
+            && to_atk.normalize_or(def_facing_xz).dot(def_facing_xz) < Fix::lit("-0.25");
+        let perfect_parry = !is_back_hit
+            && matches!(self.fighters[def_idx].state, FighterState::Guard)
             && self.fighters[def_idx].guard_frames > 0
             && self.fighters[def_idx].guard_frames <= PERFECT_PARRY_WINDOW_FRAMES;
 
@@ -2172,7 +2196,7 @@ impl GameState {
             return;
         }
 
-        let is_blocking = can_block(&self.fighters[def_idx]);
+        let is_blocking = !is_back_hit && can_block(&self.fighters[def_idx]);
         // Super attacks break normal EX armor cleanly (`priority_rank == 4`).
         if !is_blocking && self.fighters[def_idx].armor_remaining > 0 && strike.priority_rank < 4 {
             let def = &mut self.fighters[def_idx];
@@ -2369,11 +2393,13 @@ impl GameState {
         if strike.wall_bounce
             && touched_wall
             && !is_blocking
+            && !self.fighters[def_idx].wall_splat_used_in_combo
             && matches!(self.fighters[def_idx].state, FighterState::Hitstun { .. })
         {
             let back_dir = (self.fighters[atk_idx].pos.xz() - self.fighters[def_idx].pos.xz())
                 .normalize_or(Vec2Fix::UNIT_X);
             let def = &mut self.fighters[def_idx];
+            def.wall_splat_used_in_combo = true;
             def.vel = Vec3Fix::new(
                 back_dir.x * Fix::lit("0.12"),
                 Fix::lit("0.16"),
@@ -2621,13 +2647,7 @@ fn init_fighter_for_rules(
     rules: &MatchRules,
 ) -> Fighter {
     let mut f = Fighter::new(pos, facing, stats);
-    if rules.one_hit_ko {
-        f.hp = 1;
-    } else if rules.hp_scale != Fix::ONE {
-        f.hp = (Fix::from_num(stats.max_hp) * rules.hp_scale)
-            .to_num::<i32>()
-            .max(1);
-    }
+    f.hp = effective_max_hp(stats.max_hp, rules);
     if rules.infinite_kairos {
         f.kairos_meter = MAX_KAIROS_METER;
     }
@@ -2664,7 +2684,8 @@ fn step_air_gravity_only(f: &mut Fighter, stats: &FighterSimStats, rule_grav: Fi
     } else {
         combo_grav * rule_grav
     };
-    f.vel.y -= stats.gravity * grav_scale;
+    let eff_grav = (stats.gravity * grav_scale).max(Fix::lit("0.002"));
+    f.vel.y -= eff_grav;
     f.pos += f.vel;
     if f.pos.y <= Fix::ZERO {
         if f.pending_ground_bounce && !f.ground_bounce_used_in_combo {

@@ -483,6 +483,7 @@ pub struct Fighter {
     pub combo_decay_accum: Fix,
     pub ground_bounce_used_in_combo: bool,
     pub pending_ground_bounce: bool,
+    pub wall_splat_used_in_combo: bool,
     pub armor_remaining: u8,
     pub wakeup_invuln_frames: u16,
     pub state: FighterState,
@@ -498,9 +499,9 @@ impl Fighter {
             vel: Vec3Fix::ZERO,
             facing,
             lock_dir: facing,
-            hp: stats.max_hp,
-            stamina: stats.max_stamina,
-            guard_gauge: stats.max_guard_gauge,
+            hp: stats.max_hp.max(1),
+            stamina: stats.max_stamina.max(1),
+            guard_gauge: stats.max_guard_gauge.max(1),
             posture: 0,
             guard_frames: 0,
             kairos_meter: 0,
@@ -512,6 +513,7 @@ impl Fighter {
             combo_decay_accum: Fix::ZERO,
             ground_bounce_used_in_combo: false,
             pending_ground_bounce: false,
+            wall_splat_used_in_combo: false,
             armor_remaining: 0,
             wakeup_invuln_frames: 0,
             state: FighterState::Idle,
@@ -610,6 +612,7 @@ impl Fighter {
         hasher.update(&[
             self.ground_bounce_used_in_combo as u8,
             self.pending_ground_bounce as u8,
+            self.wall_splat_used_in_combo as u8,
             self.armor_remaining,
         ]);
         hasher.update(&self.wakeup_invuln_frames.to_le_bytes());
@@ -1169,6 +1172,20 @@ impl MatchRules {
 impl Default for MatchRules {
     fn default() -> Self {
         Self::sandbox()
+    }
+}
+
+/// Computes effective max HP under [`MatchRules`] (`OneHitKo` -> `1`, `hp_scale`, clamped `>= 1`).
+#[inline]
+pub fn effective_max_hp(base_max_hp: i32, rules: &MatchRules) -> i32 {
+    if rules.one_hit_ko {
+        1
+    } else if rules.hp_scale != Fix::ONE {
+        (Fix::from_num(base_max_hp.max(1)) * rules.hp_scale)
+            .to_num::<i32>()
+            .max(1)
+    } else {
+        base_max_hp.max(1)
     }
 }
 

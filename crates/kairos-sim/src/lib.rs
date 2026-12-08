@@ -24,7 +24,7 @@ pub use state::{
     MAX_KAIROS_METER, MAX_MOVE_FRAMES, MAX_MOVE_TRIGGERS, MAX_PROJECTILES, MAX_SIM_MOVES,
     MOVE_TAG_LEN, MatchRules, MoveKind, MoveTrigger, PERFECT_PARRY_WINDOW_FRAMES, Projectile,
     RoundPhase, SIM_EVENT_CAPACITY, SimEvent, SimEventKind, SimEventQueue, SimMoveData,
-    TriggerContext,
+    TriggerContext, effective_max_hp,
 };
 
 /// Immutable match configuration constructed from mod data before running simulation frames.
