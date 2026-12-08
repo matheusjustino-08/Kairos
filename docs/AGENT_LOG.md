@@ -1086,3 +1086,32 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Agora, ao rodar `KAIROS-Setup-*.exe` nas próximas compilações de release, o usuário escolhe Português, Espanhol ou Inglês na abertura do instalador e lê o termo legal adequado no próprio idioma em vez do `README.md`.
+
+---
+
+## Remoção do `cmd` ao Abrir o Jogo, Fluxo Polido do Launcher & Arte Branded do Instalador (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Fim da janela de console (`cmd`) ao iniciar o jogo (`crates/kairos-app/src/main.rs`, `launcher/src-tauri/src/lib.rs`):**
+  - Adicionado `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` em `crates/kairos-app/src/main.rs` para que binários release abram direto como aplicação GUI do Windows sem janela preta de console atrás do jogo, mantendo `stdout`/`stderr` funcionando em builds debug (`--headless-check` no CI).
+  - Atualizado `launcher/src-tauri/src/lib.rs` para aplicar `CREATE_NO_WINDOW` (`0x08000000`) via `CommandExt::creation_flags` e `Stdio::null()` em `launch_game`, `launch_training_test` e `run_import_fighter`, suprimindo qualquer flash de console ao disparar executáveis filhos pelo Launcher.
+- **Ciclo de Vida e UX do Fluxo Launcher -> Jogo (`launcher/src-tauri/src/lib.rs`, `launcher/src/{api,main,i18n}.ts`, `launcher/src/styles.css`):**
+  - Implementado controle atômico `GAME_RUNNING` + `spawn_game_and_track` + comando `is_game_running` no Tauri: evita cliques duplos/múltiplas instâncias (`GAME_ALREADY_RUNNING`), minimiza automaticamente o Launcher ao abrir `kairos-app.exe`, monitora o término em thread dedicada e restaura o foco no Launcher via evento `"kairos://game-state"` (com fallback no evento `focus`).
+  - Substituídas mensagens cruas de caminho (`LAUNCHED C:\...\kairos-app.exe ...`) por status localizados em `en`, `pt-BR` e `es`; removido o botão solto `SALVAR ORDEM` sob `JOGAR` aplicando auto-save imediato ao alternar/reordenar/montar mods; removida a repetição visual de `"KAIROS"` no `hero-deck` exibindo pílula de status ao vivo (`PRONTO` / `INICIANDO ENGINE` / `KAIROS EM EXECUÇÃO`), nome do perfil ativo e botão `JOGAR` chanfrado com estados táteis e trava de execução.
+- **Identidade Visual & Instalador Branded (`tools/installer/generate_branding.py`, `tools/installer/wizard_{sidebar,small}.bmp`, `tools/installer/kairos_setup.iss`, `launcher/src-tauri/icons/`):**
+  - Criado script gerador `tools/installer/generate_branding.py` com as fontes oficiais (`BigShouldersDisplay-Black.ttf`, `ChakraPetch-SemiBold.ttf`, `JetBrainsMono-Bold.ttf`) e paleta Obsidian/Slate/Vermilion/Bone (`#090A0C`, `#111318`, `#FF4F17`, `#F4F3EF`): gerados `wizard_sidebar.bmp` (`328x628`, 24-bit `BI_RGB`), `wizard_small.bmp` (`110x116`, 24-bit `BI_RGB`), `128x128.png`, `32x32.png` e `icon.ico` multi-resolução (`16`–`256` px).
+  - Atualizado `tools/installer/kairos_setup.iss` (UTF-8 com BOM + CRLF) com `DisableWelcomePage=no`, `WizardStyle=modern`, `WizardImageFile=wizard_sidebar.bmp`, `WizardSmallImageFile=wizard_small.bmp`, `WizardImageStretch=yes`, `WizardResizable=no`, `SetupIconFile`, `UninstallDisplayIcon`, mensagens de boas-vindas/conclusão trilíngues (`[Messages]`), e atalho desktop com `Flags: checkedonce` e ícone KAIROS unificado.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **166 testes passaram** em 27 suítes, 0 falhas, **0 warnings**.
+- **Checagem Headless Debug (`cargo run -j 2 -p kairos-app -- --headless-check 1200 --fuzz --seed 424242 --hash-only`):** código `0`, saída BLAKE3 idêntica: `7ec9f6acd92cac87056fef8106c863d4573b86bd50528dc4906fc02476f593fe`.
+- **`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`:** **4/4 testes passaram** (incluindo `game_running_flag_prevents_double_claim`), **0 warnings**.
+- **`npm --prefix launcher run build`:** `tsc --noEmit && vite build` concluído em `482ms` com código `0` (`dist/assets/index-4KHOi0jq.js` `83.31 kB`).
+- **Validação de i18n, BMP e Script `.iss`:** Paridade completa das chaves novas em `en`, `pt-BR` e `es`; `wizard_sidebar.bmp` (`618006 B`, `328x628`, 24-bit `BI_RGB`), `wizard_small.bmp` (`38566 B`, `110x116`, 24-bit `BI_RGB`) e `icon.ico` (`16478 B`) verificados; todas as referências em `kairos_setup.iss` existem; `git diff -- crates/kairos-sim crates/kairos-math` vazio.
+
+### 3. Opinião técnica honesta
+
+- A combinação `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` em `kairos-app` + `CREATE_NO_WINDOW` em `launcher` resolve o console preto tanto quando o jogador abre pelo Launcher (inclusive em debug local) quanto quando abre `kairos-app.exe` direto no release instalado, sem sacrificar o `--headless-check` do CI.
+- Como `iscc.exe` (Inno Setup CLI) não está instalado localmente neste host Windows, a compilação final de `kairos_setup.iss` será validada no runner `windows-latest` ao gerar uma nova tag (`v1.0.5`); todos os BMPs 24-bit não comprimidos, ícone `.ico`, arquivos `.txt` e encoding UTF-8 BOM + CRLF foram verificados programaticamente e visualmente. Vale no futuro incorporar também `icon.ico` no executável standalone `kairos-app.exe` via `winres` em `crates/kairos-app/build.rs`.
