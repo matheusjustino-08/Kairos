@@ -67,15 +67,44 @@ pub struct PingResponse {
     pub ts_ms: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SignalInsightsSnapshot {
+    pub uptime_secs: u64,
+    pub active_rooms: usize,
+    pub active_lobbies: usize,
+    pub active_lobby_players: usize,
+    pub quickplay_queue_len: usize,
+    pub total_rooms_created: u64,
+    pub total_lobbies_created: u64,
+    pub total_matches_reported: u64,
+    pub total_events_ingested: u64,
+    pub leaderboard_players: usize,
+    pub history_matches: usize,
+    pub supabase_connected: bool,
+    pub event_counts: BTreeMap<String, u64>,
+}
+
+#[derive(Clone)]
 pub struct SignalState {
+    started_at_unix: u64,
     rooms: Arc<RwLock<HashMap<String, Room>>>,
     lobbies: Arc<RwLock<HashMap<String, ArcadeLobby>>>,
     quickplay: Arc<RwLock<Vec<QuickPlayTicket>>>,
     leaderboard: Arc<RwLock<BTreeMap<String, LeaderboardEntry>>>,
     history: Arc<RwLock<Vec<MatchRecord>>>,
+    event_counts: Arc<RwLock<BTreeMap<String, u64>>>,
+    total_rooms_created: Arc<AtomicU64>,
+    total_lobbies_created: Arc<AtomicU64>,
+    total_matches_reported: Arc<AtomicU64>,
+    total_events_ingested: Arc<AtomicU64>,
     seq: Arc<AtomicU64>,
     store: Arc<store::SignalStore>,
+}
+
+impl Default for SignalState {
+    fn default() -> Self {
+        Self::with_store(store::SignalStore::default())
+    }
 }
 
 impl SignalState {
@@ -89,12 +118,20 @@ impl SignalState {
 
     pub fn with_store(store: store::SignalStore) -> Self {
         let (lb, hist, seq_init) = store.load_initial();
+        let ev_counts = store.load_event_counts();
+        let initial_events: u64 = ev_counts.values().copied().sum();
         Self {
+            started_at_unix: current_unix_secs(),
             rooms: Arc::new(RwLock::new(HashMap::new())),
             lobbies: Arc::new(RwLock::new(HashMap::new())),
             quickplay: Arc::new(RwLock::new(Vec::new())),
             leaderboard: Arc::new(RwLock::new(lb)),
             history: Arc::new(RwLock::new(hist)),
+            event_counts: Arc::new(RwLock::new(ev_counts)),
+            total_rooms_created: Arc::new(AtomicU64::new(0)),
+            total_lobbies_created: Arc::new(AtomicU64::new(0)),
+            total_matches_reported: Arc::new(AtomicU64::new(0)),
+            total_events_ingested: Arc::new(AtomicU64::new(initial_events)),
             seq: Arc::new(AtomicU64::new(seq_init)),
             store: Arc::new(store),
         }
@@ -119,6 +156,7 @@ impl SignalState {
             let code = self.generate_room_code();
             if !guard.contains_key(&code) {
                 guard.insert(code.clone(), Room::default());
+                self.total_rooms_created.fetch_add(1, Ordering::Relaxed);
                 return code;
             }
         }
@@ -203,6 +241,7 @@ impl SignalState {
                     required_logic_hash: lobby.required_logic_hash.clone(),
                 };
                 lobbies.insert(code, lobby);
+                self.total_lobbies_created.fetch_add(1, Ordering::Relaxed);
                 return resp;
             }
         }
@@ -429,8 +468,31 @@ impl SignalState {
         drop(hist);
         let lb_snap = self.leaderboard.read().await.clone();
         let next_seq = self.seq.load(Ordering::Relaxed);
+        self.total_matches_reported.fetch_add(1, Ordering::Relaxed);
+        let p1_f = record.p1_fighter.clone();
+        let p2_f = record.p2_fighter.clone();
+        let is_wo = record.is_wo;
+        {
+            let mut ec = self.event_counts.write().await;
+            *ec.entry("signal:online_match".to_owned()).or_insert(0) += 1;
+        }
+        self.total_events_ingested.fetch_add(1, Ordering::Relaxed);
+        let ec_snap = self.event_counts.read().await.clone();
+        self.store.persist_ecosystem_event(store::EcosystemEventPayload {
+            source: "signal".to_owned(),
+            event_name: "online_match".to_owned(),
+            session_id: String::new(),
+            locale: "en".to_owned(),
+            os: std::env::consts::OS.to_owned(),
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            meta: serde_json::json!({
+                "p1_fighter": p1_f,
+                "p2_fighter": p2_f,
+                "is_wo": is_wo,
+            }),
+        });
         self.store
-            .persist_snapshot(lb_snap, hist_snap, next_seq, Some(record.clone()));
+            .persist_snapshot(lb_snap, hist_snap, next_seq, Some(record.clone()), ec_snap);
         record
     }
 
@@ -448,6 +510,87 @@ impl SignalState {
 
     pub async fn get_history(&self) -> Vec<MatchRecord> {
         self.history.read().await.clone()
+    }
+
+    pub async fn ingest_ecosystem_event(
+        &self,
+        mut payload: store::EcosystemEventPayload,
+    ) -> Result<(), StatusCode> {
+        let source = payload.source.trim().to_ascii_lowercase();
+        if !matches!(source.as_str(), "site" | "launcher" | "game" | "signal") {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let event_name = payload.event_name.trim().to_ascii_lowercase();
+        let valid_name = (2..=64).contains(&event_name.len())
+            && event_name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+        if !valid_name {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let meta_serialized = serde_json::to_string(&payload.meta).unwrap_or_default();
+        if meta_serialized.len() > 2048 {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+
+        payload.source = source.clone();
+        payload.event_name = event_name.clone();
+        payload.session_id = payload.session_id.trim().chars().take(64).collect();
+        payload.locale = {
+            let loc: String = payload.locale.trim().chars().take(16).collect();
+            if loc.is_empty() { "en".to_owned() } else { loc }
+        };
+        payload.os = payload.os.trim().chars().take(24).collect();
+        payload.app_version = payload.app_version.trim().chars().take(24).collect();
+
+        let key = format!("{source}:{event_name}");
+        let ec_snap = {
+            let mut counts = self.event_counts.write().await;
+            *counts.entry(key).or_insert(0) += 1;
+            counts.clone()
+        };
+        self.total_events_ingested.fetch_add(1, Ordering::Relaxed);
+
+        let lb_snap = self.leaderboard.read().await.clone();
+        let hist_snap = self.history.read().await.clone();
+        let next_seq = self.seq.load(Ordering::Relaxed);
+        self.store
+            .persist_snapshot(lb_snap, hist_snap, next_seq, None, ec_snap);
+        self.store.persist_ecosystem_event(payload);
+        Ok(())
+    }
+
+    pub async fn get_insights(&self) -> SignalInsightsSnapshot {
+        let active_rooms = self.rooms.read().await.len();
+        let lobbies = self.lobbies.read().await;
+        let active_lobbies = lobbies.len();
+        let active_lobby_players: usize = lobbies.values().map(|l| l.members.len()).sum();
+        drop(lobbies);
+        let quickplay_queue_len = self
+            .quickplay
+            .read()
+            .await
+            .iter()
+            .filter(|t| t.matched.is_none())
+            .count();
+        let leaderboard_players = self.leaderboard.read().await.len();
+        let history_matches = self.history.read().await.len();
+        let event_counts = self.event_counts.read().await.clone();
+        SignalInsightsSnapshot {
+            uptime_secs: current_unix_secs().saturating_sub(self.started_at_unix),
+            active_rooms,
+            active_lobbies,
+            active_lobby_players,
+            quickplay_queue_len,
+            total_rooms_created: self.total_rooms_created.load(Ordering::Relaxed),
+            total_lobbies_created: self.total_lobbies_created.load(Ordering::Relaxed),
+            total_matches_reported: self.total_matches_reported.load(Ordering::Relaxed),
+            total_events_ingested: self.total_events_ingested.load(Ordering::Relaxed),
+            leaderboard_players,
+            history_matches,
+            supabase_connected: self.store.is_supabase_configured(),
+            event_counts,
+        }
     }
 
     pub async fn lobby_count(&self) -> usize {
@@ -811,6 +954,13 @@ async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
     resp
 }
 
+fn current_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn current_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -839,6 +989,8 @@ pub fn build_router(state: SignalState) -> Router {
         .route("/leaderboard", get(handle_leaderboard))
         .route("/history", get(handle_history))
         .route("/matches/report", post(handle_report_match))
+        .route("/insights", get(handle_get_insights))
+        .route("/insights/event", post(handle_ingest_insight_event))
         .route("/ping", get(handle_ping))
         .route("/health", get(|| async { "ok" }))
         .route("/healthz", get(|| async { "ok" }))
@@ -890,6 +1042,20 @@ async fn handle_report_match(
     Json(req): Json<ReportMatchRequest>,
 ) -> Json<MatchRecord> {
     Json(state.record_match_result(req).await)
+}
+
+async fn handle_get_insights(State(state): State<SignalState>) -> Json<SignalInsightsSnapshot> {
+    Json(state.get_insights().await)
+}
+
+async fn handle_ingest_insight_event(
+    State(state): State<SignalState>,
+    Json(payload): Json<store::EcosystemEventPayload>,
+) -> StatusCode {
+    match state.ingest_ecosystem_event(payload).await {
+        Ok(()) => StatusCode::ACCEPTED,
+        Err(status) => status,
+    }
 }
 
 async fn handle_create_room(State(state): State<SignalState>) -> Json<CreateRoomResponse> {
@@ -1371,6 +1537,80 @@ mod tests {
         }
         assert!(saw_pong, "WS Ping must emit immediate Pong with client_ts_ms");
 
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn insights_ingest_validates_aggregates_and_persists() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "kairos_sig_insights_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let json_path = tmp_dir.join("signal_state.json");
+        {
+            let state = SignalState::with_store(store::SignalStore::with_json_path(&json_path));
+            let _ = state.create_room().await;
+            let _ = state.create_lobby(CreateLobbyRequest::default()).await;
+
+            assert_eq!(
+                state
+                    .ingest_ecosystem_event(store::EcosystemEventPayload {
+                        source: "launcher".into(),
+                        event_name: "game_launch".into(),
+                        session_id: "anon_123".into(),
+                        locale: "pt-BR".into(),
+                        os: "windows".into(),
+                        app_version: "1.0.4".into(),
+                        meta: serde_json::json!({ "profile": "default" }),
+                    })
+                    .await,
+                Ok(())
+            );
+            assert_eq!(
+                state
+                    .ingest_ecosystem_event(store::EcosystemEventPayload {
+                        source: "invalid_source".into(),
+                        event_name: "page_view".into(),
+                        session_id: String::new(),
+                        locale: "en".into(),
+                        os: String::new(),
+                        app_version: String::new(),
+                        meta: serde_json::json!({}),
+                    })
+                    .await,
+                Err(StatusCode::BAD_REQUEST)
+            );
+            assert_eq!(
+                state
+                    .ingest_ecosystem_event(store::EcosystemEventPayload {
+                        source: "site".into(),
+                        event_name: "bad event!".into(),
+                        session_id: String::new(),
+                        locale: "en".into(),
+                        os: String::new(),
+                        app_version: String::new(),
+                        meta: serde_json::json!({}),
+                    })
+                    .await,
+                Err(StatusCode::BAD_REQUEST)
+            );
+
+            let snap = state.get_insights().await;
+            assert_eq!(snap.active_rooms, 1);
+            assert_eq!(snap.active_lobbies, 1);
+            assert_eq!(snap.total_rooms_created, 1);
+            assert_eq!(snap.total_lobbies_created, 1);
+            assert_eq!(snap.total_events_ingested, 1);
+            assert_eq!(snap.event_counts.get("launcher:game_launch").copied(), Some(1));
+        }
+
+        let reloaded = SignalState::with_store(store::SignalStore::with_json_path(&json_path));
+        let snap2 = reloaded.get_insights().await;
+        assert_eq!(snap2.total_events_ingested, 1);
+        assert_eq!(snap2.event_counts.get("launcher:game_launch").copied(), Some(1));
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

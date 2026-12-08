@@ -17,6 +17,24 @@ struct PersistedSignalSnapshot {
     history: Vec<MatchRecord>,
     #[serde(default)]
     next_seq: u64,
+    #[serde(default)]
+    event_counts: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EcosystemEventPayload {
+    pub source: String,
+    pub event_name: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub locale: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub meta: serde_json::Value,
 }
 
 #[derive(Clone, Debug)]
@@ -98,20 +116,32 @@ impl SignalStore {
         (BTreeMap::new(), Vec::new(), 0)
     }
 
-    /// Saves full leaderboard & match history locally with atomic rename and asynchronously
-    /// replicates updates to Supabase PostgREST if configured.
+    pub fn load_event_counts(&self) -> BTreeMap<String, u64> {
+        if let Some(ref path) = self.json_path
+            && let Ok(txt) = fs::read_to_string(path)
+            && let Ok(snap) = serde_json::from_str::<PersistedSignalSnapshot>(&txt)
+        {
+            return snap.event_counts;
+        }
+        BTreeMap::new()
+    }
+
+    /// Saves full leaderboard, match history, and aggregated event counts locally with atomic rename
+    /// and asynchronously replicates updates to Supabase PostgREST if configured.
     pub fn persist_snapshot(
         &self,
         leaderboard: BTreeMap<String, LeaderboardEntry>,
         history: Vec<MatchRecord>,
         next_seq: u64,
         latest_record: Option<MatchRecord>,
+        event_counts: BTreeMap<String, u64>,
     ) {
         if let Some(ref path) = self.json_path {
             let snap = PersistedSignalSnapshot {
                 leaderboard: leaderboard.clone(),
                 history: history.clone(),
                 next_seq,
+                event_counts,
             };
             if let Ok(json) = serde_json::to_string_pretty(&snap) {
                 let _ = write_atomic(path, json.as_bytes());
@@ -127,6 +157,15 @@ impl SignalStore {
             let p2_stat = leaderboard.get(&p2_key).cloned();
             tokio::task::spawn_blocking(move || {
                 let _ = push_to_supabase(&url, &key, p1_stat, p2_stat, rec);
+            });
+        }
+    }
+
+    /// Forwards an anonymous ecosystem event asynchronously to Supabase `ecosystem_events` if configured.
+    pub fn persist_ecosystem_event(&self, event: EcosystemEventPayload) {
+        if let (Some(url), Some(key)) = (self.supabase_url.clone(), self.supabase_key.clone()) {
+            tokio::task::spawn_blocking(move || {
+                let _ = push_event_to_supabase(&url, &key, event);
             });
         }
     }
@@ -309,6 +348,25 @@ fn push_to_supabase(
         }
         let _ = req.send(&payload);
     }
+    Ok(())
+}
+
+fn push_event_to_supabase(
+    base_url: &str,
+    service_key: &str,
+    event: EcosystemEventPayload,
+) -> Result<(), String> {
+    let agent = supabase_agent();
+    let send_bearer = should_send_bearer_header(service_key);
+    let payload = serde_json::to_string(&event).map_err(|e| e.to_string())?;
+    let mut req = agent
+        .post(&format!("{base_url}/rest/v1/ecosystem_events"))
+        .header("apikey", service_key)
+        .header("Content-Type", "application/json");
+    if send_bearer {
+        req = req.header("Authorization", &format!("Bearer {service_key}"));
+    }
+    let _ = req.send(&payload);
     Ok(())
 }
 
