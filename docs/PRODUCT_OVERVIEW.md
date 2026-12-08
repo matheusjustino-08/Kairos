@@ -1,4 +1,4 @@
-# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual (`v1.0.3`)
+# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual (`v1.0.4`)
 
 Este documento explica em alto nível **como o KAIROS funciona de ponta a ponta**, o que **já opera hoje como produto completo** e o estado real das **publicações, instaladores e serviços externos**.
 
@@ -19,7 +19,7 @@ O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um *
 
 ```mermaid
 flowchart LR
-    Site["Site Oficial, Perfil & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher v1.0.3 (Tauri v2)"]
+    Site["Site Oficial, Perfil & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher v1.0.4 (Tauri v2)"]
     Creator["Criador de Mods (.glb / .wav / .ogg)"] -->|Mod Studio visual ou import-fighter CLI| Kpack[".kpack + Hash BLAKE3"]
     Kpack -->|Instala em mods/ e perfil| Launcher
     Launcher -->|"Inicia (--profile --lang --user)"| Game["KAIROS Jogo Desktop (60Hz I48F16 + wgpu)"]
@@ -34,7 +34,7 @@ flowchart LR
 
 ---
 
-## 3. O Que Já Funciona Hoje (Atualizado até `v1.0.3`)
+## 3. O Que Já Funciona Hoje (Atualizado até `v1.0.4`)
 
 ### Combate 3D, Elenco & Estabilidade (`kairos-sim` + `mods/base/`)
 - **Combate 60 Hz (`I48F16`):** movimentação livre 360°, combos encadeados com magnetismo/*lunge*, **Agarrão** direcional (`G` / `LMB+RMB`, com *Wall-Splat* máx. 1 por combo), **Throw Tech** (7 frames), **Command Grab** (`titan_suplex`), **Launchers**, **Antiaéreos** e **Ground Bounce** (máx. 1/combo), **Prioridade + Trade**, **Perfect Parry** (5f), esquiva **Snap-Step**, **Barra Kairós** (`25%` EX, `50%` Cancel, `100%` Super com *Super Flash* de 14f), bypass de guarda em **Back-Hit** (`dot < -0.25`) e sistema anti-combo infinito.
@@ -42,7 +42,7 @@ flowchart LR
 - **4 lutadores e 3 arenas:** **Kuro**, **Kaze**, **Tetsuo** e **Vex** em **Octagon Dojo**, **Sky Platform** e **Grand Hall**, além de presets (`Padrão`, `1-Hit KO`, `Baixa Gravidade`, `Kairós Infinito`).
 
 ### Interface, Modos & Qualidade de Vida (`kairos-app`)
-- **UI Limpa e Responsiva (Prompts 20 & 22):** menu principal hierárquico de 6 itens, submenus claros, tema escuro global travado em `egui` (imune ao tema claro do Windows, zero janelas cinza-claro), telas editoriais em tela cheia para **Online** e **Replay Theater** (com detalhes técnicos em gaveta recolhível), Seleção de Lutadores com alinhamento responsivo sem sobreposição de botões em `ENTER ARENA` e **FPS/Debug desligados por padrão**.
+- **UI Limpa e Responsiva (Prompts 20 & 22):** menu principal hierárquico de 6 itens, submenus claros, tema escuro global travado em `egui` (imune ao tema claro do Windows, zero janelas cinza-claro), telas editoriais em tela cheia para **Online** e **Replay Theater** (com detalhes técnicos em gaveta recolhível), Seleção de Lutadores com alinhamento responsivo sem sobreposição em `ENTER ARENA`, troca ao vivo de arenas (`grand_hall`, `octagon_dojo`, `sky_platform`) com música por arena e **FPS/Debug desligados por padrão**.
 - **Modos & Atalhos Unificados:** **Versus CPU** (7 perfis de IA adaptativa), **Arcade**, **Combo Trials**, **Sobrevivência** (+25% HP com clamp seguro e recorde), **Treino (`F2`)** com gravação/loop do Dummy (`F10`/`F11`), **CPU vs CPU**, **Torneio 4/8**, **Local Versus**, **Tutorial de 5 lições** e **Replay Theater (`F11`)**, com menu de pausa unificado por contexto e atalhos `F1`–`F11` isolados por modo.
 - **i18n Completo:** **525 chaves idênticas** em [`locales/{en,pt-BR,es}.toml`](../locales) na engine e **163 chaves idênticas** em [`launcher/src/i18n.ts`](../launcher/src/i18n.ts).
 
@@ -59,7 +59,7 @@ flowchart LR
 - Embora `launcher/src-tauri/tauri.conf.json` tenha `"targets": "all"` (que gera um `.msi` apenas para o binário isolado do `kairos-launcher`), o instalador completo da suíte é empacotado no CI via **Inno Setup 6** ([`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss)), gerando **`KAIROS-Setup-v<versão>.exe`** com instalação *per-user* sem exigir privilégio de Administrador, além dos arquivos portáteis `kairos-v<versão>-windows.zip` e `kairos-v<versão>-linux.tar.gz`. *(Nota: [`site/src/components/DownloadClient.tsx`](../site/src/components/DownloadClient.tsx) detecta automaticamente `.msi` ou `.exe` caso um `.msi` completo venha a ser anexado no futuro.)*
 
 ### Versionamento Dinâmico nos Releases (Sem `v1.0` Fixo)
-- Os jobs e scripts [`tools/package_release.ps1`](../tools/package_release.ps1), [`tools/package_release.sh`](../tools/package_release.sh), [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) e [`.github/workflows/release.yml`](../.github/workflows/release.yml) agora leem a tag disparada dinamicamente (`v1.0.3`, `v1.0.4`, etc.), renomeiam os jobs para `Package Windows Release Bundle` / `Package Linux Release Bundle` e geram os artefatos, `SHA256SUMS.txt` e `latest.json` com a versão exata da tag.
+- Os jobs e scripts [`tools/package_release.ps1`](../tools/package_release.ps1), [`tools/package_release.sh`](../tools/package_release.sh), [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) e [`.github/workflows/release.yml`](../.github/workflows/release.yml) agora leem a tag disparada dinamicamente (`v1.0.4`, `v1.0.5`, etc.), renomeiam os jobs para `Package Windows Release Bundle` / `Package Linux Release Bundle` e geram os artefatos, `SHA256SUMS.txt` e `latest.json` com a versão exata da tag.
 
 ---
 
@@ -67,13 +67,13 @@ flowchart LR
 
 | Área | Status Medido | Observação Operacional |
 |---|---|---|
-| **Engine 60Hz, QA & Suíte Rust (`cargo test -j 2 --workspace`)** | **165/165 passaram (`0` warnings)** | Inclui suíte `qa_audit.rs`, fuzz `3600f`, determinismo BLAKE3 `2×` headless e teste de layout responsivo |
-| **Launcher Tauri (`launcher/`)** | **`3/3` Rust (`0` warnings) + Vite `421ms` (`0` erros)** | Versão sincronizada para `1.0.3`; login/sessão/convidado e `--user` validados |
+| **Engine 60Hz, QA & Suíte Rust (`cargo test -j 2 --workspace`)** | **166/166 passaram (`0` warnings)** | Inclui suíte `qa_audit.rs`, troca ao vivo de arenas, fuzz `3600f` e determinismo BLAKE3 `2×` headless |
+| **Launcher Tauri (`launcher/`)** | **`3/3` Rust (`0` warnings) + Vite (`0` erros)** | Versão sincronizada para `1.0.4`; login/sessão/convidado e `--user` validados |
 | **Site Next.js (`site/`)** | **`tsc --noEmit` `0` erros + `46/46` rotas SSG** | Validado tanto na raiz (`""`) quanto em `/Kairos` |
-| **Site no Ar (`GitHub Pages`) & Banco (`Supabase`)** | **Publicado (`HTTP 200`)** | Reexecutar [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no SQL Editor caso existam usuários antigos sem backfill; conferir URLs Google OAuth |
-| **Servidor Online (`kairos-signal` Render)** | **No ar (`HTTP 200`)** | Plano gratuito hiberna após inatividade; `/healthz` faz warm-up automático |
-| **GitHub Releases (`v1.0.0` vs `v1.0.2`/`v1.0.3`)** | **`v1.0.0` publicada; `v1.0.2`/`v1.0.3` na fila do Actions (`queued`)** | Assim que os runners do GitHub Actions processarem a fila (ou ao disparar nova tag após liberar os runners), os binários atualizados serão publicados em `/releases` |
+| **Site no Ar (`GitHub Pages`) & Banco (`Supabase`)** | **Publicado (`HTTP 200`)** | Seguir [`LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) (reexecutar `schema.sql` e conferir URLs Google OAuth) |
+| **Servidor Online (`kairos-signal` Render)** | **No ar (`HTTP 200`, hiberna após 15 min)** | `/healthz` faz warm-up automático; considerar VPS/keep-alive pós-lançamento |
+| **GitHub Releases (`v1.0.0`, `v1.0.2`, `v1.0.3` -> `v1.0.4`)** | **Tag `v1.0.4` disparada com empacotamento dinâmico** | Gera `KAIROS-Setup-v1.0.4.exe` + `.zip` + `.tar.gz` com troca de arena e login/perfil corrigidos |
 
 ---
 
-*Guias relacionados: [`QA_AUDIT_REPORT.md`](QA_AUDIT_REPORT.md), [`DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md), [`MODDING_SPEC.md`](MODDING_SPEC.md) e [`AGENT_LOG.md`](AGENT_LOG.md).*
+*Guias relacionados: [`LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md), [`QA_AUDIT_REPORT.md`](QA_AUDIT_REPORT.md), [`DEPLOY_FREE_GUIDE.md`](DEPLOY_FREE_GUIDE.md), [`MODDING_SPEC.md`](MODDING_SPEC.md) e [`AGENT_LOG.md`](AGENT_LOG.md).*

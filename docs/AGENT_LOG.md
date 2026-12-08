@@ -1025,3 +1025,27 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Como `PreviewMatchup` agora dispara `apply_fighter_matchup` com a arena selecionada e `kairos-render` detecta alteração em `arena_config_sig(cfg)` no próximo frame, a arena 3D ao fundo muda instantaneamente ao clicar em `<` / `>`, sem depender de entrar na luta.
+
+---
+
+## Organização do Lançamento, Alinhamento `v1.0.4` & Publicação de Tag (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Documentação & Checklist Organizado (`docs/LAUNCH_CHECKLIST.md`, `docs/ROADMAP.md`, `docs/PRODUCT_OVERVIEW.md`):**
+  - Criado [`docs/LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) dividindo as pendências finais em 4 etapas claras (Produção/Banco, Validação Humana, Comunidade/Mídia e Evolução `v1.1`+).
+  - Adicionada **Fase 7** no [`docs/ROADMAP.md`](ROADMAP.md) resumindo Prompts 20–23, correções da Seleção de Lutadores e troca ao vivo de arenas (`v1.0.4`), e atualizado [`docs/PRODUCT_OVERVIEW.md`](PRODUCT_OVERVIEW.md).
+- **Alinhamento Global para `1.0.4` (`Cargo.toml`, `launcher/`, `tools/`, `.github/workflows/release.yml`, `site/site.config.json`):**
+  - Sincronizados manifests, scripts de empacotamento, script Inno Setup (`kairos_setup.iss`), defaults de `release.yml` e URLs de fallback do `site.config.json` para **`1.0.4`** / **`v1.0.4`**.
+- **Publicação da Tag `v1.0.4`:** Criada e enviada tag anotada `v1.0.4` disparando o workflow `KAIROS Release & Auto-Updater` com empacotamento dinâmico (`KAIROS-Setup-v1.0.4.exe`, `.zip`, `.tar.gz`), troca ao vivo de arena e fixes de login/perfil.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **166 testes passaram**, 0 falhas, 0 ignorados, **0 warnings**.
+- **`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`:** **3/3 testes passaram**, 0 falhas, **0 warnings**.
+- **`npm --prefix launcher run build`:** `tsc --noEmit` + Vite (`495ms`, exit `0`, bundle `dist/assets/index-CbWdXeW-.js` `78.69 kB`).
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`46/46`** rotas estáticas (`1213ms`).
+
+### 3. Opinião técnica honesta
+
+- Com a `v1.0.4` unificando todos os fixes recentes e `docs/LAUNCH_CHECKLIST.md` servindo como guia único, o trabalho pendente agora é puramente operacional/humano (SQL idempotente no Supabase, teste em hardware/rede real e canais da comunidade).
