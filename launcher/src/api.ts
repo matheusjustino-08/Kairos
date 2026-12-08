@@ -180,8 +180,77 @@ const RAW_META_ENV =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
 export const DISCORD_URL = String(RAW_META_ENV.VITE_KAIROS_DISCORD_URL ?? "").trim();
+const SIGNAL_HTTP_URL = String(
+  RAW_META_ENV.VITE_SIGNALING_HTTP_URL ?? "https://kairos-signal.onrender.com",
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 const ACCOUNT_STORAGE_KEY = "kairos_launcher_account_v1";
+const ANON_LAUNCHER_ID_KEY = "kairos_launcher_anon_id_v1";
+
+function getLauncherAnonId(): string {
+  try {
+    const existing = window.localStorage.getItem(ANON_LAUNCHER_ID_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    const id = "ln_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    window.localStorage.setItem(ANON_LAUNCHER_ID_KEY, id);
+    return id;
+  } catch {
+    return "";
+  }
+}
+
+function detectLauncherOs(): string {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent.toLowerCase() : "";
+  if (ua.includes("windows")) return "windows";
+  if (ua.includes("linux")) return "linux";
+  if (ua.includes("mac")) return "macos";
+  return "desktop";
+}
+
+export function trackLauncherEvent(
+  eventName: string,
+  meta: Record<string, unknown> = {},
+  locale = "en",
+): void {
+  if (!isTauriRuntime()) return;
+  const sb = supabaseEnv();
+  const payload = {
+    source: "launcher",
+    event_name: eventName,
+    session_id: getLauncherAnonId(),
+    locale,
+    os: detectLauncherOs(),
+    app_version: "1.0.4",
+    meta,
+  };
+  try {
+    if (sb.configured) {
+      void fetch(`${sb.url}/rest/v1/ecosystem_events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: sb.anonKey,
+          Authorization: `Bearer ${sb.anonKey}`,
+        },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {});
+    } else if (SIGNAL_HTTP_URL) {
+      void fetch(`${SIGNAL_HTTP_URL}/insights/event`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {});
+    }
+  } catch {
+    // ignore analytics errors
+  }
+}
 
 export function loadSavedAccount(): LauncherAccount | null {
   try {

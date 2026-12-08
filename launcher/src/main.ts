@@ -29,6 +29,7 @@ import {
   saveProfile,
   studioCreateAndExportMod,
   subscribeGameState,
+  trackLauncherEvent,
   type HubModItem,
   type LauncherAccount,
   type LocalModInfo,
@@ -1109,15 +1110,27 @@ async function runGameProcess(
 
 async function triggerPlayLaunch(uri: string | null = null): Promise<void> {
   const d = getDict(state.locale);
+  const prof = activeProfile();
+  const enabledMods = prof.mods.filter((m) => m.enabled).length;
   await runGameProcess(
     async () => {
-      await saveProfile(activeProfile()).catch(() => {});
-      return launchGame(
-        activeProfile().name,
+      await saveProfile(prof).catch(() => {});
+      const out = await launchGame(
+        prof.name,
         state.locale,
         uri,
         state.account?.displayName ?? null,
       );
+      trackLauncherEvent(
+        "game_launch",
+        {
+          profile: prof.name,
+          mods_enabled: enabledMods,
+          has_account: Boolean(state.account && state.account.provider !== "guest"),
+        },
+        state.locale,
+      );
+      return out;
     },
     () => d.hero.launchSuccess,
   );
@@ -1413,6 +1426,7 @@ function bindEvents(): void {
         const res = await installModFromHub(id, url, hash);
         state.installedMods = await listInstalledMods();
         state.statusLine = res;
+        trackLauncherEvent("mod_install", { mod_id: id }, state.locale);
       } catch (err) {
         state.statusLine = String(err);
       } finally {
@@ -1590,6 +1604,11 @@ function bindEvents(): void {
       state.studioResult = res;
       state.installedMods = await listInstalledMods();
       state.statusLine = `EXPORTED ${res.kpack_path} [${res.logic_blake3.slice(0, 12)}...]`;
+      trackLauncherEvent(
+        "studio_export",
+        { mode: state.studio.mode, mod_id: state.studio.mod_id },
+        state.locale,
+      );
     } catch (err) {
       state.statusLine = String(err);
     }
@@ -1600,13 +1619,20 @@ function bindEvents(): void {
     const d = getDict(state.locale);
     const modDir = state.studioResult?.mod_dir || `mods/${state.studio.mod_id}`;
     void runGameProcess(
-      () =>
-        launchTrainingTest(
+      async () => {
+        const out = await launchTrainingTest(
           modDir,
           state.studio.mod_id,
           state.locale,
           state.account?.displayName ?? null,
-        ),
+        );
+        trackLauncherEvent(
+          "training_launch",
+          { fighter_id: state.studio.mod_id },
+          state.locale,
+        );
+        return out;
+      },
       (res) => (res === "TRAINING_LAUNCHED" ? d.hero.trainingLaunched : d.hero.launchSuccess),
     );
   });
@@ -1670,6 +1696,7 @@ async function loadHub(): Promise<void> {
 }
 
 async function initGameLifecycle(): Promise<void> {
+  trackLauncherEvent("launcher_open", { version: "1.0.4" }, state.locale);
   state.gameState = (await isGameRunning()) ? "running" : "idle";
   await subscribeGameState((ev) => {
     const d = getDict(state.locale);
