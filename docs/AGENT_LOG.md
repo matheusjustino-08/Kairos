@@ -1115,3 +1115,33 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A combinação `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` em `kairos-app` + `CREATE_NO_WINDOW` em `launcher` resolve o console preto tanto quando o jogador abre pelo Launcher (inclusive em debug local) quanto quando abre `kairos-app.exe` direto no release instalado, sem sacrificar o `--headless-check` do CI.
 - Como `iscc.exe` (Inno Setup CLI) não está instalado localmente neste host Windows, a compilação final de `kairos_setup.iss` será validada no runner `windows-latest` ao gerar uma nova tag (`v1.0.5`); todos os BMPs 24-bit não comprimidos, ícone `.ico`, arquivos `.txt` e encoding UTF-8 BOM + CRLF foram verificados programaticamente e visualmente. Vale no futuro incorporar também `icon.ico` no executável standalone `kairos-app.exe` via `winres` em `crates/kairos-app/build.rs`.
+
+---
+
+## Insights & Telemetria em Todo o Ecossistema (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Banco & Agregação Privada (`deploy/supabase/schema.sql`, Seção 10):**
+  - Criada tabela `public.ecosystem_events` (RLS *write-only* para `anon, authenticated`, bloqueando `SELECT` bruto em linhas de sessão) e função agregadora `public.get_ecosystem_insights(p_days integer)` (`SECURITY DEFINER`) retornando totais, série diária, top páginas, top lutadores, arenas, mods, SO e idiomas sem expor PII.
+- **Signaling Server ao Vivo (`crates/kairos-signal/src/{store,lib}.rs`):**
+  - Adicionada persistência local de contadores (`event_counts` em `signal_state.json`), contadores em tempo real (`uptime_secs`, `active_rooms`, `active_lobbies`, `active_lobby_players`, `quickplay_queue_len`, `total_rooms_created`, `total_lobbies_created`, `total_matches_reported`, `total_events_ingested`) e rotas `GET /insights` + `POST /insights/event` com validação estrita e replicação assíncrona para o Supabase.
+- **Game Engine com Opt-Out (`crates/kairos-app/src/{settings,telemetry,lib,main}.rs`):**
+  - Adicionado `telemetry_enabled: bool` em `AppSettings` (`settings.toml`, padrão `true`) e cliente assíncrono não-bloqueante `TelemetryClient` (deduplicado por frame em rollbacks, desativado em `--headless-check` e `--gui-smoke-frames`), registrando `game_start` e `match_complete`.
+- **Launcher Desktop (`launcher/src/{api,main}.ts`):**
+  - Instrumentado `trackLauncherEvent` (apenas em runtime Tauri, usando ID aleatório local `kairos_launcher_anon_id_v1`) para registrar `launcher_open`, `game_launch`, `training_launch`, `mod_install` e `studio_export`.
+- **Site Tracker & Painel `/insights` (`site/src/`):**
+  - Criado [`site/src/lib/insights.ts`](../site/src/lib/insights.ts) (tracker respeitando `navigator.doNotTrack` + leitores de **GitHub Releases**, **Signaling `/insights`** e **Supabase RPC**), [`InsightsTracker.tsx`](../site/src/components/InsightsTracker.tsx) no `layout.tsx`, eventos em `DownloadClient.tsx`, `ModHubClient.tsx` e `FeedbackClient.tsx`.
+  - Criado painel trilíngue [`InsightsClient.tsx`](../site/src/components/InsightsClient.tsx) nas rotas `/insights`, `/en/insights`, `/pt-BR/insights` e `/es/insights` com seletor `7D`/`30D`/`90D`, pulso ao vivo do Signaling, tabela real de downloads por release no GitHub, 8 KPIs, gráfico diário, funil de conversão e rankings (lutadores, arenas, mods, SO, idiomas, rotas) com link no rodapé ([`SiteFooter.tsx`](../site/src/components/SiteFooter.tsx)).
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **169 testes passaram** em 27 suítes (`kairos-app`: `42/42`, `kairos-signal`: `7/7`), 0 falhas, **0 warnings**.
+- **`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`:** **4/4 testes passaram**, **0 warnings**.
+- **`npm --prefix launcher run build`:** `tsc --noEmit && vite build` concluído em `398ms` com código `0`.
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`50/50`** rotas estáticas geradas (incluindo `/insights` e `/[locale]/insights`).
+- **Isolamento (`git diff -- crates/kairos-sim crates/kairos-math`):** vazio (**0 alterações** em `kairos-sim`/`kairos-math`).
+
+### 3. Opinião técnica honesta
+
+- Como os contadores reais de download do **GitHub Releases** e o pulso ao vivo do **Signaling** alimentam o dashboard de forma independente, o painel `/insights` entrega números reais imediatamente mesmo antes de o SQL histórico estar ativo. Para destravar a persistência histórica completa no painel web e os gráficos por dia/lutador/arena/rota, é necessário executar a **Seção 10** de [`deploy/supabase/schema.sql`](../deploy/supabase/schema.sql) no SQL Editor do Supabase e garantir o redeploy do serviço `kairos-signal` no Render.
