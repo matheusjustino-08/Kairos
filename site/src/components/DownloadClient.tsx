@@ -7,6 +7,7 @@ import {
   siteConfig,
 } from "@/lib/siteConfig";
 import { withBasePath } from "@/lib/basePath";
+import { trackSiteEvent } from "@/lib/insights";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
 import { SiteHeader } from "./SiteHeader";
@@ -200,6 +201,21 @@ export function DownloadClient({
                   href={launcherPrimaryHref}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() =>
+                    trackSiteEvent(
+                      "download_click",
+                      {
+                        asset:
+                          detectedOs === "linux"
+                            ? "linux_tar"
+                            : release.winInstallerUrl
+                              ? "windows_installer"
+                              : "windows_zip",
+                        tag: release.tag || "latest",
+                      },
+                      locale,
+                    )
+                  }
                   className="kairos-wipe-btn kairos-chamfer border border-[#FF4F17] bg-[#FF4F17] px-6 py-3.5 font-mono text-xs font-bold uppercase tracking-[0.16em] text-[#090A0C] hover:text-[#090A0C]"
                   style={{ "--wipe-bg": "#F4F3EF" } as React.CSSProperties}
                 >
@@ -214,6 +230,13 @@ export function DownloadClient({
                     href={release.winZipUrl}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={() =>
+                      trackSiteEvent(
+                        "download_click",
+                        { asset: "windows_zip", tag: release.tag || "latest" },
+                        locale,
+                      )
+                    }
                     className="border border-[#242832] bg-[#111318] px-4 py-3.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17]"
                   >
                     {dl.portableCtaWin}
@@ -223,6 +246,16 @@ export function DownloadClient({
                   href={detectedOs === "linux" ? winDownloadHref : linuxDownloadHref}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() =>
+                    trackSiteEvent(
+                      "download_click",
+                      {
+                        asset: detectedOs === "linux" ? "windows_installer" : "linux_tar",
+                        tag: release.tag || "latest",
+                      },
+                      locale,
+                    )
+                  }
                   className="border border-[#242832] bg-[#111318] px-4 py-3.5 font-mono text-xs uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17]"
                 >
                   {detectedOs === "linux" ? dl.launcherCtaWin : dl.launcherCtaLinux}
@@ -247,6 +280,16 @@ export function DownloadClient({
                   href={portablePrimaryHref}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() =>
+                    trackSiteEvent(
+                      "download_click",
+                      {
+                        asset: detectedOs === "linux" ? "linux_tar" : "windows_zip",
+                        tag: release.tag || "latest",
+                      },
+                      locale,
+                    )
+                  }
                   className="block w-full border border-[#242832] bg-[#111318] px-4 py-3 text-center font-mono text-xs uppercase tracking-[0.14em] text-[#F4F3EF] hover:border-[#FF4F17] hover:text-[#FF4F17]"
                 >
                   {detectedOs === "linux" ? dl.portableCtaLinux : dl.portableCtaWin}

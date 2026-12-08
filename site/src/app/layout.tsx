@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import localFont from "next/font/local";
+import { InsightsTracker } from "@/components/InsightsTracker";
 import { SmoothScrollProvider } from "@/components/SmoothScrollProvider";
 import { withBasePath } from "@/lib/basePath";
 import { getSiteBaseUrl } from "@/lib/siteConfig";
@@ -87,6 +89,9 @@ export default function RootLayout({
       className={`dark ${displayFont.variable} ${sansFont.variable} ${monoFont.variable}`}
     >
       <body className="min-h-screen bg-[#090A0C] text-[#F4F3EF] font-sans antialiased">
+        <Suspense fallback={null}>
+          <InsightsTracker />
+        </Suspense>
         <SmoothScrollProvider>{children}</SmoothScrollProvider>
       </body>
     </html>

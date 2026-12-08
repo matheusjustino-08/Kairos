@@ -5,6 +5,7 @@ import type { ModCatalogEntry, ModCategory } from "@/lib/modsCatalog";
 import { siteConfig } from "@/lib/siteConfig";
 import { getSupabaseConfig } from "@/lib/supabaseAuth";
 import { withBasePath } from "@/lib/basePath";
+import { trackSiteEvent } from "@/lib/insights";
 import { getDictionary } from "@/locales";
 import type { SiteLocale } from "@/locales/types";
 import { ScrambleButton } from "./ScrambleButton";
@@ -529,6 +530,9 @@ export function ModHubClient({
                             href={withBasePath(entry.downloadUrl)}
                             target={entry.downloadUrl.startsWith("http") ? "_blank" : undefined}
                             rel={entry.downloadUrl.startsWith("http") ? "noreferrer" : undefined}
+                            onClick={() =>
+                              trackSiteEvent("mod_download_click", { mod_id: entry.id }, locale)
+                            }
                             variant="primary"
                           />
                           <ScrambleButton

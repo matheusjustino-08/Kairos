@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { withBasePath } from "@/lib/basePath";
+import { trackSiteEvent } from "@/lib/insights";
 import { siteConfig } from "@/lib/siteConfig";
 import {
   createSuggestion,
@@ -105,6 +106,7 @@ export function FeedbackClient({
       setItems((prev) => [res.item, ...prev]);
       setTitle("");
       setDescription("");
+      trackSiteEvent("feedback_submit", { category, mode: res.mode }, locale);
       if (res.mode === "supabase") {
         setSubmitNote(fb.submittedCloudNote);
       } else {

@@ -86,6 +86,7 @@ export function ScrambleButton({
         href={href}
         target={target}
         rel={rel}
+        onClick={onClick}
         onMouseEnter={triggerScramble}
         onFocus={triggerScramble}
         className={`${base} ${tone} ${className}`}

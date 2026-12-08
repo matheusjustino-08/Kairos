@@ -30,6 +30,9 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
   const legalHref = withBasePath(
     localizedPrefix || locale !== "en" ? `/${locale}/legal/` : "/legal/"
   );
+  const insightsHref = withBasePath(
+    localizedPrefix || locale !== "en" ? `/${locale}/insights/` : "/insights/"
+  );
 
   return (
     <footer className="border-t border-[#242832] bg-[#0B0D11]">
@@ -134,6 +137,11 @@ export function SiteFooter({ dict, locale, localizedPrefix = false }: SiteFooter
               <li>
                 <a href={engineHref} className="hover:text-[#F4F3EF]">
                   {dict.footer.linkEngine}
+                </a>
+              </li>
+              <li>
+                <a href={insightsHref} className="hover:text-[#F4F3EF]">
+                  {dict.footer.linkInsights}
                 </a>
               </li>
               <li>
