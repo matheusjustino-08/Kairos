@@ -22,10 +22,12 @@ create table if not exists public.player_stats (
   losses integer not null default 0 check (losses >= 0),
   disconnects integer not null default 0 check (disconnects >= 0),
   tournaments_won integer not null default 0 check (tournaments_won >= 0),
-  elo_rating integer not null default 1200,
+  elo_rating integer not null default 1000,
   glicko_rd numeric(6,2) not null default 350.00,
   updated_at timestamptz not null default now()
 );
+
+alter table public.player_stats alter column elo_rating set default 1000;
 
 -- 3. Deterministic match history + optional .krep replay reference
 create table if not exists public.match_history (
@@ -71,32 +73,56 @@ set search_path = public
 as $$
 declare
   base_name text;
+  username_seed text;
+  sanitized_seed text;
   final_username text;
+  fighter_choice text;
 begin
   base_name := coalesce(
-    nullif(trim(new.raw_user_meta_data ->> 'preferred_username'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''),
     nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'name'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'preferred_username'), ''),
     nullif(split_part(coalesce(new.email, 'player'), '@', 1), ''),
-    'fighter'
+    'Challenger'
   );
-  final_username := regexp_replace(lower(base_name), '[^a-z0-9_]', '_', 'g')
-    || '_' || substr(replace(new.id::text, '-', ''), 1, 6);
 
-  insert into public.profiles (id, username, display_name, preferred_lang)
+  username_seed := coalesce(
+    nullif(trim(new.raw_user_meta_data ->> 'username'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'preferred_username'), ''),
+    base_name
+  );
+  sanitized_seed := left(
+    regexp_replace(lower(username_seed), '[^a-z0-9_-]', '_', 'g'),
+    16
+  );
+  if char_length(sanitized_seed) < 2 then
+    sanitized_seed := 'fighter';
+  end if;
+  final_username := sanitized_seed || '_' || substr(replace(new.id::text, '-', ''), 1, 6);
+
+  fighter_choice := case
+    when lower(coalesce(new.raw_user_meta_data ->> 'favorite_fighter', '')) in ('kuro', 'kaze', 'tetsuo', 'vex')
+      then lower(new.raw_user_meta_data ->> 'favorite_fighter')
+    else 'kuro'
+  end;
+
+  insert into public.profiles (id, username, display_name, favorite_fighter, preferred_lang)
   values (
     new.id,
     final_username,
     left(base_name, 24),
+    fighter_choice,
     case
       when (new.raw_user_meta_data ->> 'preferred_lang') in ('en', 'pt-BR', 'es')
         then new.raw_user_meta_data ->> 'preferred_lang'
       else 'en'
     end
   )
-  on conflict (id) do nothing;
+  on conflict do nothing;
 
-  insert into public.player_stats (user_id)
-  values (new.id)
+  insert into public.player_stats (user_id, elo_rating, wins, losses)
+  values (new.id, 1000, 0, 0)
   on conflict (user_id) do nothing;
 
   return new;
@@ -108,6 +134,53 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Idempotent backfill for accounts created before trigger or during schema re-apply
+insert into public.profiles (id, username, display_name, favorite_fighter, preferred_lang)
+select
+  u.id,
+  left(
+    case
+      when char_length(regexp_replace(lower(coalesce(
+        nullif(trim(u.raw_user_meta_data ->> 'username'), ''),
+        nullif(trim(u.raw_user_meta_data ->> 'preferred_username'), ''),
+        nullif(split_part(coalesce(u.email, 'fighter'), '@', 1), ''),
+        'fighter'
+      )), '[^a-z0-9_-]', '_', 'g')) < 2 then 'fighter'
+      else regexp_replace(lower(coalesce(
+        nullif(trim(u.raw_user_meta_data ->> 'username'), ''),
+        nullif(trim(u.raw_user_meta_data ->> 'preferred_username'), ''),
+        nullif(split_part(coalesce(u.email, 'fighter'), '@', 1), ''),
+        'fighter'
+      )), '[^a-z0-9_-]', '_', 'g')
+    end,
+    16
+  ) || '_' || substr(replace(u.id::text, '-', ''), 1, 6),
+  left(coalesce(
+    nullif(trim(u.raw_user_meta_data ->> 'display_name'), ''),
+    nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(trim(u.raw_user_meta_data ->> 'name'), ''),
+    nullif(trim(u.raw_user_meta_data ->> 'preferred_username'), ''),
+    nullif(split_part(coalesce(u.email, 'player'), '@', 1), ''),
+    'Challenger'
+  ), 24),
+  case
+    when lower(coalesce(u.raw_user_meta_data ->> 'favorite_fighter', '')) in ('kuro', 'kaze', 'tetsuo', 'vex')
+      then lower(u.raw_user_meta_data ->> 'favorite_fighter')
+    else 'kuro'
+  end,
+  case
+    when (u.raw_user_meta_data ->> 'preferred_lang') in ('en', 'pt-BR', 'es')
+      then u.raw_user_meta_data ->> 'preferred_lang'
+    else 'en'
+  end
+from auth.users u
+on conflict do nothing;
+
+insert into public.player_stats (user_id, elo_rating, wins, losses)
+select p.id, 1000, 0, 0
+from public.profiles p
+on conflict (user_id) do nothing;
+
 -- 6. Row-Level Security (RLS)
 alter table public.profiles enable row level security;
 alter table public.player_stats enable row level security;
@@ -116,41 +189,64 @@ alter table public.cloud_modpacks enable row level security;
 
 drop policy if exists "Public profiles readable" on public.profiles;
 create policy "Public profiles readable"
-  on public.profiles for select using (true);
+  on public.profiles for select
+  to anon, authenticated
+  using (true);
 
 drop policy if exists "Users insert own profile" on public.profiles;
 create policy "Users insert own profile"
-  on public.profiles for insert with check (auth.uid() = id);
+  on public.profiles for insert
+  to authenticated
+  with check (auth.uid() = id);
 
 drop policy if exists "Users update own profile" on public.profiles;
 create policy "Users update own profile"
-  on public.profiles for update using (auth.uid() = id) with check (auth.uid() = id);
+  on public.profiles for update
+  to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
 
 drop policy if exists "Public player stats readable" on public.player_stats;
 create policy "Public player stats readable"
-  on public.player_stats for select using (true);
+  on public.player_stats for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Users insert own stats" on public.player_stats;
+create policy "Users insert own stats"
+  on public.player_stats for insert
+  to authenticated
+  with check (auth.uid() = user_id);
 
 drop policy if exists "Users update own stats" on public.player_stats;
 create policy "Users update own stats"
-  on public.player_stats for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  on public.player_stats for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
 
 drop policy if exists "Public match history readable" on public.match_history;
 create policy "Public match history readable"
-  on public.match_history for select using (true);
+  on public.match_history for select
+  to anon, authenticated
+  using (true);
 
 drop policy if exists "Authenticated participants can record match history" on public.match_history;
 create policy "Authenticated participants can record match history"
   on public.match_history for insert
+  to authenticated
   with check (auth.uid() is not null and (auth.uid() = p1_user_id or auth.uid() = p2_user_id));
 
 drop policy if exists "Public or own cloud modpacks readable" on public.cloud_modpacks;
 create policy "Public or own cloud modpacks readable"
   on public.cloud_modpacks for select
+  to anon, authenticated
   using (is_public or auth.uid() = user_id);
 
 drop policy if exists "Users manage own cloud modpacks" on public.cloud_modpacks;
 create policy "Users manage own cloud modpacks"
   on public.cloud_modpacks for all
+  to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
