@@ -280,7 +280,7 @@ function render(): void {
   const d = getDict(state.locale);
   const prof = activeProfile();
   const updaterText = !state.updateStatus
-    ? `${d.labels.updaterTitle}: v1.0.3`
+    ? `${d.labels.updaterTitle}: v1.0.4`
     : state.updateStatus.offline
       ? `${d.labels.updaterTitle}: ${d.labels.updateOffline}`
       : state.updateStatus.update_available
@@ -311,7 +311,7 @@ function render(): void {
       <aside class="rail">
         <div class="rail-brand">
           <div class="rail-k">K</div>
-          <div class="rail-ver">v1.0.3</div>
+          <div class="rail-ver">v1.0.4</div>
         </div>
 
         <nav class="rail-nav" aria-label="Launcher Navigation">
@@ -375,7 +375,7 @@ function render(): void {
 
       <footer class="status-bar">
         <span class="truncate-text">${esc(state.statusLine)}</span>
-        <span>${isTauriRuntime() ? "KAIROS v1.0.3" : esc(d.labels.previewMode)}</span>
+        <span>${isTauriRuntime() ? "KAIROS v1.0.4" : esc(d.labels.previewMode)}</span>
       </footer>
     </div>
 

@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($Tag)) {
     } elseif (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REF_NAME) -and $env:GITHUB_REF_NAME.StartsWith("v")) {
         $Tag = $env:GITHUB_REF_NAME.Trim()
     } else {
-        $Tag = "v1.0.3"
+        $Tag = "v1.0.4"
     }
 }
 if (-not $Tag.StartsWith("v")) {

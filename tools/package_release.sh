@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TAG="${1:-${RELEASE_TAG:-${GITHUB_REF_NAME:-v1.0.3}}}"
+TAG="${1:-${RELEASE_TAG:-${GITHUB_REF_NAME:-v1.0.4}}}"
 if [[ "$TAG" != v* ]]; then
-  TAG="v1.0.3"
+  TAG="v1.0.4"
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

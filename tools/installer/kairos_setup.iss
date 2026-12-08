@@ -3,10 +3,10 @@
 
 #define MyAppName "KAIROS 3D Arena"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.3"
+  #define MyAppVersion "1.0.4"
 #endif
 #ifndef MyAppTag
-  #define MyAppTag "v1.0.3"
+  #define MyAppTag "v1.0.4"
 #endif
 #define MyAppPublisher "Matheus Justino / KAIROS Project"
 #define MyAppURL "https://github.com/matheusjustino-08/Kairos"
