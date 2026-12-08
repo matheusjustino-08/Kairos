@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.4)"
+        description: "Release tag (e.g. v1.0.5)"
         required: false
-        default: "v1.0.4"
+        default: "v1.0.5"
 
 permissions:
   contents: write
@@ -24,7 +24,7 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v1.0.4" }
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v1.0.5" }
           if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           $ver = $tag.TrimStart("v")
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -80,7 +80,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="${{ inputs.tag || 'v1.0.4' }}"
+            TAG="${{ inputs.tag || 'v1.0.5' }}"
           fi
           if [[ "$TAG" != v* ]]; then
             TAG="v${TAG}"
@@ -135,7 +135,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="${{ inputs.tag || 'v1.0.4' }}"
+            TAG="${{ inputs.tag || 'v1.0.5' }}"
           fi
           if [[ "$TAG" != v* ]]; then
             TAG="v${TAG}"

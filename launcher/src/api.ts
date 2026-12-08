@@ -224,7 +224,7 @@ export function trackLauncherEvent(
     session_id: getLauncherAnonId(),
     locale,
     os: detectLauncherOs(),
-    app_version: "1.0.4",
+    app_version: "1.0.5",
     meta,
   };
   try {
@@ -767,7 +767,7 @@ export async function handleKairosUri(uri: string): Promise<string> {
 export async function checkUpdates(manifestUrl: string): Promise<UpdateStatus> {
   if (!isTauriRuntime()) {
     return {
-      current_version: "1.0.4",
+      current_version: "1.0.5",
       latest_version: null,
       update_available: false,
       notes: "",

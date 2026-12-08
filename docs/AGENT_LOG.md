@@ -1165,3 +1165,26 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Todo o pipeline de observabilidade (Site, GitHub Releases, Signaling ao vivo e Warehouse Supabase) está 100% conectado em produção. Resta apenas gerar uma nova tag de release (ex.: `v1.0.5`) quando desejar distribuir aos usuários finais os binários desktop do Launcher e do `kairos-app` com telemetria opt-out e o novo instalador visual embutidos.
+
+---
+
+## Release `v1.0.5` & Filtro Limpo de Downloads (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Contagem Honesta no Painel (`/insights`, [`site/src/lib/insights.ts`](../site/src/lib/insights.ts)):** Excluídos arquivos de metadados (`latest.json` e `SHA256SUMS.txt`) do somatório de `Downloads Totais` por release no GitHub Releases para exibir apenas downloads reais dos binários (`.exe`/`.msi`, `.zip`, `.tar.gz`).
+- **Alinhamento Global para `1.0.5` & Tag Anotada `v1.0.5`:**
+  - Atualizada versão de `1.0.4` para **`1.0.5`** / **`v1.0.5`** em [`Cargo.toml`](../Cargo.toml), [`launcher/package.json`](../launcher/package.json), [`launcher/src-tauri/Cargo.toml`](../launcher/src-tauri/Cargo.toml), [`launcher/src-tauri/tauri.conf.json`](../launcher/src-tauri/tauri.conf.json), [`launcher/src/{api,main}.ts`](../launcher/src), [`tools/installer/kairos_setup.iss`](../tools/installer/kairos_setup.iss) (UTF-8 BOM + CRLF), [`tools/package_release.{ps1,sh}`](../tools/package_release.ps1), [`.github/workflows/release.yml`](../.github/workflows/release.yml), [`site/site.config.json`](../site/site.config.json), [`site/src/lib/insights.ts`](../site/src/lib/insights.ts) e [`docs/PRODUCT_OVERVIEW.md`](PRODUCT_OVERVIEW.md).
+  - Publicada a tag anotada **`v1.0.5`** disparando o build oficial Windows (`KAIROS-Setup-v1.0.5.exe` sem console, com arte visual branded e termo trilíngue + `kairos-v1.0.5-windows.zip`) e Linux (`kairos-v1.0.5-linux.tar.gz`).
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **169 testes passaram** (27 suítes, `kairos-app` `42/42`, `kairos-signal` `7/7`), **0 warnings**.
+- **`cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`:** **4/4 passaram**, **0 warnings**.
+- **`npm --prefix launcher run build`:** `tsc --noEmit && vite build` (`560ms`, exit `0`).
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`50/50`** rotas estáticas.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- A `v1.0.5` empacota todas as melhorias de UX recentes em um único release coerente (fim do `cmd`, fluxo Launcher -> Jogo polido, instalador Windows branded + licença trilíngue e telemetria opt-out conectada ao painel `/insights` já livre do ruído de `latest.json`/`SHA256SUMS.txt`).

@@ -1,4 +1,4 @@
-# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual (`v1.0.4`)
+# KAIROS — Visão Geral do Ecossistema, Como Funciona e Estado Atual (`v1.0.5`)
 
 Este documento explica em alto nível **como o KAIROS funciona de ponta a ponta**, o que **já opera hoje como produto completo** e o estado real das **publicações, instaladores e serviços externos**.
 
@@ -8,7 +8,7 @@ Este documento explica em alto nível **como o KAIROS funciona de ponta a ponta*
 
 O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um **ecossistema integrado em 4 peças** que compartilham o mesmo Design System ([`design/tokens.json`](../design/tokens.json)), tradução completa (**`pt-BR`**, **`en`**, **`es`**) e a mesma regra de **determinismo absoluto em ponto fixo (`I48F16`)**:
 
-1. **Site Oficial, Hub de Mods & Conta ([`site/`](../site)):** vitrine comercial estática (Next.js exportando **46/46 rotas**) com apresentação dos lutadores, `/download` (detecção Windows/Linux + instalador + aviso SmartScreen), catálogo `/mods`, mural de sugestões `/feedback`, perfil do jogador `/profile`, documentação técnica isolada em `/engine` e termos/licenças em `/legal`. Suporta tanto subpath (`/Kairos`) no GitHub Pages quanto domínio raiz limpo (`NEXT_PUBLIC_BASE_PATH=""` / Vercel).
+1. **Site Oficial, Hub de Mods & Conta ([`site/`](../site)):** vitrine comercial estática (Next.js exportando **50/50 rotas**) com apresentação dos lutadores, `/download` (detecção Windows/Linux + instalador + aviso SmartScreen), catálogo `/mods`, mural de sugestões `/feedback`, perfil do jogador `/profile`, painel de telemetria `/insights`, documentação técnica isolada em `/engine` e termos/licenças em `/legal`. Suporta tanto subpath (`/Kairos`) no GitHub Pages quanto domínio raiz limpo (`NEXT_PUBLIC_BASE_PATH=""` / Vercel).
 2. **Launcher Desktop & Mod Studio ([`launcher/`](../launcher)):** aplicativo em **Tauri v2** (TypeScript + backend Rust) com login unificado (e-mail/senha, Google OAuth e Modo Convidado livre), sincronização do `display_name` (`--user <nome>`), verificação de atualizações, cálculo de hashes **BLAKE3** (em gaveta recolhível), instalador via protocolo `kairos://` e **Mod Studio visual** para criar/empacotar `.kpack` sem usar terminal.
 3. **Jogo / Engine Desktop ([`crates/kairos-app`](../crates/kairos-app) + crates centrais):** cliente 3D em Rust + `wgpu` + `egui` (tema escuro global sem janelas cinza-claro) + `cpal` + `gilrs`. Roda a simulação física e de combate a **60 Hz exatos** sem ponto flutuante (`f32`/`f64`) na lógica de luta, com menu principal limpo de 6 itens, submenus hierárquicos e conteúdo carregado via `ModVfs` (`/mods/base/`).
 4. **Servidor de Sinalização & Matchmaking ([`crates/kairos-signal`](../crates/kairos-signal)):** serviço leve (`axum` + WebSockets/HTTP) em produção (`kairos-signal.onrender.com`) que conecta jogadores P2P por código de sala, coordena **Salas Arcade (até 16 jogadores)**, pareia lutas no **Quick Play** por hash BLAKE3, mede RTT via `/ping` e persiste o placar **ELO** e histórico em Postgres no Supabase (com fallback JSON local).
@@ -19,7 +19,7 @@ O KAIROS não é apenas um executável de luta 3D: ele foi estruturado como um *
 
 ```mermaid
 flowchart LR
-    Site["Site Oficial, Perfil & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher v1.0.4 (Tauri v2)"]
+    Site["Site Oficial, Perfil & Mod Hub (Next.js)"] -->|Baixa pacote / abre kairos://| Launcher["KAIROS Launcher v1.0.5 (Tauri v2)"]
     Creator["Criador de Mods (.glb / .wav / .ogg)"] -->|Mod Studio visual ou import-fighter CLI| Kpack[".kpack + Hash BLAKE3"]
     Kpack -->|Instala em mods/ e perfil| Launcher
     Launcher -->|"Inicia (--profile --lang --user)"| Game["KAIROS Jogo Desktop (60Hz I48F16 + wgpu)"]
@@ -34,7 +34,7 @@ flowchart LR
 
 ---
 
-## 3. O Que Já Funciona Hoje (Atualizado até `v1.0.4`)
+## 3. O Que Já Funciona Hoje (Atualizado até `v1.0.5`)
 
 ### Combate 3D, Elenco & Estabilidade (`kairos-sim` + `mods/base/`)
 - **Combate 60 Hz (`I48F16`):** movimentação livre 360°, combos encadeados com magnetismo/*lunge*, **Agarrão** direcional (`G` / `LMB+RMB`, com *Wall-Splat* máx. 1 por combo), **Throw Tech** (7 frames), **Command Grab** (`titan_suplex`), **Launchers**, **Antiaéreos** e **Ground Bounce** (máx. 1/combo), **Prioridade + Trade**, **Perfect Parry** (5f), esquiva **Snap-Step**, **Barra Kairós** (`25%` EX, `50%` Cancel, `100%` Super com *Super Flash* de 14f), bypass de guarda em **Back-Hit** (`dot < -0.25`) e sistema anti-combo infinito.
@@ -67,12 +67,12 @@ flowchart LR
 
 | Área | Status Medido | Observação Operacional |
 |---|---|---|
-| **Engine 60Hz, QA & Suíte Rust (`cargo test -j 2 --workspace`)** | **166/166 passaram (`0` warnings)** | Inclui suíte `qa_audit.rs`, troca ao vivo de arenas, fuzz `3600f` e determinismo BLAKE3 `2×` headless |
-| **Launcher Tauri (`launcher/`)** | **`3/3` Rust (`0` warnings) + Vite (`0` erros)** | Versão sincronizada para `1.0.4`; login/sessão/convidado e `--user` validados |
-| **Site Next.js (`site/`)** | **`tsc --noEmit` `0` erros + `46/46` rotas SSG** | Validado tanto na raiz (`""`) quanto em `/Kairos` |
-| **Site no Ar (`GitHub Pages`) & Banco (`Supabase`)** | **Publicado (`HTTP 200`)** | Seguir [`LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) (reexecutar `schema.sql` e conferir URLs Google OAuth) |
-| **Servidor Online (`kairos-signal` Render)** | **No ar (`HTTP 200`, hiberna após 15 min)** | `/healthz` faz warm-up automático; considerar VPS/keep-alive pós-lançamento |
-| **GitHub Releases (`v1.0.0`, `v1.0.2`, `v1.0.3` -> `v1.0.4`)** | **Tag `v1.0.4` disparada com empacotamento dinâmico** | Gera `KAIROS-Setup-v1.0.4.exe` + `.zip` + `.tar.gz` com troca de arena e login/perfil corrigidos |
+| **Engine 60Hz, QA & Suíte Rust (`cargo test -j 2 --workspace`)** | **169/169 passaram (`0` warnings)** | Inclui suíte `qa_audit.rs`, `telemetry`, `/insights`, troca ao vivo de arenas e zero `cmd` em release |
+| **Launcher Tauri (`launcher/`)** | **`4/4` Rust (`0` warnings) + Vite (`0` erros)** | Versão `1.0.5`; trava anti-duplo clique, auto-minimize/restore, `CREATE_NO_WINDOW` e eventos anônimos |
+| **Site Next.js (`site/`)** | **`tsc --noEmit` `0` erros + `50/50` rotas SSG** | Inclui `/insights` (GitHub Releases + Signaling + Supabase) em `en`, `pt-BR` e `es` |
+| **Site no Ar (`GitHub Pages`) & Banco (`Supabase`)** | **Publicado (`HTTP 200`)** | Schema + Seção 10 (`ecosystem_events`) e Auth URLs já aplicados em produção |
+| **Servidor Online (`kairos-signal` Render)** | **No ar (`HTTP 200`, `/insights` ativo)** | Hiberna após 15 min no tier Free; `/healthz` faz warm-up automático |
+| **GitHub Releases (`v1.0.0`, `v1.0.2`, `v1.0.3`, `v1.0.4` -> `v1.0.5`)** | **Tag `v1.0.5` disparada com empacotamento dinâmico** | Gera `KAIROS-Setup-v1.0.5.exe` (arte branded + licença trilíngue), `.zip` e `.tar.gz` |
 
 ---
 
