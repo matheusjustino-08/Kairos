@@ -1003,3 +1003,25 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Como o Tauri (`"targets": "all"`) gera `.msi` apenas para o binário do launcher isolado e a distribuição completa inclui 5 executáveis + `mods/`, o `.exe` do Inno Setup continua sendo a opção mais prática em modo *per-user* até validarmos um `.wxs` multi-binário em máquina com acesso limpo ao NuGet.
+
+---
+
+## Correção da Troca de Arena na Seleção de Lutadores (`2026-12-07`)
+
+### 1. O que foi feito
+
+- **Preview Ao Vivo e Seleção Consistente (`crates/kairos-app/src/{ui_screens,mode,main}.rs`):**
+  - Adicionado `arena_id` ao `UiScreenAction::PreviewMatchup` para atualizar `fighter_select.arena_id` e reconstruir `runner.cfg` em tempo real sempre que o jogador alterna a arena na Seleção de Lutadores.
+  - Adicionados `selected_arena_id` e `sync_arena_idx` em `ui_screens.rs` (chamados em `SessionCoordinator::new`, atalho `F4` e `about_to_wait`) corrigindo a dessincronização inicial em que a UI exibia `Grand Colosseum` (`idx = 0`) enquanto a arena carregada era `Octagon Dojo` (`idx = 1`).
+  - Recalculado `arena_id_selected` logo após `if arena_delta != 0` para que alternar arena e confirmar na mesma frame não use o ID antigo, além de dar snap visual nos snapshots de lutadores durante o preview (`batch.title_dirty`) e usar a arena ativa em `current_bgm_cue`.
+- **Stepper Compacto (`crates/kairos-app/src/ui_widgets.rs`):** Ajustado `draw_stepper_row` para larguras compactas (`< 340 px`) com fonte/botões reduzidos e `with_clip_rect` no valor central, evitando que nomes longos cubram `<` e `>` no seletor de Arena.
+- **Regressão (`crates/kairos-app/tests/qa_audit.rs`):** Adicionado `character_select_arena_switch_updates_preview_sim_and_match_config` validando `PreviewMatchup`, `EnterMatch`, geometria de simulação e malhas 3D distintas (`build_arena_mesh`) para `grand_hall`, `octagon_dojo` e `sky_platform`.
+
+### 2. Resultados medidos
+
+- **`cargo test -j 2 --workspace`:** **166 testes passaram**, 0 falhas, 0 ignorados, **0 warnings** (`qa_audit`: `8/8` incluindo `character_select_arena_switch_updates_preview_sim_and_match_config`).
+- **Isolamento de Simulação (`git diff -- crates/kairos-sim crates/kairos-math`):** vazio (**0 alterações** em `kairos-sim` / `kairos-math`).
+
+### 3. Opinião técnica honesta
+
+- Como `PreviewMatchup` agora dispara `apply_fighter_matchup` com a arena selecionada e `kairos-render` detecta alteração em `arena_config_sig(cfg)` no próximo frame, a arena 3D ao fundo muda instantaneamente ao clicar em `<` / `>`, sem depender de entrar na luta.
