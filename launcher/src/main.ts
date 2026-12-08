@@ -91,7 +91,7 @@ const state: LauncherState = {
   importFighterId: "custom_fighter",
   importOutputDir: "mods/custom_fighter",
   uriInput: "kairos://join/K9P4X2",
-  statusLine: "Ready to play",
+  statusLine: getDict("en").labels.ready,
   updateStatus: null,
   hashCopied: false,
   account: loadSavedAccount(),
