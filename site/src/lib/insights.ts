@@ -58,7 +58,7 @@ export function trackSiteEvent(
     session_id: getAnonymousSiteSessionId(),
     locale: locale || inferLocaleFromPath(window.location.pathname || "/"),
     os: detectClientOs(),
-    app_version: "1.0.4",
+    app_version: "1.0.5",
     meta,
   };
 
@@ -183,7 +183,9 @@ export async function fetchGithubReleasesInsights(): Promise<GithubReleasesInsig
               platform,
             };
           });
-        const releaseTotal = assets.reduce((acc, a) => acc + a.downloadCount, 0);
+        const releaseTotal = assets
+          .filter((a) => a.platform !== "other")
+          .reduce((acc, a) => acc + a.downloadCount, 0);
         totalDownloads += releaseTotal;
         return {
           tag: r.tag_name || "",
