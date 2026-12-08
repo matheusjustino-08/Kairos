@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { withBasePath } from "@/lib/basePath";
 import {
+  classifyAuthError,
   deleteCloudModpack,
   fetchProfileBundle,
-  getSavedSession,
+  subscribeAuthSession,
   updatePlayerProfile,
+  type AuthErrorCode,
   type CloudModpackItem,
   type KairosAuthUser,
   type MatchHistoryItem,
@@ -31,78 +33,156 @@ export function ProfileClient({
   localizedRoutePrefix = false,
 }: ProfileClientProps) {
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
+  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<KairosAuthUser | null>(null);
+  const [oauthError, setOAuthError] = useState<AuthErrorCode | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
 
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [timedOut, setTimedOut] = useState(false);
   const [profile, setProfile] = useState<PlayerProfileData | null>(null);
   const [stats, setStats] = useState<PlayerStatsData>({
     wins: 0,
     losses: 0,
     tournaments_won: 0,
-    elo_rating: 1200,
+    elo_rating: 1000,
   });
   const [matches, setMatches] = useState<MatchHistoryItem[]>([]);
   const [modpacks, setModpacks] = useState<CloudModpackItem[]>([]);
   const [editing, setEditing] = useState(false);
 
   const [editName, setEditName] = useState("");
+  const [editUsername, setEditUsername] = useState("");
   const [editBadge, setEditBadge] = useState("");
   const [editFighter, setEditFighter] = useState("kuro");
   const [editLang, setEditLang] = useState("en");
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedPackId, setCopiedPackId] = useState<string | null>(null);
+
+  const activeLoadId = useRef(0);
 
   const dict = useMemo(() => getDictionary(locale), [locale]);
   const pf = dict.profilePage;
   const homeHref = withBasePath(locale === "en" ? "/" : `/${locale}/`);
 
-  const loadForUser = async (current: KairosAuthUser) => {
-    const bundle = await fetchProfileBundle(current);
-    setProfile(bundle.profile);
-    setStats(bundle.stats);
-    setMatches(bundle.matches);
-    setModpacks(bundle.modpacks);
-    setEditName(bundle.profile.display_name);
-    setEditBadge(bundle.profile.avatar_badge);
-    setEditFighter(bundle.profile.favorite_fighter);
-    setEditLang(bundle.profile.preferred_lang);
-  };
-
-  useEffect(() => {
-    const saved = getSavedSession();
-    setUser(saved);
-    if (saved) {
-      void loadForUser(saved);
+  const loadForUser = useCallback(async (current: KairosAuthUser) => {
+    const reqId = ++activeLoadId.current;
+    setLoadingProfile(true);
+    setTimedOut(false);
+    try {
+      const bundle = await fetchProfileBundle(current);
+      if (reqId !== activeLoadId.current) return;
+      setProfile(bundle.profile);
+      setStats(bundle.stats);
+      setMatches(bundle.matches);
+      setModpacks(bundle.modpacks);
+      setTimedOut(Boolean(bundle.timedOut));
+      setEditName(bundle.profile.display_name);
+      setEditUsername(bundle.profile.username);
+      setEditBadge(bundle.profile.avatar_badge);
+      setEditFighter(bundle.profile.favorite_fighter);
+      setEditLang(bundle.profile.preferred_lang);
+    } finally {
+      if (reqId === activeLoadId.current) {
+        setLoadingProfile(false);
+      }
     }
   }, []);
 
+  useEffect(() => {
+    // Hard 5s safety ceiling so initial session resolution never locks UI in spinner
+    const safetyTimer = window.setTimeout(() => {
+      setAuthReady(true);
+      setLoadingProfile(false);
+    }, 5000);
+
+    let lastLoadedKey = "";
+
+    const unsubscribe = subscribeAuthSession((snap) => {
+      setUser(snap.user);
+      setOAuthError(snap.oauthError);
+
+      if (!snap.ready) {
+        return;
+      }
+
+      window.clearTimeout(safetyTimer);
+      setAuthReady(true);
+
+      if (!snap.user) {
+        lastLoadedKey = "";
+        activeLoadId.current += 1;
+        setProfile(null);
+        setStats({ wins: 0, losses: 0, tournaments_won: 0, elo_rating: 1000 });
+        setMatches([]);
+        setModpacks([]);
+        setEditing(false);
+        setLoadingProfile(false);
+        return;
+      }
+
+      const key = `${snap.user.id}:${snap.user.provider}:${snap.user.accessToken || ""}`;
+      if (key !== lastLoadedKey) {
+        lastLoadedKey = key;
+        void loadForUser(snap.user);
+      }
+    });
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      unsubscribe();
+    };
+  }, [loadForUser]);
+
+  const mapSaveError = (err: unknown): string => {
+    const code = classifyAuthError(err);
+    switch (code) {
+      case "invalid_username":
+        return pf.invalidUsername;
+      case "username_taken":
+        return pf.usernameTaken;
+      case "rls_denied":
+        return pf.rlsDenied;
+      case "network_error":
+        return dict.auth.errors.network_error;
+      case "session_expired":
+        return dict.auth.errors.session_expired;
+      case "timeout":
+        return dict.auth.errors.timeout;
+      default:
+        return pf.saveErrorGeneric;
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user || saving) return;
     setSaving(true);
     setSaveNotice(null);
+    setSaveError(null);
     try {
       const updatedUser = await updatePlayerProfile(user, {
         display_name: editName,
+        username: editUsername,
         avatar_badge: editBadge,
         favorite_fighter: editFighter,
         preferred_lang: editLang,
       });
       setUser(updatedUser);
-      setProfile((prev) =>
-        prev
-          ? {
-              ...prev,
-              display_name: updatedUser.displayName,
-              avatar_badge: updatedUser.avatarBadge || "CHALLENGER",
-              favorite_fighter: updatedUser.favoriteFighter,
-              preferred_lang: updatedUser.preferredLang || locale,
-            }
-          : null
-      );
+      setProfile({
+        id: updatedUser.id,
+        username: updatedUser.username,
+        display_name: updatedUser.displayName,
+        avatar_badge: updatedUser.avatarBadge || "INITIATE",
+        favorite_fighter: updatedUser.favoriteFighter,
+        preferred_lang: updatedUser.preferredLang || locale,
+      });
       setEditing(false);
       setSaveNotice(pf.savedNote);
+    } catch (err) {
+      setSaveError(mapSaveError(err));
     } finally {
       setSaving(false);
     }
@@ -128,9 +208,24 @@ export function ProfileClient({
     }
   };
 
-  const totalMatches = stats.wins + stats.losses;
-  const winRate = totalMatches > 0 ? Math.round((stats.wins / totalMatches) * 100) : 0;
+  const safeWins = Number.isFinite(stats.wins) ? Math.max(0, stats.wins) : 0;
+  const safeLosses = Number.isFinite(stats.losses) ? Math.max(0, stats.losses) : 0;
+  const safeElo = Number.isFinite(stats.elo_rating) ? stats.elo_rating : 1000;
+  const safeTournaments = Number.isFinite(stats.tournaments_won)
+    ? Math.max(0, stats.tournaments_won)
+    : 0;
+  const totalMatches = safeWins + safeLosses;
+  const winRate = totalMatches > 0 ? Math.round((safeWins / totalMatches) * 100) : 0;
   const initial = (profile?.display_name || user?.displayName || "K").charAt(0).toUpperCase();
+
+  const oauthErrorMessage =
+    oauthError === "google_disabled"
+      ? dict.auth.errors.google_disabled
+      : oauthError === "network_error"
+      ? dict.auth.errors.network_error
+      : oauthError
+      ? dict.auth.errors.unknown
+      : null;
 
   return (
     <div className="min-h-screen bg-[#090A0C] text-[#F4F3EF]">
@@ -160,9 +255,22 @@ export function ProfileClient({
           <p className="mt-3 max-w-2xl text-sm sm:text-base text-[#A8AFBC]">{pf.sub}</p>
         </section>
 
-        {!user ? (
+        {!authReady && !user ? (
+          <section className="px-5 sm:px-10 py-16">
+            <div className="mx-auto max-w-xl border border-[#242832] bg-[#111318] p-8 text-center">
+              <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#A8AFBC]">
+                {pf.loadingProfile}
+              </p>
+            </div>
+          </section>
+        ) : !user ? (
           <section className="px-5 sm:px-10 py-16">
             <div className="mx-auto max-w-xl border border-[#242832] bg-[#111318] p-8 text-center space-y-5">
+              {oauthErrorMessage && (
+                <div className="border border-[#FF4F17] bg-[#FF4F17]/10 px-4 py-3 text-left font-mono text-xs text-[#FF4F17]">
+                  {oauthErrorMessage}
+                </div>
+              )}
               <h2 className="font-display text-3xl uppercase text-[#F4F3EF]">
                 {pf.loggedOutTitle}
               </h2>
@@ -184,6 +292,19 @@ export function ProfileClient({
               </div>
             )}
 
+            {timedOut && (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111318] px-5 sm:px-10 py-3 font-mono text-xs text-[#F59E0B]">
+                <span>{pf.timeoutNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadForUser(user)}
+                  className="border border-[#F59E0B] px-3 py-1 uppercase text-[#F59E0B] hover:bg-[#F59E0B] hover:text-[#090A0C] cursor-pointer"
+                >
+                  {pf.retryBtn}
+                </button>
+              </div>
+            )}
+
             {/* Player Card + Stats */}
             <section className="grid grid-cols-1 lg:grid-cols-12">
               <div className="min-w-0 lg:col-span-5 border-b lg:border-b-0 lg:border-r border-[#242832] p-5 sm:p-8 bg-[#090A0C]">
@@ -194,7 +315,16 @@ export function ProfileClient({
                   {!editing && (
                     <button
                       type="button"
-                      onClick={() => setEditing(true)}
+                      onClick={() => {
+                        setSaveError(null);
+                        setSaveNotice(null);
+                        setEditName(profile?.display_name || user.displayName);
+                        setEditUsername(profile?.username || user.username);
+                        setEditBadge(profile?.avatar_badge || user.avatarBadge || "INITIATE");
+                        setEditFighter(profile?.favorite_fighter || user.favoriteFighter || "kuro");
+                        setEditLang(profile?.preferred_lang || user.preferredLang || locale);
+                        setEditing(true);
+                      }}
                       className="border border-[#242832] bg-[#111318] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[#F4F3EF] hover:border-[#FF4F17] cursor-pointer"
                     >
                       {pf.editProfileBtn}
@@ -202,7 +332,11 @@ export function ProfileClient({
                   )}
                 </div>
 
-                {!editing ? (
+                {loadingProfile && !profile ? (
+                  <div className="py-6 font-mono text-xs uppercase tracking-[0.14em] text-[#8A919E]">
+                    {pf.loadingProfile}
+                  </div>
+                ) : !editing ? (
                   <div className="space-y-4">
                     <div className="flex items-center gap-4">
                       <div className="flex h-16 w-16 shrink-0 items-center justify-center border border-[#FF4F17] bg-[#FF4F17]/15 font-display text-4xl text-[#FF4F17]">
@@ -215,7 +349,7 @@ export function ProfileClient({
                         <div className="font-mono text-xs text-[#8A919E] truncate">
                           @{profile?.username || user.username} ·{" "}
                           <span className="text-[#18D26E]">
-                            {profile?.avatar_badge || "CHALLENGER"}
+                            {profile?.avatar_badge || user.avatarBadge || "INITIATE"}
                           </span>
                         </div>
                       </div>
@@ -258,8 +392,26 @@ export function ProfileClient({
                         maxLength={24}
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        className="w-full border border-[#242832] bg-[#111318] px-3 py-2 text-sm text-[#F4F3EF]"
+                        className="w-full border border-[#242832] bg-[#111318] px-3 py-2 text-sm text-[#F4F3EF] outline-none focus:border-[#FF4F17]"
                       />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
+                        {pf.usernameLabel}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={24}
+                        pattern="[a-z0-9_-]{3,24}"
+                        value={editUsername}
+                        onChange={(e) =>
+                          setEditUsername(e.target.value.toLowerCase().replace(/\s+/g, ""))
+                        }
+                        className="w-full border border-[#242832] bg-[#111318] px-3 py-2 font-mono text-sm text-[#F4F3EF] outline-none focus:border-[#FF4F17]"
+                      />
+                      <p className="mt-1 font-mono text-[10px] text-[#8A919E]">{pf.usernameHint}</p>
                     </div>
                     <div>
                       <label className="mb-1 block font-mono text-[10px] uppercase text-[#8A919E]">
@@ -270,7 +422,7 @@ export function ProfileClient({
                         maxLength={24}
                         value={editBadge}
                         onChange={(e) => setEditBadge(e.target.value)}
-                        className="w-full border border-[#242832] bg-[#111318] px-3 py-2 text-sm text-[#F4F3EF]"
+                        className="w-full border border-[#242832] bg-[#111318] px-3 py-2 text-sm text-[#F4F3EF] outline-none focus:border-[#FF4F17]"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -305,18 +457,29 @@ export function ProfileClient({
                         </select>
                       </div>
                     </div>
+
+                    {saveError && (
+                      <div className="border border-[#FF4F17] bg-[#FF4F17]/10 px-3 py-2 font-mono text-[11px] text-[#FF4F17]">
+                        {saveError}
+                      </div>
+                    )}
+
                     <div className="flex gap-2 pt-2">
                       <button
                         type="submit"
                         disabled={saving}
-                        className="flex-1 border border-[#FF4F17] bg-[#FF4F17] py-2 font-mono text-xs font-bold uppercase text-[#090A0C] cursor-pointer"
+                        className="flex-1 border border-[#FF4F17] bg-[#FF4F17] py-2 font-mono text-xs font-bold uppercase text-[#090A0C] cursor-pointer disabled:opacity-60"
                       >
                         {saving ? pf.savingBtn : pf.saveProfileBtn}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditing(false)}
-                        className="border border-[#242832] bg-[#111318] px-4 py-2 font-mono text-xs uppercase text-[#8A919E] cursor-pointer"
+                        disabled={saving}
+                        onClick={() => {
+                          setSaveError(null);
+                          setEditing(false);
+                        }}
+                        className="border border-[#242832] bg-[#111318] px-4 py-2 font-mono text-xs uppercase text-[#8A919E] cursor-pointer disabled:opacity-60"
                       >
                         {pf.cancelEditBtn}
                       </button>
@@ -331,13 +494,13 @@ export function ProfileClient({
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   {[
-                    { label: pf.eloLabel, value: String(stats.elo_rating), accent: "#FF4F17" },
-                    { label: pf.winsLabel, value: String(stats.wins), accent: "#18D26E" },
-                    { label: pf.lossesLabel, value: String(stats.losses), accent: "#EF4444" },
+                    { label: pf.eloLabel, value: String(safeElo), accent: "#FF4F17" },
+                    { label: pf.winsLabel, value: String(safeWins), accent: "#18D26E" },
+                    { label: pf.lossesLabel, value: String(safeLosses), accent: "#EF4444" },
                     { label: pf.winRateLabel, value: `${winRate}%`, accent: "#F4F3EF" },
                     {
                       label: pf.tournamentsLabel,
-                      value: String(stats.tournaments_won),
+                      value: String(safeTournaments),
                       accent: "#F59E0B",
                     },
                   ].map((card) => (
@@ -459,6 +622,7 @@ export function ProfileClient({
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         dict={dict.auth}
+        locale={locale}
         onAuthenticated={(u) => {
           setUser(u);
           void loadForUser(u);
