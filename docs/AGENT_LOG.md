@@ -930,3 +930,35 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - O problema de telas claras em `egui` acontecia principalmente porque `egui 0.37` seguia o tema claro do Windows antes dos overlays específicos; sobrescrever `Theme::Light` e `Theme::Dark` juntos na raiz + exigir `kairos_window_frame()` impede regressões em futuras janelas modais.
 - O gargalo de UX remanescente para a próxima etapa é apenas visibilidade visual humana em janela real (especialmente fluxos Online P2P com 2 clientes conectados via `kairos-signal` e telas menores do launcher Tauri), já que toda a validação automatizada de renderização em `1024x600`, `1280x720` e `1920x1080` agora está coberta continuamente em `qa_audit.rs`.
+
+---
+
+## Prompt 23 — Correção Cirúrgica de Login, Sessão & Perfil (`2026-12-07`)
+
+### 1. O que foi feito (Bugs Exatos Encontrados e Corrigidos)
+
+- **Banco de Dados & RLS (`deploy/supabase/schema.sql`):**
+  - *Bugs encontrados:* `player_stats.elo_rating` usava default `1200` em vez de `1000`; `handle_new_user()` lia apenas `preferred_username`/`full_name` (ignorando `display_name`/`username` enviados no cadastro e `favorite_fighter`) e falhava em colisão rara de `username` sem `on conflict do nothing`; faltava policy `INSERT` em `public.player_stats` e faltava backfill idempotente para contas criadas antes do trigger.
+  - *Correções:* Alterado default de `elo_rating` para `1000` (inclusive via `alter table`), endurecido `handle_new_user()` com prioridade completa de metadados e `on conflict do nothing`, adicionada policy `"Users insert own stats"` em `player_stats` com `auth.uid() = user_id` e adicionado backfill idempotente de `profiles` e `player_stats` a partir de `auth.users`.
+- **Login, Sessão Global & OAuth no Site (`site/package.json`, `site/src/lib/basePath.ts`, `site/src/lib/supabaseAuth.ts`, `site/src/components/{AuthModal,SiteHeader}.tsx`, `site/src/locales/{types,en,pt-BR,es}.ts`):**
+  - *Bugs encontrados:* O Site fazia chamadas `fetch` manuais sem cliente `@supabase/supabase-js` singleton (`persistSession`/`autoRefreshToken`/`detectSessionInUrl` ausentes), redirecionava Google OAuth usando `window.location.href` solto (quebrando callback quando iniciado fora de `/profile` ou sob `basePath`), não sincronizava login/logout/edição entre `SiteHeader`, `AuthModal` e `/profile` sem F5, tratava cadastro pendente de confirmação de e-mail como usuário logado e exibia mensagens brutas do servidor sem tradução.
+  - *Correções:* Instalado `@supabase/supabase-js` com cliente singleton (`getSupabaseClient`), store reativo global (`subscribeAuthSession`, `initAuthSession` com timeout de 5s, `onAuthStateChange` único e listener `storage`), `buildProfileRedirectUrl(locale)` respeitando `withBasePath` (`""` ou `"/Kairos"`), `signOutAccount()` revogando sessão real no Supabase, tratamento de `requiresEmailConfirmation`, detecção de erro OAuth na URL e mapa completo de erros traduzidos (`en`/`pt-BR`/`es`) com `try / catch / finally` garantindo saída do estado de carregamento.
+- **Página `/profile` (`site/src/components/ProfileClient.tsx`, `site/src/lib/supabaseAuth.ts`):**
+  - *Bugs encontrados:* Ao abrir `/profile` de conta antiga sem linha em `public.profiles`, `updatePlayerProfile` fazia `PATCH` e falhava silenciosamente sem criar a linha nem permitir editar `username`; não havia timeout de 5s protegendo carregamento travado, tratamento de colisão `23505`/`42501` nem atualização reativa do apelido no Cabeçalho ao salvar.
+  - *Correções:* `fetchProfileBundle` agora usa `.maybeSingle()` com timeout de 5s e auto-bootstrap via `upsert` quando `profiles`/`player_stats` estiverem vazios; `updatePlayerProfile` valida `username` (`[a-z0-9_-]{3,24}`, sem espaços), usa `upsert({ onConflict: "id" })`, traduz `23505` (`usernameTaken`) e `42501` (`rlsDenied`), atualiza `SiteHeader` instantaneamente e mantém estatísticas à prova de `NaN%` (padrão `ELO 1000`, `0` vitórias).
+- **Launcher Tauri (`launcher/src/api.ts`, `launcher/src/main.ts`, `launcher/src/i18n.ts`):**
+  - *Bugs encontrados:* Tokens `accessToken`/`refreshToken`/`expiresAt` não eram salvos para refresh automático nem revogados em `POST /auth/v1/logout`, `display_name` atualizado em `public.profiles` no site não sincronizava de volta no Launcher para `--user <nome>`, OAuth retornando no hash não era consumido, cadastro com confirmação pendente fingia login e status de erro mostrava `String(err)` sem i18n.
+  - *Correções:* Adicionados `refreshSavedAccount()` não-bloqueante na inicialização (refresh de token + leitura de `public.profiles` para manter `--user` atualizado), `authSignOut()` com revogação remota + limpeza completa, retorno explícito de `requiresEmailConfirmation` no cadastro, botão Convidado garantindo livre uso do botão Jogar e erros de autenticação localizados em `en`/`pt-BR`/`es`.
+
+### 2. Resultados medidos
+
+- **Site Typecheck (`npm --prefix site run typecheck`):** `tsc --noEmit` passou com **0 erros**.
+- **Site Build Raiz (`NEXT_PUBLIC_BASE_PATH="" npm --prefix site run build`):** **`46/46`** rotas estáticas exportadas com **0 erros** (`947ms`).
+- **Site Build GitHub Pages (`NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`):** **`46/46`** rotas estáticas exportadas com **0 erros** (`799ms`).
+- **Launcher (`npm --prefix launcher run build` & `cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml`):** Vite + `tsc --noEmit` concluiu em `421ms` (`0` erros, bundle `78.69 kB`); **`163/163/163`** chaves i18n (`en`/`pt-BR`/`es`, 0 faltantes); **`3/3`** testes Rust do launcher passaram (`0` falhas, `0` warnings).
+- **Isolamento de Simulação (`git diff -- crates/kairos-sim crates/kairos-math`):** vazio (**0 alterações** em simulação ou hash BLAKE3).
+
+### 3. Opinião técnica honesta
+
+- A troca para `@supabase/supabase-js` singleton com timeout de segurança de 5s eliminou tanto o risco de múltiplos `onAuthStateChange` quanto telas presas em carregamento infinito quando a rede ou o projeto Supabase falham.
+- O ponto operacional externo remanescente (fora do repositório) é reexecutar `deploy/supabase/schema.sql` no SQL Editor do projeto Supabase caso ainda exista alguma conta criada antes desta versão do trigger, além de manter Google OAuth habilitado no painel do Supabase Auth com as URLs de callback (`/profile/` e `/Kairos/profile/`).
