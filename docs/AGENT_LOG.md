@@ -1068,3 +1068,21 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Ter `site_url = http://localhost:3000` e `uri_allow_list` vazia no projeto Supabase explicava qualquer bloqueio/redirecionamento errado ao confirmar e-mail ou voltar de fluxos de autenticação no GitHub Pages; com isso corrigido no servidor e as policies aplicadas, E-mail/Senha e `/profile` já operam em produção sem passos manuais de SQL. Para habilitar o botão Google OAuth, falta apenas colar `Client ID` e `Client Secret` do Google Cloud no painel Supabase Auth.
+
+---
+
+## Termo de Licença Trilíngue no Instalador (`tools/installer/`) (`2026-12-08`)
+
+### 1. O que foi feito
+
+- **Termos de Licença do Instalador (`tools/installer/license_{en,pt_BR,es}.txt`):** Criados 3 contratos de licença de usuário final em texto limpo (UTF-8 com BOM + CRLF para acentuação perfeita no Inno Setup 6), alinhados com [`LICENSE`](../LICENSE) (`PolyForm Noncommercial 1.0.0`, `MIT/CC0 1.0` para SDK/templates de mods e `CC BY-NC-SA 4.0` para `mods/base/`) e [`MODDING_TERMS.md`](../MODDING_TERMS.md), incluindo privacidade e isenção de garantia.
+- **Integração no Assistente Inno Setup (`tools/installer/kairos_setup.iss`):** Substituído o placeholder `LicenseFile=..\..\README.md` por `license_en.txt` como padrão e vinculado `LicenseFile` por idioma em `[Languages]` (`english` -> `license_en.txt`, `brazilianportuguese` -> `license_pt_BR.txt`, `spanish` -> `license_es.txt`).
+- **Inclusão de Documentos Legais nos Pacotes (`tools/package_release.{ps1,sh}`):** Garantida a cópia de `THIRD_PARTY_LICENSES.md` e `MODDING_TERMS.md` ao lado de `LICENSE` e `CREDITS.md` na pasta de instalação.
+
+### 2. Resultados medidos
+
+- **Validação de codificação e script:** Verificados BOM (`0xEF 0xBB 0xBF`), CRLF e decodificação UTF-8 nos 3 arquivos e referências corretas em `kairos_setup.iss`.
+
+### 3. Opinião técnica honesta
+
+- Agora, ao rodar `KAIROS-Setup-*.exe` nas próximas compilações de release, o usuário escolhe Português, Espanhol ou Inglês na abertura do instalador e lê o termo legal adequado no próprio idioma em vez do `README.md`.
