@@ -387,6 +387,71 @@ impl Default for UiFlowState {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CharSelectLayout {
+    card_w: f32,
+    card_top: f32,
+    card_h: f32,
+    left_card_x: f32,
+    right_card_x: f32,
+    center_x: f32,
+    diff_box_w: f32,
+    mid_box_w: f32,
+    cta_w: f32,
+    cta_y: f32,
+    back_y: f32,
+    rules_y: f32,
+    arena_y: f32,
+}
+
+fn compute_char_select_layout(screen: Rect, slide: f32) -> CharSelectLayout {
+    let margin_x = (screen.width() * 0.022).clamp(16.0, 28.0);
+    let min_center_gap = (screen.width() * 0.24).clamp(210.0, 320.0);
+    let max_card_for_gap = ((screen.width() - margin_x * 2.0 - min_center_gap) * 0.5).max(210.0);
+    let card_w = (screen.width() * 0.31).min(max_card_for_gap).clamp(210.0, 390.0);
+    let actual_center_gap = (screen.width() - margin_x * 2.0 - card_w * 2.0).max(160.0);
+    let center_col_w = (actual_center_gap - 28.0).clamp(140.0, 300.0);
+
+    let cta_y = screen.max.y - 88.0;
+    let back_y = cta_y - 46.0;
+    let rules_y = back_y - 46.0;
+    let arena_y = rules_y - 40.0;
+
+    CharSelectLayout {
+        card_w,
+        card_top: screen.min.y + 84.0,
+        card_h: (screen.height() - 156.0).max(320.0),
+        left_card_x: screen.min.x + margin_x - slide,
+        right_card_x: screen.max.x - margin_x - card_w + slide,
+        center_x: screen.center().x,
+        diff_box_w: center_col_w.min(300.0),
+        mid_box_w: center_col_w.min(264.0),
+        cta_w: center_col_w.min(232.0),
+        cta_y,
+        back_y,
+        rules_y,
+        arena_y,
+    }
+}
+
+fn compute_char_select_chip_metrics(card_rect: Rect, total_chips: usize) -> (f32, f32, f32, f32, f32) {
+    let chip_pad = 14.0;
+    let chip_gap = if total_chips >= 5 { 5.0 } else { 6.0 };
+    let inner_w = (card_rect.width() - chip_pad * 2.0).max(120.0);
+    let chip_w = ((inner_w - chip_gap * (total_chips.saturating_sub(1) as f32))
+        / (total_chips.max(1) as f32))
+        .max(24.0);
+    let chip_y = card_rect.max.y - 50.0;
+    let chip_font = if chip_w < 54.0 {
+        11.5
+    } else if chip_w < 68.0 {
+        13.0
+    } else {
+        15.0
+    };
+    (chip_pad, chip_gap, chip_w, chip_y, chip_font)
+}
+
 impl UiFlowState {
     pub fn new() -> Self {
         Self::default()
@@ -1874,9 +1939,10 @@ impl UiFlowState {
                 TEXT_MUTED,
             );
 
-            let card_w = (screen.width() * 0.30).clamp(270.0, 390.0);
-            let card_top = screen.min.y + 84.0;
-            let card_h = (screen.height() - 166.0).max(340.0);
+            let layout = compute_char_select_layout(screen, slide);
+            let card_w = layout.card_w;
+            let card_top = layout.card_top;
+            let card_h = layout.card_h;
 
             for side in 0..2usize {
                 let fid = if side == 0 {
@@ -1889,9 +1955,9 @@ impl UiFlowState {
                 let is_ready = if side == 0 { p1_ready } else { p2_ready };
                 let is_focused = active_slot == side;
                 let card_x = if side == 0 {
-                    screen.min.x + 28.0 - slide
+                    layout.left_card_x
                 } else {
-                    screen.max.x - 28.0 - card_w + slide
+                    layout.right_card_x
                 };
                 let card_rect = Rect::from_min_size(Pos2::new(card_x, card_top), Vec2::new(card_w, card_h));
 
@@ -1997,7 +2063,7 @@ impl UiFlowState {
                     }
 
                     // Attribute rating bars
-                    let ratings_y = (bio_y + 72.0).min(card_rect.max.y - 168.0);
+                    let ratings_y = (bio_y + 70.0).min(card_rect.max.y - 162.0);
                     let bars = [
                         (i18n.get(locale, "char_select.stat_speed"), profile.ratings.speed),
                         (i18n.get(locale, "char_select.stat_range"), profile.ratings.range),
@@ -2024,16 +2090,13 @@ impl UiFlowState {
                         PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
                     );
                 let total_chips = fighter_ids.len() + if show_random { 1 } else { 0 };
-                let chip_y = card_rect.max.y - 54.0;
-                let chip_gap = 8.0;
-                let chip_w = ((card_w - 36.0 - chip_gap * ((total_chips.saturating_sub(1)) as f32))
-                    / (total_chips as f32))
-                    .max(64.0);
+                let (chip_pad, chip_gap, chip_w, chip_y, chip_font) =
+                    compute_char_select_chip_metrics(card_rect, total_chips);
 
                 for (ri, r_id) in fighter_ids.iter().enumerate() {
                     let chip_rect = Rect::from_min_size(
-                        Pos2::new(card_rect.min.x + 18.0 + (ri as f32) * (chip_w + chip_gap), chip_y),
-                        Vec2::new(chip_w, 36.0),
+                        Pos2::new(card_rect.min.x + chip_pad + (ri as f32) * (chip_w + chip_gap), chip_y),
+                        Vec2::new(chip_w, 34.0),
                     );
                     let selected = if side == 0 { ri == p1_idx } else { ri == p2_idx };
                     let r_acc = color_from_rgb(pack.fighter_profile(r_id).accent_rgb());
@@ -2057,7 +2120,7 @@ impl UiFlowState {
                         chip_rect.center(),
                         Align2::CENTER_CENTER,
                         pack.fighter_display_name_for(r_id, lang).to_uppercase(),
-                        font_display(15.0),
+                        font_display(chip_font),
                         if selected { TEXT_DARK } else { TEXT_PRIMARY },
                     );
                     if resp.clicked() {
@@ -2081,8 +2144,8 @@ impl UiFlowState {
                 if show_random {
                     let ri = fighter_ids.len();
                     let chip_rect = Rect::from_min_size(
-                        Pos2::new(card_rect.min.x + 18.0 + (ri as f32) * (chip_w + chip_gap), chip_y),
-                        Vec2::new(chip_w, 36.0),
+                        Pos2::new(card_rect.min.x + chip_pad + (ri as f32) * (chip_w + chip_gap), chip_y),
+                        Vec2::new(chip_w, 34.0),
                     );
                     let resp = ui.interact(
                         chip_rect,
@@ -2100,7 +2163,7 @@ impl UiFlowState {
                         chip_rect.center(),
                         Align2::CENTER_CENTER,
                         i18n.get(locale, "char_select.random_chip"),
-                        font_mono(11.0),
+                        font_mono((chip_font - 1.5).max(9.5)),
                         GUARD_AMBER,
                     );
                     if resp.clicked() {
@@ -2122,12 +2185,12 @@ impl UiFlowState {
             }
 
             // CPU difficulty bar centered between cards when Versus CPU is active
-            let center_x = screen.center().x;
+            let center_x = layout.center_x;
             if matches!(
                 self.launch_mode,
                 PendingLaunchMode::CpuVersus | PendingLaunchMode::CpuVsCpu
             ) {
-                let diff_box_w = 320.0_f32.min((screen.width() - card_w * 2.0 - 80.0).max(240.0));
+                let diff_box_w = layout.diff_box_w;
                 let diff_top = screen.min.y + 88.0;
                 ui.painter().text(
                     Pos2::new(center_x, diff_top),
@@ -2193,9 +2256,9 @@ impl UiFlowState {
             }
 
             // Center-bottom Arena + Rules selectors
-            let mid_box_w = 270.0_f32.min((screen.width() - card_w * 2.0 - 40.0).max(210.0));
+            let mid_box_w = layout.mid_box_w;
             let arena_row_rect = Rect::from_center_size(
-                Pos2::new(center_x, screen.max.y - 256.0),
+                Pos2::new(center_x, layout.arena_y),
                 Vec2::new(mid_box_w, 34.0),
             );
             let arena_delta = draw_stepper_row(
@@ -2218,7 +2281,7 @@ impl UiFlowState {
             }
 
             let rules_row_rect = Rect::from_center_size(
-                Pos2::new(center_x, screen.max.y - 214.0),
+                Pos2::new(center_x, layout.rules_y),
                 Vec2::new(mid_box_w, 34.0),
             );
             let rules_delta = draw_stepper_row(
@@ -2238,9 +2301,9 @@ impl UiFlowState {
             }
 
             // Center-bottom Start Fight / Back CTA buttons
-            let cta_w = 240.0_f32.min(screen.width() * 0.24);
+            let cta_w = layout.cta_w;
             let cta_rect = Rect::from_center_size(
-                Pos2::new(center_x, screen.max.y - 102.0),
+                Pos2::new(center_x, layout.cta_y),
                 Vec2::new(cta_w, 50.0),
             );
             let (cta_click, _) = draw_menu_button(
@@ -2258,8 +2321,8 @@ impl UiFlowState {
             }
 
             let back_rect = Rect::from_center_size(
-                Pos2::new(center_x, screen.max.y - 156.0),
-                Vec2::new(cta_w * 0.72, 34.0),
+                Pos2::new(center_x, layout.back_y),
+                Vec2::new((cta_w * 0.72).min(mid_box_w), 34.0),
             );
             let (back_click, _) = draw_menu_button(
                 ui,
@@ -5099,6 +5162,70 @@ mod tests {
                         i18n.get(loc, k)
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn character_select_chips_and_center_cta_never_overlap_across_resolutions() {
+        for (w, h) in [
+            (854.0_f32, 480.0_f32),
+            (1024.0, 600.0),
+            (1280.0, 720.0),
+            (1920.0, 1080.0),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            let layout = compute_char_select_layout(screen, 0.0);
+            let left_card = Rect::from_min_size(
+                Pos2::new(layout.left_card_x, layout.card_top),
+                Vec2::new(layout.card_w, layout.card_h),
+            );
+            let right_card = Rect::from_min_size(
+                Pos2::new(layout.right_card_x, layout.card_top),
+                Vec2::new(layout.card_w, layout.card_h),
+            );
+
+            for (card, total_chips) in [(left_card, 4usize), (right_card, 5usize)] {
+                let (chip_pad, chip_gap, chip_w, chip_y, _) =
+                    compute_char_select_chip_metrics(card, total_chips);
+                for ri in 0..total_chips {
+                    let chip_rect = Rect::from_min_size(
+                        Pos2::new(card.min.x + chip_pad + (ri as f32) * (chip_w + chip_gap), chip_y),
+                        Vec2::new(chip_w, 34.0),
+                    );
+                    assert!(
+                        chip_rect.min.x >= card.min.x && chip_rect.max.x <= card.max.x + 0.01,
+                        "chip {ri}/{total_chips} overflowed card at {w}x{h}: {chip_rect:?} vs {card:?}"
+                    );
+                    assert!(
+                        chip_rect.max.y <= card.max.y,
+                        "chip {ri}/{total_chips} overflowed card bottom at {w}x{h}"
+                    );
+                }
+            }
+
+            let center_rects = [
+                Rect::from_center_size(Pos2::new(layout.center_x, layout.arena_y), Vec2::new(layout.mid_box_w, 34.0)),
+                Rect::from_center_size(Pos2::new(layout.center_x, layout.rules_y), Vec2::new(layout.mid_box_w, 34.0)),
+                Rect::from_center_size(
+                    Pos2::new(layout.center_x, layout.back_y),
+                    Vec2::new((layout.cta_w * 0.72).min(layout.mid_box_w), 34.0),
+                ),
+                Rect::from_center_size(Pos2::new(layout.center_x, layout.cta_y), Vec2::new(layout.cta_w, 50.0)),
+            ];
+            for r in center_rects {
+                assert!(
+                    !r.intersects(left_card) && !r.intersects(right_card),
+                    "center control {r:?} overlapped card at {w}x{h}: left={left_card:?}, right={right_card:?}"
+                );
+            }
+            for pair in center_rects.windows(2) {
+                assert!(
+                    !pair[0].intersects(pair[1]),
+                    "center controls overlapped vertically at {w}x{h}: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
             }
         }
     }
