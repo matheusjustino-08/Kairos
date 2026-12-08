@@ -55,7 +55,65 @@ export interface LauncherAccount {
   id: string;
   email: string;
   displayName: string;
+  username?: string;
   provider: "email" | "google" | "guest";
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+}
+
+export type LauncherAuthErrorCode =
+  | "invalid_credentials"
+  | "email_not_confirmed"
+  | "email_already_registered"
+  | "google_disabled"
+  | "weak_password"
+  | "rate_limited"
+  | "network_error"
+  | "timeout"
+  | "unknown";
+
+export class LauncherAuthError extends Error {
+  readonly code: LauncherAuthErrorCode;
+
+  constructor(code: LauncherAuthErrorCode, message?: string) {
+    super(message || code);
+    this.name = "LauncherAuthError";
+    this.code = code;
+  }
+}
+
+export function classifyLauncherAuthError(err: unknown): LauncherAuthErrorCode {
+  if (err instanceof LauncherAuthError) return err.code;
+  const msg = String(err instanceof Error ? err.message : err || "").toLowerCase();
+  if (msg.includes("timeout") || msg.includes("timed out") || msg.includes("abort")) {
+    return "timeout";
+  }
+  if (msg.includes("email not confirmed")) return "email_not_confirmed";
+  if (msg.includes("invalid login credentials") || msg.includes("invalid credentials")) {
+    return "invalid_credentials";
+  }
+  if (msg.includes("user already registered") || msg.includes("already exists")) {
+    return "email_already_registered";
+  }
+  if (msg.includes("provider is not enabled") || msg.includes("unsupported provider")) {
+    return "google_disabled";
+  }
+  if (msg.includes("password should be at least") || msg.includes("weak_password")) {
+    return "weak_password";
+  }
+  if (msg.includes("rate limit") || msg.includes("too many requests")) {
+    return "rate_limited";
+  }
+  if (
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("load failed")
+  ) {
+    return "network_error";
+  }
+  return "unknown";
 }
 
 export interface StudioMoveSpec {
@@ -154,25 +212,88 @@ export function getGoogleOAuthAuthorizeUrl(): string | null {
   const sb = supabaseEnv();
   if (!sb.configured) return null;
   const q = new URLSearchParams({ provider: "google" });
+  if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
+    q.set("redirect_to", window.location.origin);
+  }
   return `${sb.url}/auth/v1/authorize?${q.toString()}`;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 8000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new LauncherAuthError("timeout", "Request timeout");
+    }
+    throw new LauncherAuthError("network_error", err instanceof Error ? err.message : String(err));
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function fetchRemoteProfileName(
+  sb: { url: string; anonKey: string },
+  userId: string,
+  accessToken: string,
+): Promise<{ display_name?: string; username?: string } | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${sb.url}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=display_name,username&limit=1`,
+      {
+        headers: {
+          apikey: sb.anonKey,
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      5000,
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as { display_name?: string; username?: string }[];
+    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function authSignInEmail(email: string, password: string): Promise<LauncherAccount> {
   const sb = supabaseEnv();
   const cleanEmail = email.trim().toLowerCase();
   if (sb.configured) {
-    const res = await fetch(`${sb.url}/auth/v1/token?grant_type=password`, {
+    const res = await fetchWithTimeout(`${sb.url}/auth/v1/token?grant_type=password`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: sb.anonKey },
       body: JSON.stringify({ email: cleanEmail, password }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error_description || data?.msg || "Auth failed");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error_description || data?.msg || "Invalid login credentials";
+      throw new LauncherAuthError(classifyLauncherAuthError(msg), msg);
+    }
+    const userId = String(data?.user?.id || `sb_${Date.now()}`);
+    const accessToken = typeof data?.access_token === "string" ? data.access_token : undefined;
+    const refreshToken = typeof data?.refresh_token === "string" ? data.refresh_token : undefined;
+    const expiresIn = typeof data?.expires_in === "number" ? data.expires_in : 3600;
+    const remote = accessToken ? await fetchRemoteProfileName(sb, userId, accessToken) : null;
+    const displayName =
+      remote?.display_name?.trim() ||
+      data?.user?.user_metadata?.display_name ||
+      cleanEmail.split("@")[0] ||
+      "Player";
     const acc: LauncherAccount = {
-      id: data?.user?.id || `sb_${Date.now()}`,
+      id: userId,
       email: cleanEmail,
-      displayName: data?.user?.user_metadata?.display_name || cleanEmail.split("@")[0] || "Player",
+      displayName: String(displayName).slice(0, 24),
+      username: remote?.username || data?.user?.user_metadata?.username,
       provider: "email",
+      accessToken,
+      refreshToken,
+      expiresAt: Date.now() + expiresIn * 1000,
     };
     saveAccount(acc);
     return acc;
@@ -180,7 +301,7 @@ export async function authSignInEmail(email: string, password: string): Promise<
   const acc: LauncherAccount = {
     id: `local_${Date.now()}`,
     email: cleanEmail,
-    displayName: cleanEmail.split("@")[0] || "Player",
+    displayName: (cleanEmail.split("@")[0] || "Player").slice(0, 24),
     provider: "email",
   };
   saveAccount(acc);
@@ -191,60 +312,195 @@ export async function authSignUpEmail(
   email: string,
   password: string,
   displayName: string,
-): Promise<LauncherAccount> {
+): Promise<{ account: LauncherAccount | null; requiresEmailConfirmation: boolean }> {
   const sb = supabaseEnv();
   const cleanEmail = email.trim().toLowerCase();
-  const tag = displayName.trim() || cleanEmail.split("@")[0] || "Challenger";
+  const tag = (displayName.trim() || cleanEmail.split("@")[0] || "Challenger").slice(0, 24);
+  const cleanUser = tag.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 20) || "fighter";
   if (sb.configured) {
-    const res = await fetch(`${sb.url}/auth/v1/signup`, {
+    const res = await fetchWithTimeout(`${sb.url}/auth/v1/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: sb.anonKey },
       body: JSON.stringify({
         email: cleanEmail,
         password,
-        data: { display_name: tag, username: tag.toLowerCase().replace(/[^a-z0-9_-]/g, "") },
+        data: { display_name: tag, username: cleanUser },
       }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.msg || data?.error_description || "Signup failed");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.msg || data?.error_description || "Signup failed";
+      throw new LauncherAuthError(classifyLauncherAuthError(msg), msg);
+    }
+    if (Array.isArray(data?.user?.identities) && data.user.identities.length === 0) {
+      throw new LauncherAuthError("email_already_registered", "User already registered");
+    }
+    const accessToken = typeof data?.access_token === "string" ? data.access_token : undefined;
+    if (!accessToken) {
+      return { account: null, requiresEmailConfirmation: true };
+    }
+    const expiresIn = typeof data?.expires_in === "number" ? data.expires_in : 3600;
     const acc: LauncherAccount = {
       id: data?.user?.id || `sb_${Date.now()}`,
       email: cleanEmail,
       displayName: tag,
+      username: cleanUser,
       provider: "email",
+      accessToken,
+      refreshToken: typeof data?.refresh_token === "string" ? data.refresh_token : undefined,
+      expiresAt: Date.now() + expiresIn * 1000,
     };
     saveAccount(acc);
-    return acc;
+    return { account: acc, requiresEmailConfirmation: false };
   }
   const acc: LauncherAccount = {
     id: `local_${Date.now()}`,
     email: cleanEmail,
     displayName: tag,
+    username: cleanUser,
     provider: "email",
   };
   saveAccount(acc);
-  return acc;
+  return { account: acc, requiresEmailConfirmation: false };
 }
 
 export async function authRecoverEmail(email: string): Promise<void> {
   const sb = supabaseEnv();
   if (!sb.configured) return;
-  const res = await fetch(`${sb.url}/auth/v1/recover`, {
+  const res = await fetchWithTimeout(`${sb.url}/auth/v1/recover`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: sb.anonKey },
     body: JSON.stringify({ email: email.trim().toLowerCase() }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data?.msg || "Recovery failed");
+    const msg = data?.msg || "Recovery failed";
+    throw new LauncherAuthError(classifyLauncherAuthError(msg), msg);
   }
 }
 
+export async function refreshSavedAccount(): Promise<LauncherAccount | null> {
+  const sb = supabaseEnv();
+
+  // Check URL hash for returning OAuth redirect tokens (#access_token=...)
+  if (typeof window !== "undefined" && window.location.hash.includes("access_token=") && sb.configured) {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const accessToken = params.get("access_token");
+    const refreshToken = params.get("refresh_token") || undefined;
+    const expiresIn = Number(params.get("expires_in") || "3600");
+    if (accessToken) {
+      try {
+        const userRes = await fetchWithTimeout(`${sb.url}/auth/v1/user`, {
+          headers: { apikey: sb.anonKey, Authorization: `Bearer ${accessToken}` },
+        });
+        if (userRes.ok) {
+          const u = (await userRes.json()) as {
+            id?: string;
+            email?: string;
+            app_metadata?: { provider?: string };
+            user_metadata?: { display_name?: string; full_name?: string; username?: string };
+          };
+          if (u?.id) {
+            const remote = await fetchRemoteProfileName(sb, u.id, accessToken);
+            const email = (u.email || "").trim().toLowerCase();
+            const rawName =
+              remote?.display_name ||
+              u.user_metadata?.display_name ||
+              u.user_metadata?.full_name ||
+              email.split("@")[0] ||
+              "Challenger";
+            const acc: LauncherAccount = {
+              id: u.id,
+              email,
+              displayName: String(rawName).trim().slice(0, 24) || "Challenger",
+              username: remote?.username || u.user_metadata?.username,
+              provider: u.app_metadata?.provider === "google" ? "google" : "email",
+              accessToken,
+              refreshToken,
+              expiresAt: Date.now() + (Number.isFinite(expiresIn) ? expiresIn : 3600) * 1000,
+            };
+            saveAccount(acc);
+            window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+            return acc;
+          }
+        }
+      } catch {
+        // ignore network error on startup
+      }
+    }
+  }
+
+  const saved = loadSavedAccount();
+  if (!saved || saved.provider === "guest" || !sb.configured) {
+    return saved;
+  }
+
+  let current = { ...saved };
+  const nearExpiry = !current.expiresAt || Date.now() + 60_000 >= current.expiresAt;
+  if (nearExpiry && current.refreshToken) {
+    try {
+      const res = await fetchWithTimeout(`${sb.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: sb.anonKey },
+        body: JSON.stringify({ refresh_token: current.refreshToken }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.access_token === "string") {
+          current.accessToken = data.access_token;
+          current.refreshToken =
+            typeof data?.refresh_token === "string" ? data.refresh_token : current.refreshToken;
+          current.expiresAt =
+            Date.now() + (typeof data?.expires_in === "number" ? data.expires_in : 3600) * 1000;
+        }
+      }
+    } catch {
+      return current;
+    }
+  }
+
+  if (current.accessToken) {
+    const remote = await fetchRemoteProfileName(sb, current.id, current.accessToken);
+    if (remote?.display_name?.trim()) {
+      current.displayName = remote.display_name.trim().slice(0, 24);
+    }
+    if (remote?.username) {
+      current.username = remote.username;
+    }
+  }
+
+  saveAccount(current);
+  return current;
+}
+
+export async function authSignOut(acc: LauncherAccount | null): Promise<void> {
+  const sb = supabaseEnv();
+  if (sb.configured && acc && acc.provider !== "guest" && acc.accessToken) {
+    try {
+      await fetchWithTimeout(
+        `${sb.url}/auth/v1/logout`,
+        {
+          method: "POST",
+          headers: {
+            apikey: sb.anonKey,
+            Authorization: `Bearer ${acc.accessToken}`,
+          },
+        },
+        3000,
+      );
+    } catch {
+      // clear local session even when offline
+    }
+  }
+  saveAccount(null);
+}
+
 export function authContinueGuest(displayName = "Guest"): LauncherAccount {
+  const clean = (displayName.trim() || "Guest").slice(0, 24);
   const acc: LauncherAccount = {
     id: `guest_${Date.now()}`,
     email: "",
-    displayName: displayName.trim() || "Guest",
+    displayName: clean,
     provider: "guest",
   };
   saveAccount(acc);

@@ -6,8 +6,10 @@ import {
   authContinueGuest,
   authRecoverEmail,
   authSignInEmail,
+  authSignOut,
   authSignUpEmail,
   checkUpdates,
+  classifyLauncherAuthError,
   computeProfileHash,
   deleteProfile,
   duplicateProfile,
@@ -21,8 +23,8 @@ import {
   listInstalledMods,
   listProfiles,
   loadSavedAccount,
+  refreshSavedAccount,
   runImportFighter,
-  saveAccount,
   saveProfile,
   studioCreateAndExportMod,
   type HubModItem,
@@ -66,6 +68,8 @@ interface LauncherState {
   authPassword: string;
   authDisplayName: string;
   authNotice: string | null;
+  authIsError: boolean;
+  authBusy: boolean;
   studioSelectedMoveIdx: number;
   studio: StudioExportRequest;
   studioResult: StudioExportResult | null;
@@ -101,6 +105,8 @@ const state: LauncherState = {
   authPassword: "",
   authDisplayName: "Challenger",
   authNotice: null,
+  authIsError: false,
+  authBusy: false,
   studioSelectedMoveIdx: 0,
   studio: {
     mode: "fighter",
@@ -238,6 +244,19 @@ async function reloadAll(): Promise<void> {
   await refreshHash();
   state.statusLine = dict.labels.ready;
   render();
+
+  void refreshSavedAccount().then((refreshed) => {
+    if (
+      refreshed &&
+      (!state.account ||
+        refreshed.id !== state.account.id ||
+        refreshed.displayName !== state.account.displayName ||
+        refreshed.accessToken !== state.account.accessToken)
+    ) {
+      state.account = refreshed;
+      render();
+    }
+  });
 }
 
 function railSvg(tab: TabId): string {
@@ -406,16 +425,18 @@ function renderAuthModal(): string {
           }
           ${
             state.authNotice
-              ? `<div style="border:1px solid var(--accent);padding:8px;font-family:var(--font-mono);font-size:11px;color:var(--bone)">${esc(state.authNotice)}</div>`
+              ? `<div style="border:1px solid ${state.authIsError ? "var(--accent)" : "var(--ok)"};padding:8px;font-family:var(--font-mono);font-size:11px;color:${state.authIsError ? "var(--accent)" : "var(--ok)"}">${esc(state.authNotice)}</div>`
               : ""
           }
-          <button type="submit" class="btn btn-primary" style="width:100%;padding:10px">
+          <button type="submit" class="btn btn-primary" style="width:100%;padding:10px" ${state.authBusy ? "disabled" : ""}>
             ${
-              state.authTab === "signin"
-                ? esc(d.auth.submitSignIn)
-                : state.authTab === "signup"
-                  ? esc(d.auth.submitSignUp)
-                  : esc(d.auth.submitRecover)
+              state.authBusy
+                ? esc(d.auth.submitting)
+                : state.authTab === "signin"
+                  ? esc(d.auth.submitSignIn)
+                  : state.authTab === "signup"
+                    ? esc(d.auth.submitSignUp)
+                    : esc(d.auth.submitRecover)
             }
           </button>
         </form>
@@ -1013,59 +1034,90 @@ function bindEvents(): void {
 
   document.getElementById("btn-open-auth")?.addEventListener("click", () => {
     state.authNotice = null;
+    state.authIsError = false;
+    state.authBusy = false;
     state.authModalOpen = true;
     render();
   });
   document.getElementById("btn-close-auth")?.addEventListener("click", () => {
     state.authModalOpen = false;
+    state.authBusy = false;
     render();
   });
   document.getElementById("btn-signout")?.addEventListener("click", () => {
-    saveAccount(null);
+    const prev = state.account;
     state.account = null;
+    state.authPassword = "";
+    state.authNotice = null;
+    state.authIsError = false;
+    state.statusLine = getDict(state.locale).auth.signedOutStatus;
     render();
+    void authSignOut(prev);
   });
   document.querySelectorAll<HTMLButtonElement>("[data-auth-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.authTab = btn.dataset.authTab as AuthTab;
       state.authNotice = null;
+      state.authIsError = false;
       render();
     });
   });
   document.getElementById("btn-guest-login")?.addEventListener("click", () => {
-    state.account = authContinueGuest(state.authDisplayName || "Guest");
+    const nameInput = (document.getElementById("auth-name") as HTMLInputElement | null)?.value;
+    const guestTag = (nameInput || state.authDisplayName || "Guest").trim() || "Guest";
+    state.account = authContinueGuest(guestTag);
     state.authModalOpen = false;
-    state.statusLine = `USER=${state.account.displayName} (OFFLINE)`;
+    state.authNotice = null;
+    state.authIsError = false;
+    state.statusLine = `${getDict(state.locale).auth.guestActiveStatus}: ${state.account.displayName}`;
     render();
   });
   document.getElementById("btn-google-hint")?.addEventListener("click", () => {
+    state.authIsError = false;
     state.authNotice = getDict(state.locale).auth.googleHint;
     render();
   });
   const authForm = document.getElementById("auth-form") as HTMLFormElement | null;
   authForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state.authBusy) return;
     const email = (document.getElementById("auth-email") as HTMLInputElement | null)?.value ?? "";
     const pass = (document.getElementById("auth-pass") as HTMLInputElement | null)?.value ?? "";
-    const name = (document.getElementById("auth-name") as HTMLInputElement | null)?.value ?? "Challenger";
+    const name = (document.getElementById("auth-name") as HTMLInputElement | null)?.value ?? state.authDisplayName;
     state.authEmail = email;
     state.authPassword = pass;
     state.authDisplayName = name;
+    state.authNotice = null;
+    state.authIsError = false;
+    state.authBusy = true;
+    render();
+    const d = getDict(state.locale);
     try {
       if (state.authTab === "signin") {
         state.account = await authSignInEmail(email, pass);
         state.authModalOpen = false;
       } else if (state.authTab === "signup") {
-        state.account = await authSignUpEmail(email, pass, name);
-        state.authModalOpen = false;
+        const res = await authSignUpEmail(email, pass, name);
+        if (res.requiresEmailConfirmation || !res.account) {
+          state.authIsError = false;
+          state.authNotice = d.auth.confirmEmailNotice;
+        } else {
+          state.account = res.account;
+          state.authModalOpen = false;
+        }
       } else {
         await authRecoverEmail(email);
-        state.authNotice = getDict(state.locale).auth.recoverySent;
+        state.authIsError = false;
+        state.authNotice = d.auth.recoverySent;
       }
     } catch (err) {
-      state.authNotice = String(err);
+      const code = classifyLauncherAuthError(err);
+      state.authIsError = true;
+      state.authNotice = d.auth.errors[code];
+    } finally {
+      state.authBusy = false;
+      render();
     }
-    render();
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {

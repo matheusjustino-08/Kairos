@@ -50,14 +50,29 @@ export interface LauncherDict {
     submitSignIn: string;
     submitSignUp: string;
     submitRecover: string;
+    submitting: string;
     continueGoogle: string;
     guestOffline: string;
+    guestActiveStatus: string;
+    signedOutStatus: string;
     signOut: string;
     guestBadge: string;
     cloudBadge: string;
     close: string;
     googleHint: string;
     recoverySent: string;
+    confirmEmailNotice: string;
+    errors: {
+      invalid_credentials: string;
+      email_not_confirmed: string;
+      email_already_registered: string;
+      google_disabled: string;
+      weak_password: string;
+      rate_limited: string;
+      network_error: string;
+      timeout: string;
+      unknown: string;
+    };
   };
   studio: {
     title: string;
@@ -217,14 +232,29 @@ const EN: LauncherDict = {
     submitSignIn: "SIGN IN",
     submitSignUp: "CREATE ACCOUNT",
     submitRecover: "SEND RECOVERY EMAIL",
+    submitting: "AUTHENTICATING...",
     continueGoogle: "CONTINUE WITH GOOGLE (OAUTH)",
     guestOffline: "GUEST MODE (OFFLINE)",
+    guestActiveStatus: "Guest active",
+    signedOutStatus: "Signed out",
     signOut: "SIGN OUT",
     guestBadge: "OFFLINE GUEST",
     cloudBadge: "SUPABASE",
     close: "CLOSE",
     googleHint: "Set VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to enable Google OAuth.",
     recoverySent: "Recovery email dispatched cleanly.",
+    confirmEmailNotice: "Account created! Confirm your email before signing in.",
+    errors: {
+      invalid_credentials: "Incorrect email or password.",
+      email_not_confirmed: "Check your inbox to confirm your email first.",
+      email_already_registered: "This email is already registered.",
+      google_disabled: "Google sign-in is disabled on this project.",
+      weak_password: "Password must be at least 6 characters.",
+      rate_limited: "Too many attempts. Wait a moment and try again.",
+      network_error: "No connection to server. Check your internet.",
+      timeout: "Authentication timed out. Please try again.",
+      unknown: "Could not authenticate. Check your credentials.",
+    },
   },
   studio: {
     title: "Mod Studio",
@@ -384,14 +414,29 @@ const PT_BR: LauncherDict = {
     submitSignIn: "ENTRAR",
     submitSignUp: "CRIAR CONTA",
     submitRecover: "ENVIAR LINK DE RECUPERACAO",
+    submitting: "AUTENTICANDO...",
     continueGoogle: "CONTINUAR COM GOOGLE (OAUTH)",
     guestOffline: "MODO CONVIDADO (OFFLINE)",
+    guestActiveStatus: "Convidado ativo",
+    signedOutStatus: "Sessao encerrada",
     signOut: "SAIR",
     guestBadge: "CONVIDADO",
     cloudBadge: "SUPABASE",
     close: "FECHAR",
     googleHint: "Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para habilitar Google OAuth.",
     recoverySent: "Instrucoes enviadas para o e-mail.",
+    confirmEmailNotice: "Conta criada! Confirme seu e-mail na caixa de entrada antes de entrar.",
+    errors: {
+      invalid_credentials: "E-mail ou senha incorretos.",
+      email_not_confirmed: "Verifique sua caixa de entrada para confirmar o e-mail.",
+      email_already_registered: "Este e-mail ja esta cadastrado.",
+      google_disabled: "Login com Google desativado neste projeto.",
+      weak_password: "A senha deve ter pelo menos 6 caracteres.",
+      rate_limited: "Muitas tentativas. Aguarde um instante e tente de novo.",
+      network_error: "Sem conexao com o servidor. Verifique sua internet.",
+      timeout: "Tempo esgotado ao autenticar. Tente novamente.",
+      unknown: "Nao foi possivel autenticar. Confira os dados.",
+    },
   },
   studio: {
     title: "Mod Studio",
@@ -551,14 +596,29 @@ const ES: LauncherDict = {
     submitSignIn: "ENTRAR",
     submitSignUp: "CREAR CUENTA",
     submitRecover: "ENVIAR ENLACE DE RECUPERACION",
+    submitting: "AUTENTICANDO...",
     continueGoogle: "CONTINUAR CON GOOGLE (OAUTH)",
     guestOffline: "MODO INVITADO (OFFLINE)",
+    guestActiveStatus: "Invitado activo",
+    signedOutStatus: "Sesion cerrada",
     signOut: "SALIR",
     guestBadge: "INVITADO",
     cloudBadge: "SUPABASE",
     close: "CERRAR",
     googleHint: "Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para habilitar Google OAuth.",
     recoverySent: "Instrucciones enviadas al correo.",
+    confirmEmailNotice: "Cuenta creada! Confirma tu correo antes de iniciar sesion.",
+    errors: {
+      invalid_credentials: "Correo o contrasena incorrectos.",
+      email_not_confirmed: "Revisa tu correo para confirmar la cuenta antes de entrar.",
+      email_already_registered: "Este correo ya esta registrado.",
+      google_disabled: "Inicio con Google deshabilitado en este proyecto.",
+      weak_password: "La contrasena debe tener al menos 6 caracteres.",
+      rate_limited: "Demasiados intentos. Espera un momento e intentalo de nuevo.",
+      network_error: "Sin conexion con el servidor. Verifica tu internet.",
+      timeout: "Tiempo de espera agotado. Intentalo de nuevo.",
+      unknown: "No se pudo autenticar. Verifica tus datos.",
+    },
   },
   studio: {
     title: "Mod Studio",
