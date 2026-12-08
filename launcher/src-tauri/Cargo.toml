@@ -1,6 +1,6 @@
 [package]
 name = "kairos-launcher"
-version = "1.0.0"
+version = "1.0.3"
 edition = "2024"
 description = "Swiss-Brutalist Tauri v2 Launcher, Modpack Manager, and Mod Hub client for KAIROS"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"

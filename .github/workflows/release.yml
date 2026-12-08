@@ -5,16 +5,30 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.3)"
+        required: false
+        default: "v1.0.3"
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
-    name: Package Windows v1.0 Bundle
+    name: Package Windows Release Bundle
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v1.0.3" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $ver = $tag.TrimStart("v")
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -34,7 +48,7 @@ jobs:
         run: cargo test -j 2 --manifest-path launcher/src-tauri/Cargo.toml
       - name: Build portable Windows release archive
         shell: pwsh
-        run: ./tools/package_release.ps1
+        run: ./tools/package_release.ps1 -Tag "${{ steps.meta.outputs.tag }}"
       - name: Build Windows Inno Setup installer (.exe)
         shell: pwsh
         run: |
@@ -46,21 +60,33 @@ jobs:
             choco install innosetup -y
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          & $iscc tools/installer/kairos_setup.iss
+          & $iscc "/DMyAppVersion=${{ steps.meta.outputs.version }}" "/DMyAppTag=${{ steps.meta.outputs.tag }}" tools/installer/kairos_setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kairos-windows-bundle
           path: |
-            dist/kairos-v1.0-windows.zip
-            dist/KAIROS-Setup-v1.0.exe
+            dist/kairos-${{ steps.meta.outputs.tag }}-windows.zip
+            dist/KAIROS-Setup-${{ steps.meta.outputs.tag }}.exe
 
   build-linux:
-    name: Package Linux v1.0 Bundle
+    name: Package Linux Release Bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve release tag and version
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="${{ inputs.tag || 'v1.0.3' }}"
+          fi
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${TAG}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
@@ -84,12 +110,12 @@ jobs:
         run: |
           sed -i 's/\r$//' tools/package_release.sh
           chmod +x tools/package_release.sh
-          bash ./tools/package_release.sh
+          bash ./tools/package_release.sh "${{ steps.meta.outputs.tag }}"
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
           name: kairos-linux-bundle
-          path: dist/kairos-v1.0-linux.tar.gz
+          path: dist/kairos-${{ steps.meta.outputs.tag }}-linux.tar.gz
 
   publish-release:
     name: Generate latest.json & Publish GitHub Release
@@ -107,40 +133,48 @@ jobs:
           path: release-assets/
       - name: Generate SHA256 checksums and updater latest.json
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$VERSION" = "main" ] || [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
-          WIN_SHA="$(sha256sum release-assets/kairos-v1.0-windows.zip | awk '{print $1}')"
-          LIN_SHA="$(sha256sum release-assets/kairos-v1.0-linux.tar.gz | awk '{print $1}')"
-          TAG="v${VERSION}"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="${{ inputs.tag || 'v1.0.3' }}"
+          fi
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${TAG}"
+          fi
+          VERSION="${TAG#v}"
+          WIN_ZIP="kairos-${TAG}-windows.zip"
+          WIN_EXE="KAIROS-Setup-${TAG}.exe"
+          LIN_TAR="kairos-${TAG}-linux.tar.gz"
+          WIN_SHA="$(sha256sum "release-assets/${WIN_ZIP}" | awk '{print $1}')"
+          LIN_SHA="$(sha256sum "release-assets/${LIN_TAR}" | awk '{print $1}')"
           BASE_DL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           cat > release-assets/latest.json <<JSON
           {
             "version": "${VERSION}",
-            "notes": "KAIROS ${TAG} — Portable Windows & Linux release bundles + Mod Hub + Open 3D Arena.",
+            "notes": "KAIROS ${TAG} — Portable Windows & Linux release bundles, Windows Setup installer, Unified Login & Profile, and 3D Arena QA fixes.",
             "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "platforms": {
               "windows-x86_64": {
                 "signature": "${WIN_SHA}",
-                "url": "${BASE_DL}/kairos-v1.0-windows.zip",
+                "url": "${BASE_DL}/${WIN_ZIP}",
                 "sha256": "${WIN_SHA}"
               },
               "linux-x86_64": {
                 "signature": "${LIN_SHA}",
-                "url": "${BASE_DL}/kairos-v1.0-linux.tar.gz",
+                "url": "${BASE_DL}/${LIN_TAR}",
                 "sha256": "${LIN_SHA}"
               }
             }
           }
           JSON
-          (cd release-assets && sha256sum kairos-v1.0-windows.zip KAIROS-Setup-v1.0.exe kairos-v1.0-linux.tar.gz > SHA256SUMS.txt)
+          (cd release-assets && sha256sum "${WIN_ZIP}" "${WIN_EXE}" "${LIN_TAR}" > SHA256SUMS.txt)
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release-assets/kairos-v1.0-windows.zip
-            release-assets/KAIROS-Setup-v1.0.exe
-            release-assets/kairos-v1.0-linux.tar.gz
+            release-assets/kairos-*.zip
+            release-assets/KAIROS-Setup-*.exe
+            release-assets/kairos-*.tar.gz
             release-assets/latest.json
             release-assets/SHA256SUMS.txt
           generate_release_notes: true

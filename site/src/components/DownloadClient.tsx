@@ -83,9 +83,9 @@ export function DownloadClient({
           checked: true,
           tag: typeof data.tag_name === "string" ? data.tag_name : null,
           winZipUrl: findAsset((n) => n.endsWith(".zip") && n.includes("win")),
-          winInstallerUrl: findAsset(
-            (n) => n.endsWith(".exe") && (n.includes("setup") || n.includes("kairos"))
-          ),
+          winInstallerUrl:
+            findAsset((n) => n.endsWith(".msi")) ??
+            findAsset((n) => n.endsWith(".exe") && (n.includes("setup") || n.includes("kairos"))),
           linuxTarUrl: findAsset((n) => n.endsWith(".tar.gz") && n.includes("linux")),
         });
       })

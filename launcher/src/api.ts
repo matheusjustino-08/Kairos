@@ -674,7 +674,7 @@ export async function handleKairosUri(uri: string): Promise<string> {
 export async function checkUpdates(manifestUrl: string): Promise<UpdateStatus> {
   if (!isTauriRuntime()) {
     return {
-      current_version: "1.0.0",
+      current_version: "1.0.3",
       latest_version: null,
       update_available: false,
       notes: "",

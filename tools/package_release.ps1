@@ -1,11 +1,27 @@
 #!/usr/bin/env pwsh
+param(
+    [string]$Tag = ""
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($Tag)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:RELEASE_TAG)) {
+        $Tag = $env:RELEASE_TAG.Trim()
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REF_NAME) -and $env:GITHUB_REF_NAME.StartsWith("v")) {
+        $Tag = $env:GITHUB_REF_NAME.Trim()
+    } else {
+        $Tag = "v1.0.3"
+    }
+}
+if (-not $Tag.StartsWith("v")) {
+    $Tag = "v$Tag"
+}
 
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $Root
 try {
-    Write-Host "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
+    Write-Host "[KAIROS] Building $Tag release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
     cargo build -j 2 --release -p kairos-app -p kairos-signal
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -20,8 +36,8 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $DistRoot = Join-Path $Root "dist"
-    $BundleDir = Join-Path $DistRoot "kairos-v1.0-windows"
-    $ZipPath = Join-Path $DistRoot "kairos-v1.0-windows.zip"
+    $BundleDir = Join-Path $DistRoot "kairos-$Tag-windows"
+    $ZipPath = Join-Path $DistRoot "kairos-$Tag-windows.zip"
 
     if (Test-Path $BundleDir) {
         Remove-Item -Recurse -Force $BundleDir

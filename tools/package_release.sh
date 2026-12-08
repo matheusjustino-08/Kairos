@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+TAG="${1:-${RELEASE_TAG:-${GITHUB_REF_NAME:-v1.0.3}}}"
+if [[ "$TAG" != v* ]]; then
+  TAG="v1.0.3"
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "[KAIROS] Building v1.0 release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
+echo "[KAIROS] Building ${TAG} release binaries (kairos-app, kairos-signal, import-fighter, validate-mod, kairos-launcher)..."
 cargo build -j 2 --release -p kairos-app -p kairos-signal
 cargo build -j 2 --release -p kairos-mod --bin import-fighter --bin validate-mod
 
@@ -14,8 +19,8 @@ fi
 cargo build -j 2 --release --manifest-path "$ROOT/launcher/src-tauri/Cargo.toml"
 
 DIST_ROOT="$ROOT/dist"
-BUNDLE_DIR="$DIST_ROOT/kairos-v1.0-linux"
-TAR_PATH="$DIST_ROOT/kairos-v1.0-linux.tar.gz"
+BUNDLE_DIR="$DIST_ROOT/kairos-${TAG}-linux"
+TAR_PATH="$DIST_ROOT/kairos-${TAG}-linux.tar.gz"
 
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$BUNDLE_DIR/mods"
@@ -51,6 +56,6 @@ for lic in "$ROOT"/LICENSE*; do
 done
 
 rm -f "$TAR_PATH"
-tar -C "$DIST_ROOT" -czf "$TAR_PATH" "kairos-v1.0-linux"
+tar -C "$DIST_ROOT" -czf "$TAR_PATH" "kairos-${TAG}-linux"
 
 echo "[OK] Packaged $TAR_PATH ($(du -h "$TAR_PATH" | cut -f1))"

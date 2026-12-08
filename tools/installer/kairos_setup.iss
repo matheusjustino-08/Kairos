@@ -1,8 +1,13 @@
-; KAIROS v1.0 Windows Installer (Inno Setup 6)
-; Compiles dist\kairos-v1.0-windows\* into dist\KAIROS-Setup-v1.0.exe
+; KAIROS Windows Installer (Inno Setup 6)
+; Compiles dist\kairos-<tag>-windows\* into dist\KAIROS-Setup-<tag>.exe
 
 #define MyAppName "KAIROS 3D Arena"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.3"
+#endif
+#ifndef MyAppTag
+  #define MyAppTag "v1.0.3"
+#endif
 #define MyAppPublisher "Matheus Justino / KAIROS Project"
 #define MyAppURL "https://github.com/matheusjustino-08/Kairos"
 #define MyAppLauncherExe "kairos-launcher.exe"
@@ -21,7 +26,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=..\..\README.md
 OutputDir=..\..\dist
-OutputBaseFilename=KAIROS-Setup-v1.0
+OutputBaseFilename=KAIROS-Setup-{#MyAppTag}
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
@@ -38,7 +43,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\..\dist\kairos-v1.0-windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\kairos-{#MyAppTag}-windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\KAIROS Launcher"; Filename: "{app}\{#MyAppLauncherExe}"
