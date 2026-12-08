@@ -70,6 +70,12 @@ try {
     Get-ChildItem -Path $Root -Filter "LICENSE*" -File -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item $_.FullName (Join-Path $BundleDir $_.Name)
     }
+    foreach ($legalDoc in @("THIRD_PARTY_LICENSES.md", "MODDING_TERMS.md")) {
+        $legalPath = Join-Path $Root $legalDoc
+        if (Test-Path $legalPath) {
+            Copy-Item $legalPath (Join-Path $BundleDir $legalDoc)
+        }
+    }
 
     if (Test-Path $ZipPath) {
         Remove-Item -Force $ZipPath

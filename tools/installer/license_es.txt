@@ -1,0 +1,41 @@
+﻿KAIROS 3D ARENA - ACUERDO DE LICENCIA DE USUARIO FINAL Y SOFTWARE
+
+Copyright (c) 2026 Colaboradores de KAIROS
+Repositorio Oficial: https://github.com/matheusjustino-08/Kairos
+
+IMPORTANTE - LEA DETENIDAMENTE ANTES DE INSTALAR O USAR KAIROS.
+Al hacer clic en Siguiente, Acepto o instalar KAIROS 3D Arena, usted acepta los términos descritos a continuación.
+
+----------------------------------------------------------------------
+1. LICENCIA DEL MOTOR, LAUNCHER Y SERVIDOR (POLYFORM NONCOMMERCIAL 1.0.0)
+----------------------------------------------------------------------
+Salvo que se indique lo contrario en un subdirectorio específico, el ejecutable principal del juego (kairos-app), el launcher de escritorio (kairos-launcher), el servicio de señalización (kairos-signal) y los módulos base se distribuyen bajo la licencia PolyForm Noncommercial License 1.0.0 (LicenseRef-PolyForm-Noncommercial-1.0.0).
+
+Texto oficial completo de la licencia:
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Bajo esta licencia, puede instalar, jugar, copiar, modificar, compilar y alojar servidores propios estrictamente para fines NO COMERCIALES, manteniendo intactos los avisos de derechos de autor y licencia. Cualquier distribución comercial, reventa o explotación de pago requiere autorización comercial por separado.
+
+----------------------------------------------------------------------
+2. SDK DE MODS Y PLANTILLAS INICIALES (MIT / CC0 1.0)
+----------------------------------------------------------------------
+Las plantillas iniciales (mods/template/), los mods de ejemplo (mods/examples/) y las especificaciones de modding (docs/MODDING_SPEC.md) cuentan con doble licencia MIT y Creative Commons CC0 1.0 Universal. Usted conserva el 100% de la propiedad de los luchadores, escenarios, música, arte y reglas originales que cree.
+
+Al enviar paquetes al Mod Hub de KAIROS, las publicaciones deben cumplir con MODDING_TERMS.md (sin malware, exploits ni contenido con derechos de autor sin permiso).
+
+----------------------------------------------------------------------
+3. CONTENIDO BASE Y CRÉDITOS DE TERCEROS
+----------------------------------------------------------------------
+Las definiciones originales de combate y síntesis de audio en mods/base/ se ofrecen para juego y modding no comercial dentro de KAIROS bajo CC BY-NC-SA 4.0. Los modelos 3D, fuentes y pistas de terceros permanecen bajo sus respectivas licencias permisivas detalladas en THIRD_PARTY_LICENSES.md y CREDITS.md dentro de la carpeta de instalación.
+
+----------------------------------------------------------------------
+4. FUNCIONES EN LÍNEA, CUENTAS Y PRIVACIDAD
+----------------------------------------------------------------------
+- KAIROS NO incluye rastreadores publicitarios ni controladores anti-trampas a nivel de kernel.
+- Puede jugar de forma local, contra la CPU o en Modo Invitado sin conexión y sin crear una cuenta.
+- Al crear una cuenta en línea (Correo u OAuth), solo se guardan su apodo, nombre de usuario, historial público de combates, puntuación ELO y modpacks opcionales en la nube.
+
+----------------------------------------------------------------------
+5. EXCLUSIÓN DE GARANTÍAS Y LIMITACIÓN DE RESPONSABILIDAD
+----------------------------------------------------------------------
+EL SOFTWARE SE ENTREGA "TAL CUAL", SIN GARANTÍAS DE NINGÚN TIPO, EXPRESAS O IMPLÍCITAS, INCLUIDAS LAS GARANTÍAS DE COMERCIABILIDAD, IDONEIDAD PARA UN FIN DETERMINADO O NO INFRACCIÓN. EN NINGÚN CASO LOS AUTORES O TITULARES DE LOS DERECHOS DE AUTOR SERÁN RESPONSABLES DE RECLAMACIONES, DAÑOS O RESPONSABILIDADES DERIVADAS DEL USO DE ESTE SOFTWARE.

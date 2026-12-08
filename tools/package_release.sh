@@ -49,7 +49,7 @@ cp "$ROOT/README.md" "$BUNDLE_DIR/README.md"
 cp "$ROOT/README_PLAY.txt" "$BUNDLE_DIR/README_PLAY.txt"
 cp "$ROOT/mods/base/CREDITS.md" "$BUNDLE_DIR/CREDITS.md"
 
-for lic in "$ROOT"/LICENSE*; do
+for lic in "$ROOT"/LICENSE* "$ROOT/THIRD_PARTY_LICENSES.md" "$ROOT/MODDING_TERMS.md"; do
   if [ -f "$lic" ]; then
     cp "$lic" "$BUNDLE_DIR/"
   fi

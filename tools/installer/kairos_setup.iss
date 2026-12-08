@@ -24,7 +24,7 @@ AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\KAIROS
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
-LicenseFile=..\..\README.md
+LicenseFile=license_en.txt
 OutputDir=..\..\dist
 OutputBaseFilename=KAIROS-Setup-{#MyAppTag}
 Compression=lzma2/normal
@@ -35,9 +35,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
-Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "license_en.txt"
+Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"; LicenseFile: "license_pt_BR.txt"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"; LicenseFile: "license_es.txt"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
