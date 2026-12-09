@@ -1216,3 +1216,30 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - A causa raiz do estrondo era 100% reproduzível via slider arrastado continuamente; combinar o fluxo silencioso de sliders na UI com deduplicação de vozes de UI dentro do próprio `VoiceMixer` garante que nenhum widget futuro volte a saturar o barramento de saída.
 - Os arquivos `.wav` estéreo em `mods/base/audio/bgm/` resolvem imediatamente o timbre estridente e o custo de decodificação na carga, mas aumentam um pouco o tamanho do pacote comparado a um codec comprimido; caso o acervo de músicas cresça no futuro, vale codificar loops FLAC/Vorbis masterizados com head-room adequado para manter o peso dos installers enxuto.
+
+---
+
+## 2026-12-09 — Captura Headless 3D em Engine, Press Kit itch.io & Vitrine Real no Site
+
+### 1. O que foi feito
+
+- **Renderização headless offscreen (`crates/kairos-render/src/lib.rs`):**
+  - `WireframeRenderer` agora aceita `surface: Option<wgpu::Surface<'static>>`, ganhou `WireframeRenderer::new_headless(width, height)` e `render_to_rgba8(...)` reutilizando 100% o mesmo pipeline 3D (`arena`, `skin`, `outline`, `line`/VFX, `post_shader` e overlay `egui`) via `encode_frame_into`.
+- **Ferramenta automatizada de captura (`crates/kairos-app/Cargo.toml`, `crates/kairos-app/src/bin/capture_media.rs`):**
+  - Gerou 5 capturas Full HD (`1280x720`) direto da engine em `docs/press_kit/` (`01_combat_octagon_dojo.png`, `02_combat_sky_platform.png`, `03_combat_grand_hall.png`, `04_training_framedata.png`, `05_character_select.png`) e 150 frames reais a 20 fps (`960x540`, passo 3 ticks @ 60 Hz) sem barra de modo espectador.
+- **Press Kit e ativos WebP otimizados (`site/public/media/`, `site/public/og-cover.png`, `docs/press_kit/`):**
+  - Codificados `site/public/media/gameplay-reel.webp` (`3.33 MB`, `960x540` loop contínuo), os 5 `showcase-*.webp` (`38–82 KB`), `docs/press_kit/itch-cover-630x500.png`, `docs/press_kit/itch-banner-1280x400.png` e a nova capa OpenGraph `site/public/og-cover.png`.
+- **Vitrine integrada e trilíngue no site (`site/src/locales/{types.ts, en.ts, pt-BR.ts, es.ts}`, `site/src/components/{KairosLandingClient.tsx, DownloadClient.tsx}`):**
+  - Hero da Home passa a exibir `gameplay-reel.webp` ao vivo; adicionada galeria interativa `#media-gallery` com os 5 prints reais; cards das 3 arenas exibem sua captura real correspondente; `/download` ganhou faixa de prévia visual e o CTA do Discord agora só aparece quando `siteConfig.discordUrl` está configurado.
+
+### 2. Resultados medidos
+
+- **`cargo run -j 2 -p kairos-app --bin capture_media`:** saiu `0` sem warnings, gravando os 5 PNGs em `docs/press_kit/` e 150 frames em `target/media_reel/`.
+- **`cargo test -j 2 --workspace`:** **171 testes passaram** (0 falhas, 0 ignorados, **0 warnings**).
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros TypeScript/Next.js e **`50/50`** rotas estáticas geradas com sucesso.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- Ter um capturador headless determinístico (`capture_media`) rodando dentro do próprio workspace elimina a dependência de gravações manuais desatualizadas: sempre que sair novo shader, arena ou lutador base, um único comando regera todo o press kit.
+- Para criar a página pública do itch.io e o servidor oficial no Discord sem expor credenciais e sem depender de MCP terceiro inexistente no Marketplace, o caminho mais seguro segue sendo usar a sessão do navegador com login/2FA feitos diretamente pelo autor e preenchimento automatizado assistido pelo agente.
