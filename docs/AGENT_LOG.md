@@ -1309,3 +1309,25 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Com `PRODUCT_OVERVIEW.md` atualizado, o repositório documenta fielmente todas as 5 peças em operação (`site`, `launcher`, `kairos-app`, `kairos-signal` e `bot`) e mantém alinhamento exato com o estado em `main`.
+
+---
+
+## 2026-12-09 — Provisionamento Ao Vivo do Servidor Oficial no Discord (`KAIROS Official`)
+
+### 1. O que foi feito
+
+- Configurado `bot/.env` local (ignorado pelo Git via `.gitignore`) e executado `npm --prefix bot run setup-server -- --sync-site` no servidor `"KAIROS Official"`.
+- Criados automaticamente **16 cargos**, **5 categorias**, **18 canais de texto** e **4 canais de voz**, aplicado o ícone oficial (`icon-512.png`), fixados os embeds trilíngues em `#welcome`, `#rules`, `#downloads` e os **3 painéis interativos de botões** em `#roles`.
+- Registrados os **11 slash commands** trilíngues (`en`/`pt-BR`/`es`) no servidor e atualizado `site/site.config.json` (`discordUrl: "https://discord.gg/HaEkAVCJAa"`).
+- Iniciado o processo vivo do bot (`KAIROS Bot#5423`) respondendo a comandos e interações de botões.
+
+### 2. Resultados medidos
+
+- **`npm --prefix bot run setup-server -- --sync-site`:** concluído com exit `0` e convite permanente `https://discord.gg/HaEkAVCJAa`.
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`50/50`** páginas estáticas geradas com o link oficial do Discord ativo.
+- **`git check-ignore -v bot/.env`:** confirmado ignorado no `.gitignore`.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- O provisionamento automático entregou o servidor completo, estruturado em 3 idiomas e conectado ao site oficial sem retrabalho manual; o único ponto de higiene operacional restante é rotacionar o token do bot no Developer Portal quando movê-lo para hospedagem fixa 24/7, pois a credencial transitou na sessão do chat.
