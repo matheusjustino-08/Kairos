@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { resolveLocale, t, type BotLocale } from "./i18n.js";
 
 export const BRAND_VERMILION = 0xff4f17;
 export const BRAND_GREEN = 0x18d26e;
@@ -10,6 +11,8 @@ export interface BotConfig {
   token: string;
   clientId: string;
   guildId: string;
+  defaultLocale: BotLocale;
+  enableReleaseWatcher: boolean;
   signalUrl: string;
   siteUrl: string;
   githubRepo: string;
@@ -17,6 +20,7 @@ export interface BotConfig {
 }
 
 export function loadConfig(): BotConfig {
+  const defaultLocale = resolveLocale(process.env.KAIROS_DEFAULT_LOCALE);
   const token = (process.env.DISCORD_TOKEN ?? "").trim();
   const clientId = (process.env.DISCORD_CLIENT_ID ?? "").trim();
   const guildId = (process.env.DISCORD_GUILD_ID ?? "").trim();
@@ -28,7 +32,7 @@ export function loadConfig(): BotConfig {
 
   if (missing.length > 0) {
     throw new Error(
-      `Variaveis obrigatorias ausentes em bot/.env: ${missing.join(", ")}. Copie bot/.env.example para bot/.env e preencha os IDs do Discord Developer Portal.`
+      t(defaultLocale, "errors.missing_env", { vars: missing.join(", ") })
     );
   }
 
@@ -36,6 +40,8 @@ export function loadConfig(): BotConfig {
     token,
     clientId,
     guildId,
+    defaultLocale,
+    enableReleaseWatcher: (process.env.ENABLE_RELEASE_WATCHER ?? "true").toLowerCase() !== "false",
     signalUrl: (process.env.KAIROS_SIGNAL_URL ?? "https://kairos-signal.onrender.com").replace(/\/+$/, ""),
     siteUrl: (process.env.KAIROS_SITE_URL ?? "https://matheusjustino-08.github.io/Kairos").replace(/\/+$/, ""),
     githubRepo: (process.env.KAIROS_GITHUB_REPO ?? "matheusjustino-08/Kairos").trim(),

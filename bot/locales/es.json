@@ -1,0 +1,206 @@
+{
+  "errors": {
+    "missing_env": "Faltan variables obligatorias en bot/.env: {vars}. Copia bot/.env.example a bot/.env y complétalo con tu aplicación del Discord Developer Portal.",
+    "unknown_command": "Comando desconocido.",
+    "command_failed": "Ocurrió un error al ejecutar este comando.",
+    "guild_only": "Este comando solo puede usarse dentro de un servidor.",
+    "member_missing": "No se pudo obtener tu perfil de miembro.",
+    "role_not_found": "El rol `{role}` aún no existe. Pídele a un administrador que ejecute `/setup-server`.",
+    "role_hierarchy": "No puedo modificar `{role}` porque está por encima o al mismo nivel que mi rol más alto."
+  },
+  "presence": {
+    "activity": "KAIROS 3D Arena | /download"
+  },
+  "commands": {
+    "status": {
+      "description": "Estado en vivo del matchmaking KAIROS, latencia, salas abiertas y ranking",
+      "title": "KAIROS Matchmaking — Estado en Vivo",
+      "field_signal": "Servidor Signaling",
+      "signal_online": "EN LÍNEA ({ms}ms)",
+      "signal_offline": "INICIANDO / OFFLINE",
+      "field_lobbies": "Salas Públicas",
+      "field_ranked": "Jugadores Clasificados",
+      "btn_website": "Sitio Oficial",
+      "btn_insights": "Insights en Vivo"
+    },
+    "lobbies": {
+      "description": "Lista las salas públicas abiertas ahora mismo en KAIROS",
+      "title": "KAIROS — Salas Públicas Abiertas",
+      "empty": "No hay salas públicas listadas en este momento. Crea una desde **En Línea -> Crear Sala** o publica `/lfg`!",
+      "room_line": "• `[{code}]` **{name}** — {players}/{max} jugadores · `{region}` · hash `{hash}`"
+    },
+    "lfg": {
+      "description": "Publica una tarjeta interactiva para buscar rival con botón de Listo",
+      "opt_region": "Región preferida de conexión",
+      "opt_mode": "Modo de combate",
+      "opt_code": "Código opcional de la sala (6 caracteres)",
+      "opt_note": "Nota opcional (luchador, nivel o FT3/FT5)",
+      "title": "Buscando Rival — {mode}",
+      "body": "**Anfitrión:** <@{userId}>\n**Región:** `{region}`\n**Modo:** `{mode}`\n**Código de Sala:** `{code}`\n**Nota:** {note}",
+      "code_open": "Abierta / Coordinar aquí",
+      "note_default": "¡Listo para jugar sets!",
+      "challengers_field": "Retadores Listos ({count})",
+      "challengers_none": "Nadie aún — ¡haz clic en **Unirse / Listo** abajo!",
+      "btn_join": "Unirse / Listo",
+      "reply_sent": "¡Tarjeta de búsqueda de combate publicada!",
+      "join_added": "Marcaste **Listo** contra <@{hostId}>! Entra a `{code}` o coordina por aquí.",
+      "join_removed": "Quitaste tu marca de Listo de la tarjeta de <@{hostId}>."
+    },
+    "ranking": {
+      "description": "Muestra el Top 10 competitivo (ELO) en vivo de KAIROS",
+      "title": "KAIROS — Top 10 Clasificación ELO",
+      "empty": "Aún no hay combates clasificados registrados esta temporada.",
+      "row": "**#{rank}** `{elo} ELO` — **{name}** · {wins}V / {losses}D ({winrate}%)"
+    },
+    "fighter": {
+      "description": "Muestra arquetipo, estadísticas, movimientos clave y plan de juego",
+      "opt_name": "Elige un luchador base",
+      "stats_field": "Estadísticas de Combate (1–5)",
+      "stats_format": "Velocidad: `{speed}`\nAlcance: `{range}`\nDaño: `{damage}`\nDefensa: `{defense}`",
+      "moves_field": "Movimientos Clave",
+      "gameplan_field": "Plan de Juego en Arena"
+    },
+    "arena": {
+      "description": "Inspecciona diseño, presión de borde y tácticas de cada arena base",
+      "opt_name": "Elige una arena",
+      "tag_field": "Perfil de Arena",
+      "tactics_field": "Enfoque Táctico"
+    },
+    "download": {
+      "description": "Enlaces directos de la última versión de KAIROS (Windows y Linux)",
+      "title": "Descargar KAIROS {tag}",
+      "body": "**Última Versión:** `{tag}`\n\n• **Instalador Windows (.exe):** Recomendado con Launcher y auto-update\n• **Windows Portátil (.zip):** Extraer y jugar\n• **Linux Portátil (.tar.gz):** Binario nativo x64 + mods/base\n\nElige una descarga directa abajo:",
+      "btn_win_exe": "Instalador Windows (.exe)",
+      "btn_win_zip": "Windows Portátil (.zip)",
+      "btn_linux": "Linux (.tar.gz)",
+      "btn_site": "Página de Descarga",
+      "btn_itch": "Página itch.io"
+    },
+    "mods": {
+      "description": "Guía de Mod Studio (.kpack) y descargas de plantillas oficiales",
+      "title": "KAIROS Visual Mod Studio (.kpack)",
+      "body": "Crea luchadores 3D, arenas, efectos VFX/SFX y bandas sonoras personalizadas dentro del Launcher:\n\n• **Mod Hub y Docs:** {siteUrl}/mods/\n• **Paquetes Iniciales:** Descarga cualquier `.kpack` abajo y ábrelo en Mod Studio.\n\n¡Comparte tus creaciones en nuestro canal de Mod Showcase!",
+      "btn_hub": "Abrir Mod Hub",
+      "btn_template_fighter": "Plantilla Luchador (.kpack)",
+      "btn_soundtrack": "Ejemplo Música (.kpack)",
+      "btn_vfx": "Preset VFX & SFX (.kpack)"
+    },
+    "verify_mod": {
+      "description": "Reglas de mods Lógicos vs Cosméticos y validación determinista BLAKE3",
+      "title": "Reglas de Mods KAIROS — Integridad Lógica vs Cosmética",
+      "body": "KAIROS protege el juego en línea separando los mods en dos capas:\n\n**1. Mods Cosméticos (Seguros en Online Público):**\n• Música (`soundtrack.toml`, `.wav`/`.ogg`), SFX (`sfx.toml`), colores/VFX (`vfx.toml`, `visuals.toml`) e idiomas.\n• Excluidos del hash lógico `logic_blake3` — úsalos libremente en Partida Rápida y Ranked.\n\n**2. Mods Lógicos (Handshake Exacto):**\n• Frame data, estadísticas, reglas (`rules.toml`), geometría de arena o hooks WASM.\n• Ambos jugadores deben usar el mismo hash `logic_blake3` (verificado antes del round 1).\n\n**Validar localmente:**\n`cargo run -p kairos-mod --bin validate-mod -- mods/tu_pack --json`"
+    },
+    "roles_panel": {
+      "description": "Admin: publica paneles interactivos de Idioma, Main Fighter y Alertas",
+      "posted": "¡Paneles interactivos de roles publicados en este canal!"
+    },
+    "setup_server": {
+      "description": "Admin: crea categorías, canales, roles, mensajes fijados e invitación permanente",
+      "title": "KAIROS — Configuración del Servidor Completa"
+    }
+  },
+  "fighters": {
+    "kuro": {
+      "name": "KURO",
+      "title": "El Centinela Cinético",
+      "archetype": "Todo Terreno / Equilibrado",
+      "bio": "Táctico disciplinado que combina ráfagas cinéticas de largo alcance, guardia sólida y cancelaciones limpias.",
+      "moves": "Kinetic Slash · Crescent Wave · Sentinel Parry · Cross Breaker",
+      "gameplan": "Controla media distancia con Kinetic Slash y Crescent Wave, provoca errores y castiga con Perfect Parry."
+    },
+    "kaze": {
+      "name": "KAZE",
+      "title": "El Vendaval Carmesí",
+      "archetype": "Rushdown Veloz",
+      "bio": "Especialista agresivo de corto alcance con golpes de 5 cuadros, dashes encadenados y launchers aéreos.",
+      "moves": "Gale Blitz · Crimson Step · Rising Fang · Tempest Finisher",
+      "gameplan": "Acorta distancia con Homing Dash, presiona con golpes de 5f y extiende combos usando Kairos Cancel."
+    },
+    "tetsuo": {
+      "name": "TETSUO",
+      "title": "El Bastión de Hierro",
+      "archetype": "Coloso / Grappler",
+      "bio": "Mole blindada que intercambia velocidad por golpes destructores de guardia y presas imparables.",
+      "moves": "Iron Cleave · Bastion Charge · Tectonic Throw · Overdrive Slam",
+      "gameplan": "Atraviesa ataques con armadura, rompe la Postura rival y castiga bloqueos pasivos con Tectonic Throw."
+    },
+    "vex": {
+      "name": "VEX",
+      "title": "La Artífice Arcana",
+      "archetype": "Zoner Técnico",
+      "bio": "Estratega espacial que controla la arena con proyectiles 3D dobles, trampas y evasión lateral.",
+      "moves": "Arcane Bolt · Twin Prism · Void Shift · Singularity Burst",
+      "gameplan": "Bloquea líneas 3D con Twin Prism, evade cargas frontales con Void Shift y castiga a distancia."
+    }
+  },
+  "arenas": {
+    "octagon_dojo": {
+      "name": "Octagon Dojo (Estándar)",
+      "tag": "EQUILIBRADA · ESTÁNDAR DE TORNEO",
+      "desc": "Octógono clásico ajustado para espaciado limpio, lecturas justas y movilidad 360° balanceada.",
+      "tactics": "Mejor arena neutral de referencia — espacio justo para esquivar proyectiles sin perder presión de borde."
+    },
+    "sky_platform": {
+      "name": "Sky Platform (Compacta)",
+      "tag": "ALTA PRESIÓN · CHOQUES RÁPIDOS",
+      "desc": "Anillo elevado compacto diseñado para intercambios constantes, rupturas de guardia y presión de borde.",
+      "tactics": "Cuida tu espalda al borde: los rebotes de muro ocurren rápido y premian a rushdown y grapplers."
+    },
+    "grand_hall": {
+      "name": "Grand Hall (Amplia)",
+      "tag": "LARGO ALCANCE · CONTROL ESPACIAL",
+      "desc": "Salón amplio competitivo pensado para proyectiles, dashes aéreos y control paciente del espacio.",
+      "tactics": "Administra tu stamina de Homing Dash; los zoners brillan hasta que logras cerrar la distancia."
+    }
+  },
+  "roles": {
+    "panel_lang_title": "Elige Tu Idioma · Language",
+    "panel_lang_desc": "Haz clic abajo para destacar tus canales de idioma y recibir respuestas localizadas:",
+    "panel_main_title": "Elige Tu Luchador Principal",
+    "panel_main_desc": "Muestra a quién juegas en la arena (vuelve a hacer clic para quitar):",
+    "panel_alerts_title": "Notificaciones Opcionales",
+    "panel_alerts_desc": "Elige qué alertas recibir — cero spam innecesario:",
+    "btn_lang_en": "English",
+    "btn_lang_pt": "Português (BR)",
+    "btn_lang_es": "Español",
+    "btn_main_kuro": "Kuro Main",
+    "btn_main_kaze": "Kaze Main",
+    "btn_main_tetsuo": "Tetsuo Main",
+    "btn_main_vex": "Vex Main",
+    "btn_alert_lfg": "Matchmaking Ping",
+    "btn_alert_tourney": "Tournament Alerts",
+    "btn_alert_mods": "Mod Releases",
+    "btn_alert_patches": "Devlog & Patches",
+    "toggled_added": "Rol **{role}** añadido a tu perfil.",
+    "toggled_removed": "Rol **{role}** eliminado de tu perfil."
+  },
+  "welcome": {
+    "dm_title": "¡Nuevo Retador en la Arena!",
+    "dm_body": "¡Bienvenido(a), <@{userId}>!\n\n🇪🇸 **ES:** Elige tu idioma y luchador en <#{rolesId}>, descarga el juego en <#{downloadsId}> o `/download` y usa `/lfg` para buscar combates!\n🇺🇸 **EN:** Pick your language & fighter in <#{rolesId}>, grab the game in <#{downloadsId}> or `/download`, and run `/lfg`!\n🇧🇷 **PT-BR:** Escolha seu idioma e lutador em <#{rolesId}>, baixe em <#{downloadsId}> ou `/download` e use `/lfg`!"
+  },
+  "blueprint": {
+    "icon_applied": "Ícono oficial del servidor aplicado (icon-512.png).",
+    "icon_warn": "Aviso: no se pudo actualizar el ícono del servidor (permisos o rate limit).",
+    "roles_summary": "Roles verificados ({total} configurados, {created} creados).",
+    "channels_summary": "Estructura sincronizada: {cats} categorías nuevas, {texts} canales de texto nuevos, {voices} canales de voz nuevos.",
+    "welcome_pinned": "Mensaje trilingüe de bienvenida publicado y fijado en #welcome.",
+    "rules_pinned": "Reglas trilingües publicadas y fijadas en #rules.",
+    "roles_pinned": "Paneles interactivos de roles publicados en #roles.",
+    "downloads_pinned": "Enlaces de descarga publicados y fijados en #downloads.",
+    "invite_ok": "Invitación permanente: {url}",
+    "invite_warn": "Aviso: no se pudo crear invitación permanente (revisa Create Instant Invite).",
+    "site_synced": "site/site.config.json actualizado con discordUrl permanente.",
+    "welcome_title": "KAIROS — Comunidad Oficial Trilingüe (EN · PT-BR · ES)",
+    "welcome_body": "🇪🇸 **Español:** ¡Bienvenido a **KAIROS**! Elige tus roles en <#{rolesId}>, descarga el juego en <#{downloadsId}> (`/download`), usa `/lfg` para buscar combates o crea mods `.kpack` en Mod Studio.\n\n🇺🇸 **English:** Welcome to the open 3D arena fighter **KAIROS**! Grab your roles in <#{rolesId}>, download the Launcher in <#{downloadsId}> (`/download`), run `/lfg` in Matchmaking, or build fighters & music in the Visual Mod Studio.\n\n🇧🇷 **Português:** Bem-vindo ao **KAIROS**! Pegue seus cargos em <#{rolesId}>, baixe o jogo em <#{downloadsId}> (`/download`), use `/lfg` para combinar lutas ou crie mods `.kpack` no Mod Studio.\n\n🌐 **Sitio:** {siteUrl} · **GitHub:** https://github.com/{repo}",
+    "welcome_footer": "Consejo: ¡todos los comandos del bot responden automáticamente en tu idioma de Discord (EN / PT-BR / ES)!",
+    "rules_title": "Reglas de la Arena y Juego Limpio (EN · PT-BR · ES)",
+    "rules_body": "🇪🇸 **Respeto y Juego Limpio:** Cero acoso, toxicidad, desync intencional o trampa en el ranking. Da créditos en tus remixes de mods `.kpack`.\n\n🇺🇸 **Respect & Fair Play:** Zero harassment, hate speech, intentional desyncs, or ranked manipulation. Credit authors on mod remixes.\n\n🇧🇷 **Respeito & Fair Play:** Zero assédio, preconceito, exploração de desync ou fraude no ranking. Dê os créditos em remixes de mods `.kpack`.",
+    "downloads_title": "KAIROS {tag} — Descargas Oficiales",
+    "downloads_body": "**Versión Actual:** `{tag}`\n\n• **Windows Installer (.exe):** {winExe}\n• **Windows Portátil (.zip):** {winZip}\n• **Linux Portátil (.tar.gz):** {linuxTar}\n\n• **Sitio y Guía:** {siteUrl}/download/\n• **GitHub Releases:** {htmlUrl}",
+    "downloads_itch_line": "• **Página itch.io:** {itchUrl}"
+  },
+  "watcher": {
+    "title": "Nueva Versión de KAIROS Disponible — {tag}",
+    "body": "¡Una nueva build (`{tag}`) se acaba de publicar en GitHub Releases!\n\nUsa `/download` cuando quieras o descarga abajo:"
+  }
+}

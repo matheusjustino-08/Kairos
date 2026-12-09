@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
+    "test": "tsx --test src/i18n.test.ts",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "setup-server": "tsx src/setup-server.ts",
