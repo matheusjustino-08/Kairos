@@ -1331,3 +1331,25 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - O provisionamento automático entregou o servidor completo, estruturado em 3 idiomas e conectado ao site oficial sem retrabalho manual; o único ponto de higiene operacional restante é rotacionar o token do bot no Developer Portal quando movê-lo para hospedagem fixa 24/7, pois a credencial transitou na sessão do chat.
+
+---
+
+## 2026-12-09 — Branding Oficial do Bot (`brand-bot`) & Integração da URL do itch.io
+
+### 1. O que foi feito
+
+- Criado `bot/src/brand-bot.ts` (e script `npm run brand-bot`), atualizado `bot/src/setup-server.ts` para usar `Events.ClientReady` e integrado em `server-blueprint.ts` `colors: { primaryColor }` eliminando warnings de deprecação do Discord.js.
+- Aplicados ao vivo via Discord REST API o avatar oficial (`site/public/icon-512.png`), o banner 3D (`docs/press_kit/itch-banner-1280x400.png`), a biografia + tags da aplicação e garantida a atribuição do cargo `Founder` ao dono do servidor (`mikabelos`).
+- Conectada a URL ao vivo do itch.io (`https://matheusjustino.itch.io/kairos-arena`) em `site/site.config.json` (`itchUrl`) e no `bot/.env` local (ignorado pelo Git), reiniciando o processo vivo do bot.
+
+### 2. Resultados medidos
+
+- **`npm --prefix bot run test` / `typecheck` / `build`:** `3/3` testes i18n, `0` erros TypeScript, compilação limpa.
+- **`npm --prefix bot run brand-bot`:** avatar, banner 3D, descrição da aplicação e cargo `Founder` aplicados ao vivo (`exit 0`).
+- **`npm --prefix site run typecheck` + `NEXT_PUBLIC_BASE_PATH="/Kairos" npm --prefix site run build`:** `0` erros e **`50/50`** rotas estáticas geradas com `itchUrl` e `discordUrl` ativos.
+- **`git check-ignore -v bot/.env` e `git diff -- crates/kairos-sim crates/kairos-math`:** `.env` protegido e crates de simulação inalterados.
+
+### 3. Opinião técnica honesta
+
+- O Discord bloqueia via API que um bot edite a cor da própria role gerenciada (`KAIROS Bot`), portanto deixamos essa etapa isolada sem quebrar a atribuição de `Founder` ao proprietário; caso queira vermilion `#FF4F17` nessa tag visual também, basta ajustar 1 clique em *Configurações do Servidor -> Cargos*.
+- No itch.io, como o código HTML foi colado fora do toggle `<>`, basta abrir *Edit game*, clicar em `<>` antes de colar `ITCH_IO_DESCRIPTION.html` e aplicar as 4 cores no *Edit theme* para deixar a vitrine 100% alinhada ao site.
