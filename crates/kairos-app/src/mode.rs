@@ -1194,8 +1194,14 @@ impl SessionCoordinator {
                 UiScreenAction::SaveSettings => {
                     batch.save_settings = true;
                 }
+                UiScreenAction::SaveSettingsSilent => {
+                    batch.save_settings_silent = true;
+                }
                 UiScreenAction::SaveControls => {
                     batch.save_controls = true;
+                }
+                UiScreenAction::SaveControlsSilent => {
+                    batch.save_controls_silent = true;
                 }
                 UiScreenAction::TestRumble => {
                     batch.test_rumble = true;
@@ -1260,7 +1266,9 @@ pub struct UiActionBatch {
     pub outcome: ShortcutOutcome,
     pub title_dirty: bool,
     pub save_settings: bool,
+    pub save_settings_silent: bool,
     pub save_controls: bool,
+    pub save_controls_silent: bool,
     pub test_rumble: bool,
     pub match_started: bool,
     pub audio_reload: bool,

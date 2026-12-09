@@ -716,6 +716,10 @@ impl KairosApp {
                 .settings
                 .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
             played_confirm = true;
+        } else if batch.save_settings_silent {
+            let _ = self
+                .settings
+                .save_to_path(std::path::Path::new(DEFAULT_SETTINGS_PATH));
         }
         if let Some(best) = batch.survival_best_streak
             && best > self.settings.survival_best_streak
@@ -730,6 +734,10 @@ impl KairosApp {
                 .controls
                 .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
             played_confirm = true;
+        } else if batch.save_controls_silent {
+            let _ = self
+                .controls
+                .save_to_path(std::path::Path::new(DEFAULT_CONTROLS_PATH));
         }
         if batch.test_rumble {
             self.input.test_rumble(0);

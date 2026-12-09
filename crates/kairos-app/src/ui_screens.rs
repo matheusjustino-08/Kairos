@@ -105,7 +105,9 @@ pub enum UiScreenAction {
     LeaveOnlineRoom,
     OpenTrainingOptions,
     SaveSettings,
+    SaveSettingsSilent,
     SaveControls,
+    SaveControlsSilent,
     TestRumble,
     CycleLocale,
     ExitApp,
@@ -4085,7 +4087,9 @@ impl UiFlowState {
         let screen = ctx.content_rect();
         let accent = P1_DEFAULT_ACCENT;
         let mut settings_dirty = false;
+        let mut settings_slider_dirty = false;
         let mut controls_dirty = false;
+        let mut controls_slider_dirty = false;
         let mut close_settings = false;
 
         fullscreen_overlay_area("kairos_settings_screen", egui::Order::Foreground).show(ctx, |ui| {
@@ -4309,8 +4313,11 @@ impl UiFlowState {
                         row_cursor = 0;
                     }
                     if let Some(v) = u {
-                        settings.audio.master_volume = (v * 100.0).round() as u8;
-                        settings_dirty = true;
+                        let next_val = (v * 100.0).round() as u8;
+                        if next_val != settings.audio.master_volume {
+                            settings.audio.master_volume = next_val;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (u, h) = draw_slider_row(
@@ -4327,8 +4334,11 @@ impl UiFlowState {
                         row_cursor = 1;
                     }
                     if let Some(v) = u {
-                        settings.audio.sfx_volume = (v * 100.0).round() as u8;
-                        settings_dirty = true;
+                        let next_val = (v * 100.0).round() as u8;
+                        if next_val != settings.audio.sfx_volume {
+                            settings.audio.sfx_volume = next_val;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (u, h) = draw_slider_row(
@@ -4345,8 +4355,11 @@ impl UiFlowState {
                         row_cursor = 2;
                     }
                     if let Some(v) = u {
-                        settings.audio.bgm_volume = (v * 100.0).round() as u8;
-                        settings_dirty = true;
+                        let next_val = (v * 100.0).round() as u8;
+                        if next_val != settings.audio.bgm_volume {
+                            settings.audio.bgm_volume = next_val;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (u, h) = draw_slider_row(
@@ -4363,8 +4376,11 @@ impl UiFlowState {
                         row_cursor = 3;
                     }
                     if let Some(v) = u {
-                        settings.audio.ui_volume = (v * 100.0).round() as u8;
-                        settings_dirty = true;
+                        let next_val = (v * 100.0).round() as u8;
+                        if next_val != settings.audio.ui_volume {
+                            settings.audio.ui_volume = next_val;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (t, h) = draw_toggle_row(
@@ -4421,8 +4437,11 @@ impl UiFlowState {
                         row_cursor = 1;
                     }
                     if let Some(v) = u {
-                        settings.hud.hud_scale = 0.80 + v * 0.45;
-                        settings_dirty = true;
+                        let next_scale = 0.80 + v * 0.45;
+                        if (next_scale - settings.hud.hud_scale).abs() >= 0.005 {
+                            settings.hud.hud_scale = next_scale;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (t, h) = draw_toggle_row(
@@ -4458,8 +4477,11 @@ impl UiFlowState {
                         row_cursor = 3;
                     }
                     if let Some(v) = u {
-                        settings.hud.camera_shake_intensity = (v * 100.0).round() as u8;
-                        settings_dirty = true;
+                        let next_shake = (v * 100.0).round() as u8;
+                        if next_shake != settings.hud.camera_shake_intensity {
+                            settings.hud.camera_shake_intensity = next_shake;
+                            settings_slider_dirty = true;
+                        }
                     }
 
                     let (t, h) = draw_toggle_row(
@@ -4499,8 +4521,11 @@ impl UiFlowState {
                         row_cursor = 0;
                     }
                     if let Some(v) = u {
-                        controls.mouse_sensitivity = 0.1 + v * 2.9;
-                        controls_dirty = true;
+                        let next_sens = 0.1 + v * 2.9;
+                        if (next_sens - controls.mouse_sensitivity).abs() >= 0.005 {
+                            controls.mouse_sensitivity = next_sens;
+                            controls_slider_dirty = true;
+                        }
                     }
 
                     let dz_norm = ((controls.gamepad_deadzone - 0.05) / 0.30).clamp(0.0, 1.0);
@@ -4521,8 +4546,11 @@ impl UiFlowState {
                         row_cursor = 0;
                     }
                     if let Some(v) = dzu {
-                        controls.gamepad_deadzone = (0.05 + v * 0.30).clamp(0.05, 0.35);
-                        controls_dirty = true;
+                        let next_dz = (0.05 + v * 0.30).clamp(0.05, 0.35);
+                        if (next_dz - controls.gamepad_deadzone).abs() >= 0.005 {
+                            controls.gamepad_deadzone = next_dz;
+                            controls_slider_dirty = true;
+                        }
                     }
 
                     let (t, h) = draw_toggle_row(
@@ -4776,9 +4804,13 @@ impl UiFlowState {
 
         if settings_dirty {
             self.pending_actions.push(UiScreenAction::SaveSettings);
+        } else if settings_slider_dirty {
+            self.pending_actions.push(UiScreenAction::SaveSettingsSilent);
         }
         if controls_dirty {
             self.pending_actions.push(UiScreenAction::SaveControls);
+        } else if controls_slider_dirty {
+            self.pending_actions.push(UiScreenAction::SaveControlsSilent);
         }
         if close_settings {
             if return_to_match {

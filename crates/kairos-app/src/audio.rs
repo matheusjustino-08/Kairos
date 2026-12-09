@@ -18,10 +18,13 @@ use crate::sfx_synth::{
 
 pub const SYNTH_SAMPLE_RATE: u32 = SFX_SAMPLE_RATE;
 const MAX_ACTIVE_VOICES: usize = 20;
+const MAX_SAME_SFX_ACTIVE: usize = 2;
 const MAX_DECODED_SAMPLES: usize = (SYNTH_SAMPLE_RATE as usize) * 600;
 const BGM_CROSSFADE_SECS: f32 = 0.45;
 const BGM_DUCK_FACTOR: f32 = 0.75;
 const BGM_DUCK_HOLD_SECS: f32 = 0.18;
+/// -4.5 dB headroom-friendly ceiling for background music so combat/UI SFX breathe cleanly.
+const BGM_TARGET_PEAK_LINEAR: f32 = 0.595_662;
 
 /// Layered physical/modal combat and UI SFX catalog.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -166,6 +169,13 @@ struct AudioClip {
     sample_rate: u32,
 }
 
+#[derive(Clone)]
+struct StereoClip {
+    left: Arc<[f32]>,
+    right: Arc<[f32]>,
+    sample_rate: u32,
+}
+
 struct SfxBank {
     clips: [AudioClip; 16],
     gains: [f32; 16],
@@ -281,6 +291,7 @@ impl AudioRng {
 }
 
 struct ActiveVoice {
+    id: Option<SfxId>,
     samples: Arc<[f32]>,
     cursor: f64,
     step: f64,
@@ -288,7 +299,8 @@ struct ActiveVoice {
 }
 
 struct BgmLayer {
-    samples: Arc<[f32]>,
+    left: Arc<[f32]>,
+    right: Arc<[f32]>,
     sample_rate: u32,
     cursor: f64,
     step: f64,
@@ -296,7 +308,7 @@ struct BgmLayer {
     fading_out: bool,
 }
 
-/// Lock-guarded polyphonic resampler + looping BGM mixer + ducking + soft limiter.
+/// Lock-guarded polyphonic resampler + looping stereo BGM mixer + ducking + soft limiter.
 pub struct VoiceMixer {
     voices: Vec<ActiveVoice>,
     bgm_active: Option<BgmLayer>,
@@ -324,6 +336,19 @@ impl Default for VoiceMixer {
             out_sample_rate: SYNTH_SAMPLE_RATE,
             rng: AudioRng(0xCAFE_4B41_4952_0123),
         }
+    }
+}
+
+#[inline]
+fn soft_limit_sample(x: f32) -> f32 {
+    if !x.is_finite() || x.abs() < 1e-6 {
+        return 0.0;
+    }
+    let a = x.abs();
+    if a <= 0.78 {
+        x
+    } else {
+        x.signum() * (0.78 + 0.20 * ((a - 0.78) / 0.20).tanh()).min(0.98)
     }
 }
 
@@ -363,6 +388,22 @@ impl VoiceMixer {
         if samples.is_empty() || gain <= 0.0001 {
             return (pitch, gain);
         }
+
+        // Prevent UI hover/confirm stacking blast (monophonic per UI SFX cue).
+        if matches!(id, Some(SfxId::UiHover | SfxId::UiConfirm)) {
+            self.voices.retain(|v| v.id != id);
+        } else if let Some(target_id) = id {
+            let mut active_same = self.voices.iter().filter(|v| v.id == Some(target_id)).count();
+            while active_same >= MAX_SAME_SFX_ACTIVE {
+                if let Some(pos) = self.voices.iter().position(|v| v.id == Some(target_id)) {
+                    self.voices.remove(pos);
+                    active_same -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+
         if self.voices.len() >= MAX_ACTIVE_VOICES {
             self.voices.remove(0);
         }
@@ -381,6 +422,7 @@ impl VoiceMixer {
             * (final_pitch as f64);
 
         self.voices.push(ActiveVoice {
+            id,
             samples,
             cursor: 0.0,
             step,
@@ -397,7 +439,7 @@ impl VoiceMixer {
         };
     }
 
-    pub fn switch_bgm(&mut self, key: &str, clip: Option<(Arc<[f32]>, u32)>) {
+    pub fn switch_bgm(&mut self, key: &str, clip: Option<(Arc<[f32]>, Arc<[f32]>, u32)>) {
         if self.bgm_current_key.as_deref() == Some(key) {
             return;
         }
@@ -406,11 +448,13 @@ impl VoiceMixer {
             old.fading_out = true;
             self.bgm_fading = Some(old);
         }
-        if let Some((buf, buf_sr)) = clip.filter(|(b, _)| !b.is_empty()) {
+        if let Some((left, right, buf_sr)) = clip.filter(|(l, r, _)| !l.is_empty() && !r.is_empty())
+        {
             let sr = buf_sr.max(8_000);
             let step = (sr as f64) / (self.out_sample_rate.max(8_000) as f64);
             self.bgm_active = Some(BgmLayer {
-                samples: buf,
+                left,
+                right,
                 sample_rate: sr,
                 cursor: 0.0,
                 step,
@@ -428,32 +472,36 @@ impl VoiceMixer {
         self.bgm_active.is_some()
     }
 
-    fn step_bgm_layer(layer: &mut BgmLayer, fade_delta: f32) -> (f32, bool) {
-        if layer.samples.is_empty() {
-            return (0.0, true);
+    fn step_bgm_layer(layer: &mut BgmLayer, fade_delta: f32) -> (f32, f32, bool) {
+        let len = layer.left.len().min(layer.right.len());
+        if len == 0 {
+            return (0.0, 0.0, true);
         }
         if layer.fading_out {
             layer.env = (layer.env - fade_delta).max(0.0);
         } else {
             layer.env = (layer.env + fade_delta).min(1.0);
         }
-        let len = layer.samples.len();
         let idx = (layer.cursor as usize) % len;
         let next_idx = (idx + 1) % len;
         let frac = (layer.cursor - layer.cursor.floor()) as f32;
-        let s0 = layer.samples[idx];
-        let s1 = layer.samples[next_idx];
-        let sample = (s0 + (s1 - s0) * frac) * layer.env;
+        let l0 = layer.left[idx];
+        let l1 = layer.left[next_idx];
+        let r0 = layer.right[idx];
+        let r1 = layer.right[next_idx];
+        let out_l = (l0 + (l1 - l0) * frac) * layer.env;
+        let out_r = (r0 + (r1 - r0) * frac) * layer.env;
         layer.cursor += layer.step;
         if layer.cursor >= len as f64 {
             layer.cursor -= len as f64;
         }
         let finished = layer.fading_out && layer.env <= 0.0001;
-        (sample, finished)
+        (out_l, out_r, finished)
     }
 
-    pub fn render_mono_sample(&mut self) -> f32 {
-        let mut sum = 0.0_f32;
+    pub fn render_stereo_frame(&mut self) -> (f32, f32) {
+        let mut sum_l = 0.0_f32;
+        let mut sum_r = 0.0_f32;
         let sr_f = self.out_sample_rate.max(8_000) as f32;
         let gain_slew = 1.0 / (sr_f * 0.05).max(1.0);
         self.bgm_current_gain += (self.bgm_target_gain - self.bgm_current_gain) * gain_slew;
@@ -472,15 +520,17 @@ impl VoiceMixer {
         };
         self.duck_gain += (duck_target - self.duck_gain) * duck_slew;
 
-        let effective_bgm_gain = self.bgm_current_gain * self.duck_gain * 0.52;
+        let effective_bgm_gain = self.bgm_current_gain * self.duck_gain * 0.44;
         let fade_delta = 1.0 / (sr_f * BGM_CROSSFADE_SECS).max(1.0);
         if let Some(layer) = &mut self.bgm_active {
-            let (s, _) = Self::step_bgm_layer(layer, fade_delta);
-            sum += s * effective_bgm_gain;
+            let (sl, sr_sample, _) = Self::step_bgm_layer(layer, fade_delta);
+            sum_l += sl * effective_bgm_gain;
+            sum_r += sr_sample * effective_bgm_gain;
         }
         if let Some(layer) = &mut self.bgm_fading {
-            let (s, done) = Self::step_bgm_layer(layer, fade_delta);
-            sum += s * effective_bgm_gain;
+            let (sl, sr_sample, done) = Self::step_bgm_layer(layer, fade_delta);
+            sum_l += sl * effective_bgm_gain;
+            sum_r += sr_sample * effective_bgm_gain;
             if done {
                 self.bgm_fading = None;
             }
@@ -497,7 +547,9 @@ impl VoiceMixer {
             let frac = (v.cursor - (idx as f64)) as f32;
             let s0 = v.samples[idx];
             let s1 = v.samples.get(idx + 1).copied().unwrap_or(0.0);
-            sum += (s0 + (s1 - s0) * frac) * v.gain;
+            let sfx = (s0 + (s1 - s0) * frac) * v.gain;
+            sum_l += sfx;
+            sum_r += sfx;
             v.cursor += v.step;
             if (v.cursor as usize) >= v.samples.len() {
                 self.voices.swap_remove(i);
@@ -505,10 +557,97 @@ impl VoiceMixer {
                 i += 1;
             }
         }
-        if sum.abs() < 1e-6 {
-            0.0
-        } else {
-            (sum * 0.88).tanh()
+        (soft_limit_sample(sum_l), soft_limit_sample(sum_r))
+    }
+
+    pub fn render_mono_sample(&mut self) -> f32 {
+        let (l, r) = self.render_stereo_frame();
+        (l + r) * 0.5
+    }
+}
+
+/// Decodes `.wav` (`hound`) or `.ogg` Vorbis (`lewton`) into stereo `target_sample_rate` `f32` PCM
+/// using 4-point Catmull-Rom cubic resampling, shared-peak normalization, and smooth loop-seam edges for BGM.
+pub fn decode_audio_bytes_to_stereo_resampled(
+    bytes: &[u8],
+    target_sample_rate: u32,
+    is_bgm: bool,
+) -> Option<(Vec<f32>, Vec<f32>)> {
+    if bytes.len() < 16 {
+        return None;
+    }
+    let dst_sr = target_sample_rate.max(8_000);
+    let (raw_l, raw_r, src_rate) = if bytes.starts_with(b"RIFF") {
+        decode_wav_raw_stereo(bytes)?
+    } else if bytes.starts_with(b"OggS") {
+        decode_ogg_raw_stereo(bytes)?
+    } else {
+        decode_ogg_raw_stereo(bytes).or_else(|| decode_wav_raw_stereo(bytes))?
+    };
+
+    let mut left = resample_cubic(&raw_l, src_rate, dst_sr);
+    let mut right = resample_cubic(&raw_r, src_rate, dst_sr);
+    let peak_target = if is_bgm {
+        BGM_TARGET_PEAK_LINEAR
+    } else {
+        TARGET_PEAK_LINEAR
+    };
+    condition_stereo_buffers(&mut left, &mut right, dst_sr, peak_target, is_bgm);
+    Some((left, right))
+}
+
+fn condition_stereo_buffers(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    target_peak_linear: f32,
+    is_bgm_loop: bool,
+) {
+    let len = left.len().min(right.len());
+    if len == 0 {
+        return;
+    }
+    for s in left.iter_mut().chain(right.iter_mut()) {
+        if !s.is_finite() {
+            *s = 0.0;
+        }
+    }
+    if is_bgm_loop {
+        // Gentle 8 ms fade on loop boundaries only if start/end differ significantly, keeping loops click-free.
+        let seam_delta = (left[0] - left[len - 1])
+            .abs()
+            .max((right[0] - right[len - 1]).abs());
+        if seam_delta > 0.01 {
+            let fade = (((sample_rate.max(8_000) as f32) * 0.008).round() as usize)
+                .max(1)
+                .min(len / 4);
+            for i in 0..fade {
+                let gain_in = (i as f32) / (fade as f32);
+                let gain_out = ((fade - i - 1) as f32) / (fade as f32);
+                left[i] *= gain_in;
+                right[i] *= gain_in;
+                left[len - fade + i] *= gain_out;
+                right[len - fade + i] *= gain_out;
+            }
+        }
+    }
+
+    for buf in [&mut *left, &mut *right] {
+        let sum: f64 = buf.iter().map(|&s| s as f64).sum();
+        let mean = (sum / (buf.len() as f64)) as f32;
+        for s in buf.iter_mut() {
+            *s -= mean;
+        }
+    }
+
+    let shared_peak = left
+        .iter()
+        .chain(right.iter())
+        .fold(0.0_f32, |acc, &s| acc.max(s.abs()));
+    if shared_peak > 1e-6 && target_peak_linear > 0.0 {
+        let scale = target_peak_linear / shared_peak;
+        for s in left.iter_mut().chain(right.iter_mut()) {
+            *s = (*s * scale).clamp(-1.0, 1.0);
         }
     }
 }
@@ -524,17 +663,22 @@ pub fn decode_audio_bytes_to_mono_resampled(
         return None;
     }
     let dst_sr = target_sample_rate.max(8_000);
-    let (mono, src_rate) = if bytes.starts_with(b"RIFF") {
-        decode_wav_raw_mono(bytes)?
+    let (raw_l, raw_r, src_rate) = if bytes.starts_with(b"RIFF") {
+        decode_wav_raw_stereo(bytes)?
     } else if bytes.starts_with(b"OggS") {
-        decode_ogg_raw_mono(bytes)?
+        decode_ogg_raw_stereo(bytes)?
     } else {
-        decode_ogg_raw_mono(bytes).or_else(|| decode_wav_raw_mono(bytes))?
+        decode_ogg_raw_stereo(bytes).or_else(|| decode_wav_raw_stereo(bytes))?
     };
 
-    let mut resampled = resample_mono_linear(&mono, src_rate, dst_sr);
+    let mono: Vec<f32> = raw_l
+        .iter()
+        .zip(raw_r.iter())
+        .map(|(&l, &r)| (l + r) * 0.5)
+        .collect();
+    let mut resampled = resample_cubic(&mono, src_rate, dst_sr);
     if is_bgm {
-        condition_audio_buffer(&mut resampled, dst_sr, TARGET_PEAK_LINEAR, false);
+        condition_audio_buffer(&mut resampled, dst_sr, BGM_TARGET_PEAK_LINEAR, false);
     } else {
         condition_audio_buffer(&mut resampled, dst_sr, TARGET_PEAK_LINEAR, true);
     }
@@ -546,24 +690,36 @@ pub fn decode_audio_bytes_to_mono_44k(bytes: &[u8]) -> Option<Vec<f32>> {
     decode_audio_bytes_to_mono_resampled(bytes, SYNTH_SAMPLE_RATE, false)
 }
 
-fn decode_wav_raw_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+fn decode_wav_raw_stereo(bytes: &[u8]) -> Option<(Vec<f32>, Vec<f32>, u32)> {
     let reader = hound::WavReader::new(Cursor::new(bytes)).ok()?;
     let spec = reader.spec();
     let channels = (spec.channels as usize).max(1);
     let src_rate = spec.sample_rate.max(8_000);
-    let mut mono = Vec::new();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
     match spec.sample_format {
         hound::SampleFormat::Float => {
-            let mut acc = 0.0_f32;
+            let mut frame_l = 0.0_f32;
+            let mut frame_r = 0.0_f32;
             let mut ch = 0usize;
             for s in reader.into_samples::<f32>().flatten() {
-                acc += if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                let sample = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                if ch == 0 {
+                    frame_l = sample;
+                    if channels == 1 {
+                        frame_r = sample;
+                    }
+                } else if ch == 1 {
+                    frame_r = sample;
+                }
                 ch += 1;
                 if ch == channels {
-                    mono.push(acc / (channels as f32));
-                    acc = 0.0;
+                    left.push(frame_l);
+                    right.push(frame_r);
+                    frame_l = 0.0;
+                    frame_r = 0.0;
                     ch = 0;
-                    if mono.len() >= MAX_DECODED_SAMPLES {
+                    if left.len() >= MAX_DECODED_SAMPLES {
                         break;
                     }
                 }
@@ -571,49 +727,98 @@ fn decode_wav_raw_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
         }
         hound::SampleFormat::Int => {
             let max_val = ((1_i64 << (spec.bits_per_sample.clamp(8, 31) - 1)) as f32).max(1.0);
-            let mut acc = 0.0_f32;
+            let mut frame_l = 0.0_f32;
+            let mut frame_r = 0.0_f32;
             let mut ch = 0usize;
             for s in reader.into_samples::<i32>().flatten() {
-                acc += ((s as f32) / max_val).clamp(-1.0, 1.0);
+                let sample = ((s as f32) / max_val).clamp(-1.0, 1.0);
+                if ch == 0 {
+                    frame_l = sample;
+                    if channels == 1 {
+                        frame_r = sample;
+                    }
+                } else if ch == 1 {
+                    frame_r = sample;
+                }
                 ch += 1;
                 if ch == channels {
-                    mono.push(acc / (channels as f32));
-                    acc = 0.0;
+                    left.push(frame_l);
+                    right.push(frame_r);
+                    frame_l = 0.0;
+                    frame_r = 0.0;
                     ch = 0;
-                    if mono.len() >= MAX_DECODED_SAMPLES {
+                    if left.len() >= MAX_DECODED_SAMPLES {
                         break;
                     }
                 }
             }
         }
     }
-    if mono.is_empty() {
+    if left.is_empty() {
         return None;
     }
-    Some((mono, src_rate))
+    Some((left, right, src_rate))
 }
 
-fn decode_ogg_raw_mono(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+fn decode_ogg_raw_stereo(bytes: &[u8]) -> Option<(Vec<f32>, Vec<f32>, u32)> {
     let mut reader = OggStreamReader::new(Cursor::new(bytes)).ok()?;
     let channels = (reader.ident_hdr.audio_channels as usize).max(1);
     let src_rate = reader.ident_hdr.audio_sample_rate.max(8_000);
-    let mut mono = Vec::new();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
     while let Some(pkt) = reader.read_dec_packet_itl().ok()? {
         for frame in pkt.chunks_exact(channels) {
-            let sum: f32 = frame.iter().map(|&s| (s as f32) / 32768.0).sum();
-            mono.push((sum / (channels as f32)).clamp(-1.0, 1.0));
-            if mono.len() >= MAX_DECODED_SAMPLES {
+            let l = ((frame[0] as f32) / 32768.0).clamp(-1.0, 1.0);
+            let r = if channels >= 2 {
+                ((frame[1] as f32) / 32768.0).clamp(-1.0, 1.0)
+            } else {
+                l
+            };
+            left.push(l);
+            right.push(r);
+            if left.len() >= MAX_DECODED_SAMPLES {
                 break;
             }
         }
-        if mono.len() >= MAX_DECODED_SAMPLES {
+        if left.len() >= MAX_DECODED_SAMPLES {
             break;
         }
     }
-    if mono.is_empty() {
+    if left.is_empty() {
         return None;
     }
-    Some((mono, src_rate))
+    Some((left, right, src_rate))
+}
+
+/// High-fidelity 4-point Catmull-Rom cubic spline resampler (eliminates high-frequency linear aliasing).
+pub fn resample_cubic(src: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+    if src.is_empty() || src_rate == dst_rate {
+        return src.to_vec();
+    }
+    let ratio = (src_rate as f64) / (dst_rate as f64);
+    let out_len = ((src.len() as f64) / ratio)
+        .round()
+        .clamp(1.0, MAX_DECODED_SAMPLES as f64) as usize;
+    let last = src.len() - 1;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = (i as f64) * ratio;
+        let idx = (pos as usize).min(last);
+        let t = (pos - (idx as f64)) as f32;
+        let y0 = src[idx.saturating_sub(1)];
+        let y1 = src[idx];
+        let y2 = src[(idx + 1).min(last)];
+        let y3 = src[(idx + 2).min(last)];
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let sample = 0.5
+            * ((2.0 * y1)
+                + (-y0 + y2) * t
+                + (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2
+                + (-y0 + 3.0 * y1 - 3.0 * y2 + y3) * t3);
+        out.push(sample.clamp(-1.0, 1.0));
+    }
+    out
 }
 
 pub fn resample_mono_linear(src: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
@@ -640,8 +845,9 @@ pub struct AudioEngine {
     synth_bank: SfxBank,
     bank: SfxBank,
     soundtrack: SoundtrackConfig,
-    bgm_cache: BTreeMap<String, AudioClip>,
+    bgm_cache: BTreeMap<String, StereoClip>,
     mixer: Arc<Mutex<VoiceMixer>>,
+    last_bgm_state: Mutex<Option<(String, u32)>>,
     _stream: Option<Stream>,
     device_sample_rate: u32,
 }
@@ -671,6 +877,7 @@ impl AudioEngine {
             soundtrack: SoundtrackConfig::default(),
             bgm_cache: BTreeMap::new(),
             mixer,
+            last_bgm_state: Mutex::new(None),
             _stream: stream,
             device_sample_rate,
         }
@@ -696,12 +903,13 @@ impl AudioEngine {
             soundtrack: SoundtrackConfig::default(),
             bgm_cache: BTreeMap::new(),
             mixer: Arc::new(Mutex::new(mixer_inner)),
+            last_bgm_state: Mutex::new(None),
             _stream: None,
             device_sample_rate: sample_rate.max(8_000),
         }
     }
 
-    /// Loads SFX overrides (`sfx.toml`) and soundtrack `.wav`/`.ogg` tracks from `ModVfs`.
+    /// Loads SFX overrides (`sfx.toml`) and soundtrack stereo `.wav`/`.ogg` tracks from `ModVfs`.
     pub fn load_pack_audio(&mut self, pack: &BaseModPack, active_fighter_id: Option<&str>) {
         let sfx_cfg = pack.effective_sfx_for(active_fighter_id);
         self.bank = self
@@ -729,13 +937,14 @@ impl AudioEngine {
 
         for rel in paths {
             if let Some((_, bytes)) = pack.resolve_audio_bytes(&rel)
-                && let Some(decoded) =
-                    decode_audio_bytes_to_mono_resampled(&bytes, self.device_sample_rate, true)
+                && let Some((left, right)) =
+                    decode_audio_bytes_to_stereo_resampled(&bytes, self.device_sample_rate, true)
             {
                 self.bgm_cache.insert(
                     rel,
-                    AudioClip {
-                        samples: Arc::from(decoded),
+                    StereoClip {
+                        left: Arc::from(left),
+                        right: Arc::from(right),
                         sample_rate: self.device_sample_rate,
                     },
                 );
@@ -743,6 +952,9 @@ impl AudioEngine {
         }
         if let Ok(mut mixer) = self.mixer.lock() {
             mixer.bgm_current_key = None;
+        }
+        if let Ok(mut cached) = self.last_bgm_state.lock() {
+            *cached = None;
         }
     }
 
@@ -800,14 +1012,27 @@ impl AudioEngine {
     }
 
     /// Updates continuous looping soundtrack playback and smooth crossfade for the active screen/focus.
+    /// Skips locking the audio callback mutex unless track key or gain actually changed.
     pub fn update_bgm(&self, cue: &BgmCue, audio: &AudioSettings, window_focused: bool) {
         let gain = audio.effective_gain(AudioChannel::Bgm, window_focused)
             * self.soundtrack.volume_scale.clamp(0.0, 2.0);
+        let quantized_gain = (gain.clamp(0.0, 2.0) * 10_000.0).round() as u32;
         let target_path = self.resolve_bgm_path(cue);
         let key = target_path.unwrap_or("__silent__");
+
+        if let Ok(mut cached) = self.last_bgm_state.lock() {
+            if let Some((prev_key, prev_gain)) = cached.as_ref()
+                && prev_key == key
+                && *prev_gain == quantized_gain
+            {
+                return;
+            }
+            *cached = Some((key.to_owned(), quantized_gain));
+        }
+
         let clip = target_path
             .and_then(|p| self.bgm_cache.get(p))
-            .map(|c| (Arc::clone(&c.samples), c.sample_rate));
+            .map(|c| (Arc::clone(&c.left), Arc::clone(&c.right), c.sample_rate));
         if let Ok(mut mixer) = self.mixer.lock() {
             mixer.set_bgm_gain(gain);
             mixer.switch_bgm(key, clip);
@@ -845,6 +1070,13 @@ impl AudioEngine {
             .lock()
             .map(|mut m| m.render_mono_sample())
             .unwrap_or(0.0)
+    }
+
+    pub fn render_stereo_for_test(&self) -> (f32, f32) {
+        self.mixer
+            .lock()
+            .map(|mut m| m.render_stereo_frame())
+            .unwrap_or((0.0, 0.0))
     }
 
     /// Plays a decoded or synthesized SFX routed through [`AudioChannel`] and `AudioSettings`.
@@ -997,13 +1229,8 @@ fn init_cpal_stream(mixer: Arc<Mutex<VoiceMixer>>) -> Option<(Stream, u32)> {
             .build_output_stream(
                 config,
                 move |data: &mut [f32], _| {
-                    fill_audio_frames(data.len() / channels, &mixer, |idx, sample| {
-                        let base = idx * channels;
-                        for ch in 0..channels {
-                            if let Some(slot) = data.get_mut(base + ch) {
-                                *slot = sample;
-                            }
-                        }
+                    fill_audio_frames(data.len() / channels, &mixer, |idx, l, r| {
+                        write_stereo_slots(data, idx, channels, l, r, |v| v);
                     });
                 },
                 err_fn,
@@ -1014,14 +1241,10 @@ fn init_cpal_stream(mixer: Arc<Mutex<VoiceMixer>>) -> Option<(Stream, u32)> {
             .build_output_stream(
                 config,
                 move |data: &mut [i16], _| {
-                    fill_audio_frames(data.len() / channels, &mixer, |idx, sample| {
-                        let s = (sample.clamp(-1.0, 1.0) * (i16::MAX as f32)) as i16;
-                        let base = idx * channels;
-                        for ch in 0..channels {
-                            if let Some(slot) = data.get_mut(base + ch) {
-                                *slot = s;
-                            }
-                        }
+                    fill_audio_frames(data.len() / channels, &mixer, |idx, l, r| {
+                        write_stereo_slots(data, idx, channels, l, r, |v| {
+                            (v.clamp(-1.0, 1.0) * (i16::MAX as f32)) as i16
+                        });
                     });
                 },
                 err_fn,
@@ -1032,14 +1255,10 @@ fn init_cpal_stream(mixer: Arc<Mutex<VoiceMixer>>) -> Option<(Stream, u32)> {
             .build_output_stream(
                 config,
                 move |data: &mut [u16], _| {
-                    fill_audio_frames(data.len() / channels, &mixer, |idx, sample| {
-                        let s = ((sample.clamp(-1.0, 1.0) * 0.5 + 0.5) * (u16::MAX as f32)) as u16;
-                        let base = idx * channels;
-                        for ch in 0..channels {
-                            if let Some(slot) = data.get_mut(base + ch) {
-                                *slot = s;
-                            }
-                        }
+                    fill_audio_frames(data.len() / channels, &mixer, |idx, l, r| {
+                        write_stereo_slots(data, idx, channels, l, r, |v| {
+                            ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * (u16::MAX as f32)) as u16
+                        });
                     });
                 },
                 err_fn,
@@ -1052,19 +1271,44 @@ fn init_cpal_stream(mixer: Arc<Mutex<VoiceMixer>>) -> Option<(Stream, u32)> {
     Some((stream, sample_rate))
 }
 
+#[inline]
+fn write_stereo_slots<T: Copy>(
+    data: &mut [T],
+    frame_idx: usize,
+    channels: usize,
+    l: f32,
+    r: f32,
+    convert: impl Fn(f32) -> T,
+) {
+    let base = frame_idx * channels;
+    if channels == 1 {
+        if let Some(slot) = data.get_mut(base) {
+            *slot = convert((l + r) * 0.5);
+        }
+        return;
+    }
+    let sl = convert(l);
+    let sr = convert(r);
+    for ch in 0..channels {
+        if let Some(slot) = data.get_mut(base + ch) {
+            *slot = if ch % 2 == 0 { sl } else { sr };
+        }
+    }
+}
+
 fn fill_audio_frames(
     frame_count: usize,
     mixer: &Arc<Mutex<VoiceMixer>>,
-    mut write_frame: impl FnMut(usize, f32),
+    mut write_frame: impl FnMut(usize, f32, f32),
 ) {
     if let Ok(mut guard) = mixer.lock() {
         for idx in 0..frame_count {
-            let s = guard.render_mono_sample();
-            write_frame(idx, s);
+            let (l, r) = guard.render_stereo_frame();
+            write_frame(idx, l, r);
         }
     } else {
         for idx in 0..frame_count {
-            write_frame(idx, 0.0);
+            write_frame(idx, 0.0, 0.0);
         }
     }
 }
@@ -1347,6 +1591,54 @@ mod tests {
         }
 
         engine.update_bgm(&BgmCue::Menu, &settings, false);
+        assert!(engine.has_bgm_playing());
+    }
+
+    #[test]
+    fn rapid_ui_confirm_does_not_stack_or_clip_blast() {
+        let engine = AudioEngine::new_headless();
+        let settings = AudioSettings::default();
+        for _ in 0..30 {
+            engine.play_sfx(SfxId::UiConfirm, AudioChannel::Ui, &settings, true, 1.0);
+        }
+        assert!(
+            engine.active_voice_count() <= 1,
+            "UI confirm must replace instead of stacking 20 voices (got {})",
+            engine.active_voice_count()
+        );
+        let mut peak = 0.0_f32;
+        for _ in 0..2048 {
+            let s = engine.render_sample_for_test();
+            assert!(s.is_finite());
+            peak = peak.max(s.abs());
+        }
+        assert!(peak > 0.05 && peak <= 0.90, "unexpected UI confirm peak {peak}");
+    }
+
+    #[test]
+    fn stereo_bgm_renders_true_stereo_and_update_bgm_caches_cleanly() {
+        let mut engine = AudioEngine::new_headless_with_rate(48_000);
+        let pack = BaseModPack::load_default().expect("mods/base");
+        engine.load_pack_audio(&pack, Some("kuro"));
+        let mut settings = AudioSettings::default();
+        engine.update_bgm(&BgmCue::Menu, &settings, true);
+        assert!(engine.has_bgm_playing());
+
+        let mut max_diff = 0.0_f32;
+        for _ in 0..4_000 {
+            let (l, r) = engine.render_stereo_for_test();
+            assert!(l.is_finite() && r.is_finite());
+            max_diff = max_diff.max((l - r).abs());
+        }
+        assert!(
+            max_diff > 0.0005,
+            "stereo BGM should preserve L/R width (max_diff={max_diff})"
+        );
+
+        // Repeated calls with unchanged settings hit cache cleanly
+        engine.update_bgm(&BgmCue::Menu, &settings, true);
+        settings.bgm_volume = 35;
+        engine.update_bgm(&BgmCue::Menu, &settings, true);
         assert!(engine.has_bgm_playing());
     }
 }
