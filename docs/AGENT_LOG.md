@@ -1243,3 +1243,28 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - Ter um capturador headless determinístico (`capture_media`) rodando dentro do próprio workspace elimina a dependência de gravações manuais desatualizadas: sempre que sair novo shader, arena ou lutador base, um único comando regera todo o press kit.
 - Para criar a página pública do itch.io e o servidor oficial no Discord sem expor credenciais e sem depender de MCP terceiro inexistente no Marketplace, o caminho mais seguro segue sendo usar a sessão do navegador com login/2FA feitos diretamente pelo autor e preenchimento automatizado assistido pelo agente.
+
+---
+
+## 2026-12-09 — Bot Oficial KAIROS no Discord (Auto-Setup) e Kit de Lançamento itch.io
+
+### 1. O que foi feito
+
+- **Pacote oficial do bot (`bot/`):**
+  - Criado projeto TypeScript (`discord.js` v14 + `dotenv`) com `bot/src/{config.ts, kairos-api.ts, server-blueprint.ts, commands.ts, register-commands.ts, setup-server.ts, index.ts}`, `bot/.env.example`, `bot/package.json`, `bot/tsconfig.json` e `bot/README.md`.
+  - **`setup-server` + `/setup-server` (idempotente):** aplica `site/public/icon-512.png`, cria 5 cargos (`Founder`, `Moderador`, `Criador de Mods`, `Campeão`, `Lutador`), 4 categorias e 14 canais (`#boas-vindas`, `#regras`, `#anuncios`, `#downloads`, `#geral`, `#procurar-partida`, `#torneios`, `#replays-clips`, `#mod-studio-ajuda`, `#vitrine-de-mods`, `#feedback-bugs` e 3 canais de voz), publica e fixa os embeds iniciais, gera o convite permanente e atualiza `site/site.config.json` (`--sync-site`).
+  - **Comandos ao vivo e onboarding:** `/status`, `/lobbies`, `/ranking`, `/download`, `/mods`, `/setup-server`, além de atribuição automática do cargo `Lutador` e mensagem de boas-vindas ao entrar no servidor (`GuildMemberAdd`).
+- **Kit pronto para itch.io (`docs/press_kit/ITCH_IO_COPY.md`) & segurança (`.gitignore`):**
+  - Adicionados `/bot/node_modules/`, `/bot/dist/` e `/bot/.env` ao `.gitignore`.
+  - Documentados todos os campos exatos de publicação (`https://itch.io/game/new`), uploads da pasta `docs/press_kit/` e links externos para os binários `v1.0.5`.
+
+### 2. Resultados medidos
+
+- **`npm --prefix bot install`:** `30` pacotes instalados, `0` vulnerabilidades.
+- **`npm --prefix bot run typecheck` (`tsc --noEmit`):** **0 erros**.
+- **`npm --prefix bot run build` (`tsc`):** compilado em `bot/dist/` com exit `0`.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- Como a visualização do subagente de navegador não permite ao usuário interagir com desafios anti-bot do Cloudflare dentro do painel embutido, entregar o provisionador oficial via Discord REST/Gateway API + kit copiar-e-colar do `itch.io` elimina o bloqueio sem comprometer credenciais e mantém a estrutura do servidor versionada no próprio repositório.
