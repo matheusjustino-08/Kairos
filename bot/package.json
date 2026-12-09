@@ -11,6 +11,7 @@
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "setup-server": "tsx src/setup-server.ts",
+    "brand-bot": "tsx src/brand-bot.ts",
     "register-commands": "tsx src/register-commands.ts"
   },
   "dependencies": {

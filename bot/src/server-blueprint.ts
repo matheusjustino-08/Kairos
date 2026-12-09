@@ -281,7 +281,7 @@ async function ensureRole(guild: Guild, spec: RoleSpec): Promise<{ role: Role; c
   }
   const role = await guild.roles.create({
     name: spec.name,
-    color: spec.color,
+    colors: { primaryColor: spec.color },
     hoist: spec.hoist,
     mentionable: spec.mentionable,
     reason: "KAIROS official server blueprint setup",

@@ -1,4 +1,5 @@
-import { Client, GatewayIntentBits } from "discord.js";
+import { Client, Events, GatewayIntentBits } from "discord.js";
+import { brandKairosBot } from "./brand-bot.js";
 import { loadConfig } from "./config.js";
 import { registerGuildCommands } from "./register-commands.js";
 import { provisionKairosServer } from "./server-blueprint.js";
@@ -11,10 +12,15 @@ async function main(): Promise<void> {
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
   });
 
-  client.once("ready", async () => {
+  client.once(Events.ClientReady, async () => {
     try {
       const guild = await client.guilds.fetch(cfg.guildId);
       console.log(`[KAIROS Setup] Provisionando servidor "${guild.name}" (${guild.id})...`);
+
+      const brandSummary = await brandKairosBot(client, guild, cfg);
+      for (const line of brandSummary) {
+        console.log(`  - ${line}`);
+      }
 
       const result = await provisionKairosServer(guild, cfg, syncSite);
       for (const line of result.summary) {
