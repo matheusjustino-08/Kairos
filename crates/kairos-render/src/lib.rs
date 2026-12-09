@@ -105,7 +105,7 @@ struct SkinnedGpuResources {
 pub type SceneRenderer = WireframeRenderer;
 
 pub struct WireframeRenderer {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -183,6 +183,61 @@ impl WireframeRenderer {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
 
+        Ok(Self::from_parts(Some(surface), adapter, device, queue, config))
+    }
+
+    /// Creates an offscreen headless renderer capable of rendering RGBA8 PNG/WebP frames without a window.
+    pub fn new_headless(width: u32, height: u32) -> Result<Self, RenderError> {
+        let width = width.max(1);
+        let height = height.max(1);
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) {
+            Ok(a) => a,
+            Err(_) => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+                apply_limit_buckets: false,
+            }))
+            .map_err(RenderError::NoAdapter)?,
+        };
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("KAIROS Headless GPU Device"),
+            ..Default::default()
+        }))
+        .map_err(RenderError::RequestDevice)?;
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            view_formats: vec![],
+        };
+
+        Ok(Self::from_parts(None, adapter, device, queue, config))
+    }
+
+    fn from_parts(
+        surface: Option<wgpu::Surface<'static>>,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: wgpu::SurfaceConfiguration,
+    ) -> Self {
+        let width = config.width.max(1);
+        let height = config.height.max(1);
         let depth_view = create_depth_view(&device, width, height);
 
         let camera_uniform = CameraUniform {
@@ -605,7 +660,7 @@ impl WireframeRenderer {
         let arena_index_buffer = create_arena_index_buffer(&device, arena_index_capacity);
         let shadow_vertex_buffer = create_arena_vertex_buffer(&device, 12);
 
-        Ok(Self {
+        Self {
             surface,
             adapter,
             device,
@@ -656,11 +711,14 @@ impl WireframeRenderer {
             show_debug_capsules: true,
             debug_flags: DebugRenderFlags::all(),
             online_visual_lock: false,
-        })
+        }
     }
 
     pub fn set_vsync(&mut self, vsync: bool) {
-        let caps = self.surface.get_capabilities(&self.adapter);
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let caps = surface.get_capabilities(&self.adapter);
         let desired = if vsync {
             if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
                 wgpu::PresentMode::AutoVsync
@@ -679,7 +737,7 @@ impl WireframeRenderer {
         if self.config.present_mode != desired {
             self.config.present_mode = desired;
             if self.is_surface_ready() {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
             }
         }
     }
@@ -875,7 +933,9 @@ impl WireframeRenderer {
         }
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
         self.rebuild_framebuffers(width, height);
     }
 
@@ -920,11 +980,18 @@ impl WireframeRenderer {
             return Ok(());
         }
 
-        let surface_texture = match self.surface.get_current_texture() {
+        let Some(surface) = &self.surface else {
+            if let Some(ref mut ui) = egui_overlay {
+                ui.flush_free_and_clear();
+            }
+            return Ok(());
+        };
+
+        let surface_texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 self.rebuild_framebuffers(self.config.width, self.config.height);
                 if let Some(ref mut ui) = egui_overlay {
                     ui.flush_free_and_clear();
@@ -952,6 +1019,163 @@ impl WireframeRenderer {
             .unwrap_or(1.0 / 60.0)
             .clamp(1.0 / 240.0, 0.05);
         self.last_render_time = Some(now);
+
+        let color_view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("KAIROS Render Encoder"),
+            });
+        let mut user_cmd_bufs = self.encode_frame_into(
+            &mut encoder,
+            &color_view,
+            state,
+            interp,
+            cfg,
+            preview_hitbox,
+            &mut egui_overlay,
+            dt,
+        );
+        user_cmd_bufs.push(encoder.finish());
+        self.queue.submit(user_cmd_bufs);
+        self.queue.present(surface_texture);
+
+        if let Some(ref mut ui) = egui_overlay {
+            ui.flush_free_and_clear();
+        }
+
+        Ok(())
+    }
+
+    /// Renders a single frame offscreen using the exact same 3D + post + `egui` pipeline
+    /// and reads back tightly-packed RGBA8 pixels (`width * height * 4` bytes).
+    pub fn render_to_rgba8(
+        &mut self,
+        state: &GameState,
+        interp: RenderInterp,
+        cfg: &SimConfig,
+        preview_hitbox: Option<Capsule3D>,
+        mut egui_overlay: Option<EguiPaintPayload<'_>>,
+        dt: f32,
+    ) -> Result<Vec<u8>, RenderError> {
+        if let Some(ref mut ui) = egui_overlay {
+            ui.apply_set_deltas(&self.device, &self.queue);
+        }
+
+        let width = self.config.width.max(1);
+        let height = self.config.height.max(1);
+        let dt = dt.clamp(1.0 / 240.0, 0.05);
+
+        let offscreen_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Headless Capture Target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = offscreen_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let unpadded_bytes_per_row = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
+        let staging_size = (padded_bytes_per_row as u64) * (height as u64);
+        let staging_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Headless Capture Readback Buffer"),
+            size: staging_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("KAIROS Headless Render Encoder"),
+            });
+        let mut user_cmd_bufs = self.encode_frame_into(
+            &mut encoder,
+            &color_view,
+            state,
+            interp,
+            cfg,
+            preview_hitbox,
+            &mut egui_overlay,
+            dt,
+        );
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &offscreen_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        user_cmd_bufs.push(encoder.finish());
+        self.queue.submit(user_cmd_bufs);
+
+        let slice = staging_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|_| RenderError::SurfaceValidation)?
+            .map_err(|_| RenderError::SurfaceValidation)?;
+
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|_| RenderError::SurfaceValidation)?;
+        let mut pixels = Vec::with_capacity((unpadded_bytes_per_row * height) as usize);
+        for row in 0..(height as usize) {
+            let start = row * (padded_bytes_per_row as usize);
+            let end = start + (unpadded_bytes_per_row as usize);
+            pixels.extend_from_slice(&mapped[start..end]);
+        }
+        drop(mapped);
+        staging_buf.unmap();
+
+        if let Some(ref mut ui) = egui_overlay {
+            ui.flush_free_and_clear();
+        }
+
+        Ok(pixels)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_frame_into(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        state: &GameState,
+        interp: RenderInterp,
+        cfg: &SimConfig,
+        preview_hitbox: Option<Capsule3D>,
+        egui_overlay: &mut Option<EguiPaintPayload<'_>>,
+        dt: f32,
+    ) -> Vec<wgpu::CommandBuffer> {
         if self.ko_dramatic_timer > 0.0 {
             self.ko_dramatic_timer = (self.ko_dramatic_timer - dt).max(0.0);
         }
@@ -962,7 +1186,7 @@ impl WireframeRenderer {
             state.frame
         };
 
-        let aspect = self.config.width as f32 / self.config.height as f32;
+        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         let (view_proj, eye) = self
             .camera
             .update_and_view_proj_interpolated(state, interp, aspect, dt);
@@ -1100,16 +1324,6 @@ impl WireframeRenderer {
         }
         let line_vertex_count = self.line_scratch.len() as u32;
 
-        let color_view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("KAIROS Render Encoder"),
-            });
-
         // 1. 3D Scene Render Pass into offscreen target (Swiss-Brutalist arena, contact shadows, cel-shaded fighters, toon outline, VFX/capsules)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1182,12 +1396,12 @@ impl WireframeRenderer {
             }
         }
 
-        // 2. Screen-space Post-Process Pass (None / SwissBrutalist / AnimeCel / ComicHalftone) -> swapchain
+        // 2. Screen-space Post-Process Pass (None / SwissBrutalist / AnimeCel / ComicHalftone) -> color_view
         {
             let mut post_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Post Process Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
+                    view: color_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1205,14 +1419,14 @@ impl WireframeRenderer {
             post_pass.draw(0..3, 0..1);
         }
 
-        // 2. egui UI Overlay Pass (if provided)
+        // 3. egui UI Overlay Pass (if provided)
         let mut user_cmd_bufs = Vec::new();
-        if let Some(ref mut ui) = egui_overlay {
+        if let Some(ui) = egui_overlay.as_mut() {
             ui.apply_set_deltas(&self.device, &self.queue);
             user_cmd_bufs = ui.renderer.update_buffers(
                 &self.device,
                 &self.queue,
-                &mut encoder,
+                encoder,
                 ui.primitives,
                 &ui.screen_descriptor,
             );
@@ -1222,7 +1436,7 @@ impl WireframeRenderer {
                     .begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("egui Overlay Render Pass"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &color_view,
+                            view: color_view,
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations {
@@ -1242,15 +1456,7 @@ impl WireframeRenderer {
             }
         }
 
-        user_cmd_bufs.push(encoder.finish());
-        self.queue.submit(user_cmd_bufs);
-        self.queue.present(surface_texture);
-
-        if let Some(ref mut ui) = egui_overlay {
-            ui.flush_free_and_clear();
-        }
-
-        Ok(())
+        user_cmd_bufs
     }
 }
 
