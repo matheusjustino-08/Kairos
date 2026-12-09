@@ -26,3 +26,4 @@ notify.workspace = true
 cpal.workspace = true
 hound.workspace = true
 lewton.workspace = true
+png.workspace = true

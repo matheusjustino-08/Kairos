@@ -2276,6 +2276,7 @@ dependencies = [
  "kairos-sim",
  "lewton",
  "notify",
+ "png",
  "serde",
  "serde_json",
  "toml",
