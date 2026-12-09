@@ -1268,3 +1268,28 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - Como a visualização do subagente de navegador não permite ao usuário interagir com desafios anti-bot do Cloudflare dentro do painel embutido, entregar o provisionador oficial via Discord REST/Gateway API + kit copiar-e-colar do `itch.io` elimina o bloqueio sem comprometer credenciais e mantém a estrutura do servidor versionada no próprio repositório.
+
+---
+
+## 2026-12-09 — Upgrade Completo i18n (`en`/`pt-BR`/`es`) no Discord Bot, Painéis Interativos e Vitrine HTML para itch.io
+
+### 1. O que foi feito
+
+- **Motor de i18n trilíngue no Bot (`bot/locales/{en, pt-BR, es}.json`, `bot/src/i18n.ts`, `bot/src/i18n.test.ts`):**
+  - Removidas todas as strings hardcoded em `bot/src/`; comandos, botões, embeds, fichas de lutadores/arenas e mensagens do servidor carregam dos JSONs trilíngues usando `resolveLocale(interaction.locale)` com fallback automático para `en` e `descriptionLocalizations` nativas do Discord (`pt-BR`, `es-ES`, `es-419`).
+- **Blueprint FGC completo no servidor (`bot/src/server-blueprint.ts`, `bot/src/commands.ts`, `bot/src/release-watcher.ts`, `bot/src/index.ts`):**
+  - Ampliado para **16 cargos** (`Founder`, `Moderator`, `Mod Creator`, `Champion`, `Fighter`, 3 idiomas, 4 mains e 4 alerts mencionáveis) e **5 categorias / 22 canais** incluindo salas de idioma (`#general-en`, `#geral-pt-br`, `#general-es`), painel interativo em `#roles` com botões clicáveis (`kairos:role:<Role>`), 11 comandos (`/lfg` interativo com botão Entrar/Pronto, `/fighter`, `/arena`, `/status`, `/lobbies`, `/ranking`, `/download`, `/mods`, `/verify-mod`, `/roles-panel`, `/setup-server`) e watcher opcional de novas releases no GitHub (`ENABLE_RELEASE_WATCHER=true`).
+- **Vitrine HTML comercial trilíngue para o itch.io (`docs/press_kit/ITCH_IO_DESCRIPTION.html`, `docs/press_kit/ITCH_IO_COPY.md`):**
+  - Criada página HTML pronta para o editor fonte (`<>`) do itch.io com `gameplay-reel.webp` ao vivo, tabela dos 4 lutadores, modos competitivos/Mod Studio e seções completas em **English**, **Português (PT-BR)** e **Español**, mais paleta exata Swiss-Brutalist para configurar o **Edit Theme** (`#090A0C`, `#111318`, `#F4F3EF`, `#FF4F17`).
+
+### 2. Resultados medidos
+
+- **`npm --prefix bot run test` (`tsx --test src/i18n.test.ts`):** **3/3 testes passaram** (paridade de 100% das chaves entre `en.json`, `pt-BR.json` e `es.json`, mapeamento de `interaction.locale` e fallback para `en` sem tokens `{...}` não expandidos).
+- **`npm --prefix bot run typecheck` (`tsc --noEmit`):** **0 erros**.
+- **`npm --prefix bot run build` (`tsc`):** exit `0`.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- Com paridade automatizada no `npm test`, o bot do Discord acompanha o mesmo padrão rigoroso de i18n (`en`/`pt-BR`/`es`) do jogo e do site, enquanto o HTML pronto + paleta `Edit Theme` evita que a página do itch.io fique com o visual branco padrão sem graça.
+- Próximo passo manual rápido do autor: colar o HTML + tema no editor aberto do `itch.io` e rodar `setup-server --sync-site` no Discord para conectar `itchUrl` e `discordUrl` em `site/site.config.json`.
