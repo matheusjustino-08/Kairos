@@ -20,9 +20,8 @@ All logic definitions, simulation rules, TOML schemas, and engine systems in **K
 - **Author:** KAIROS Audio Synth (`crates/kairos-app/src/sfx_synth.rs`, generated via `gen_base_sfx`)
 - **License:** **CC0 1.0 Universal / Project Original** — `44.1 kHz / 16-bit mono` layered sub-bass + modal transient + controlled tail clips conditioned at `-1.5 dB` peak with zero DC offset.
 
-## Soundtrack / BGM Tracks (CC0)
+## Soundtrack / BGM Tracks
 
-- **Menu & Victory Theme (`audio/bgm/bgm_menu_01.ogg`) & Arena Battle Theme (`audio/bgm/bgm_arena_01.ogg`)**
-  - **Author:** Centurion_of_war (`zuujis-cc0/opengameart-music` / OpenGameArt CC0 archive)
-  - **Source:** `80s-hidden-lab` (`Level 1.ogg`, `Level 2.ogg`)
-  - **License:** **CC0 1.0 Universal (Public Domain Dedication)** — `https://creativecommons.org/publicdomain/zero/1.0/`
+- **Menu & Victory Theme (`audio/bgm/bgm_menu_01.wav`) & Arena Battle Theme (`audio/bgm/bgm_arena_01.wav`)**
+  - **Origin:** Original KAIROS Neo-Dojo procedural stereo soundtrack synthesized by `crates/kairos-app/src/bin/gen_base_bgm.rs` (zero-seam 32 kHz stereo loops).
+  - **License:** Project-native asset under the repository license.
