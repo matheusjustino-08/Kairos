@@ -1293,3 +1293,19 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - Com paridade automatizada no `npm test`, o bot do Discord acompanha o mesmo padrão rigoroso de i18n (`en`/`pt-BR`/`es`) do jogo e do site, enquanto o HTML pronto + paleta `Edit Theme` evita que a página do itch.io fique com o visual branco padrão sem graça.
 - Próximo passo manual rápido do autor: colar o HTML + tema no editor aberto do `itch.io` e rodar `setup-server --sync-site` no Discord para conectar `itchUrl` e `discordUrl` em `site/site.config.json`.
+
+---
+
+## 2026-12-09 — Atualização do `PRODUCT_OVERVIEW.md`
+
+### 1. O que foi feito
+
+- Atualizado [`docs/PRODUCT_OVERVIEW.md`](PRODUCT_OVERVIEW.md) com o 5º pilar do ecossistema (`bot/` Discord Bot trilíngue), o fluxo atualizado no diagrama Mermaid, o resumo das melhorias pós-`v1.0.5` (áudio estéreo zero-blast, captura headless + vitrine WebP, press kit HTML do itch.io) e os números atuais de testes/builds.
+
+### 2. Resultados medidos
+
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio (apenas documentação alterada).
+
+### 3. Opinião técnica honesta
+
+- Com `PRODUCT_OVERVIEW.md` atualizado, o repositório documenta fielmente todas as 5 peças em operação (`site`, `launcher`, `kairos-app`, `kairos-signal` e `bot`) e mantém alinhamento exato com o estado em `main`.
