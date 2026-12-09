@@ -25,3 +25,6 @@
 /data/
 /release-assets/
 /deploy/workers/*/node_modules/
+/bot/node_modules/
+/bot/dist/
+/bot/.env
