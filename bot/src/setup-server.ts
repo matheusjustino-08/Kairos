@@ -7,6 +7,7 @@ import { provisionKairosServer } from "./server-blueprint.js";
 async function main(): Promise<void> {
   const cfg = loadConfig();
   const syncSite = process.argv.includes("--sync-site");
+  const refreshPanels = process.argv.includes("--refresh-panels");
 
   const client = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
@@ -22,7 +23,7 @@ async function main(): Promise<void> {
         console.log(`  - ${line}`);
       }
 
-      const result = await provisionKairosServer(guild, cfg, syncSite);
+      const result = await provisionKairosServer(guild, cfg, syncSite, undefined, refreshPanels);
       for (const line of result.summary) {
         console.log(`  - ${line}`);
       }

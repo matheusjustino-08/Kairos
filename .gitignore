@@ -28,3 +28,4 @@
 /bot/node_modules/
 /bot/dist/
 /bot/.env
+/bot/data/

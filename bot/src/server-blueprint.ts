@@ -3,11 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
   type CategoryChannel,
   type Guild,
   type MessageCreateOptions,
@@ -23,6 +26,8 @@ import {
 } from "./config.js";
 import { t, type BotLocale } from "./i18n.js";
 import { fetchLatestRelease } from "./kairos-api.js";
+import { ensureLiveBoardMessage } from "./live-board.js";
+import { buildFeedbackPanel, buildModSubmitPanel } from "./modals.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -35,7 +40,9 @@ interface RoleSpec {
 }
 
 interface TextChannelSpec {
+  key: string;
   name: string;
+  aliases?: string[];
   topic: string;
   readOnly: boolean;
 }
@@ -70,32 +77,44 @@ const SERVER_BLUEPRINT: CategorySpec[] = [
     name: "🏛️ START HERE",
     textChannels: [
       {
-        name: "welcome",
-        topic: "KAIROS Official Hub (EN · PT-BR · ES) — start here & slash commands.",
+        key: "welcome",
+        name: "⚡・welcome",
+        aliases: ["welcome", "boas-vindas"],
+        topic: "KAIROS Official Hub (EN · PT-BR · ES) — start here, downloads & slash commands.",
         readOnly: true,
       },
       {
-        name: "rules",
+        key: "rules",
+        name: "📜・rules",
+        aliases: ["rules", "regras"],
         topic: "Community guidelines, fair play & tournament integrity (EN · PT-BR · ES).",
         readOnly: true,
       },
       {
-        name: "roles",
+        key: "roles",
+        name: "🎭・roles",
+        aliases: ["roles"],
         topic: "Pick your Language (EN / PT-BR / ES), Main Fighter, and opt-in Pings.",
         readOnly: true,
       },
       {
-        name: "announcements",
+        key: "announcements",
+        name: "📢・announcements",
+        aliases: ["announcements", "anuncios"],
         topic: "Official KAIROS releases, events & tournament announcements.",
         readOnly: true,
       },
       {
-        name: "downloads",
+        key: "downloads",
+        name: "⬇️・downloads",
+        aliases: ["downloads"],
         topic: "Direct Windows Installer (.exe), Portable (.zip), Linux (.tar.gz) & itch.io links.",
         readOnly: true,
       },
       {
-        name: "patch-notes",
+        key: "patch-notes",
+        name: "📰・patch-notes",
+        aliases: ["patch-notes"],
         topic: "Engine changelog, determinism milestones & devlog updates.",
         readOnly: true,
       },
@@ -106,22 +125,30 @@ const SERVER_BLUEPRINT: CategorySpec[] = [
     name: "🌍 COMMUNITY CHAT",
     textChannels: [
       {
-        name: "general-en",
+        key: "general-en",
+        name: "🇺🇸・general-en",
+        aliases: ["general-en"],
         topic: "Main English community lounge — fighters, mechanics & casual chat.",
         readOnly: false,
       },
       {
-        name: "geral-pt-br",
+        key: "geral-pt-br",
+        name: "🇧🇷・geral-pt-br",
+        aliases: ["geral-pt-br", "geral"],
         topic: "Bate-papo principal em Português — lutadores, mecânicas e resenha.",
         readOnly: false,
       },
       {
-        name: "general-es",
+        key: "general-es",
+        name: "🇪🇸・general-es",
+        aliases: ["general-es"],
         topic: "Chat general en Español — luchadores, mecánicas y comunidad.",
         readOnly: false,
       },
       {
-        name: "media-clips-replays",
+        key: "clips-replays",
+        name: "🎬・clips-replays",
+        aliases: ["clips-replays", "media-clips-replays", "replays-clips"],
         topic: "Share combos, comebacks, screenshots & .krep replays.",
         readOnly: false,
       },
@@ -132,23 +159,31 @@ const SERVER_BLUEPRINT: CategorySpec[] = [
     name: "⚔️ COMPETITIVE ARENA",
     textChannels: [
       {
-        name: "matchmaking-lfg",
-        topic: "Run `/lfg` or share 6-char lobby codes for 60Hz Rollback sets (SA/NA/EU).",
+        key: "matchmaking-lfg",
+        name: "⚔️・matchmaking-lfg",
+        aliases: ["matchmaking-lfg", "procurar-partida"],
+        topic: "Run `/lfg` or `/duel` or share 6-char room codes for 60Hz Rollback sets.",
         readOnly: false,
       },
       {
-        name: "tournaments",
-        topic: "4/8-player brackets, tournament announcements & championship sets.",
+        key: "tournaments",
+        name: "🏆・tournaments",
+        aliases: ["tournaments", "torneios"],
+        topic: "Run `/tournament` for 4/8-player brackets, tournament announcements & results.",
         readOnly: false,
       },
       {
-        name: "leaderboard-live",
-        topic: "Run `/ranking`, `/status`, and `/lobbies` to track seasonal ELO.",
+        key: "leaderboard-live",
+        name: "📊・leaderboard-live",
+        aliases: ["leaderboard-live"],
+        topic: "Live Signaling, Online ELO & Discord Arena Duelists dashboard.",
         readOnly: false,
       },
       {
-        name: "character-tech",
-        topic: "Frame traps, Kuro/Kaze/Tetsuo/Vex tech, Perfect Parry & Kairos Cancel routes.",
+        key: "character-tech",
+        name: "🧠・character-tech",
+        aliases: ["character-tech"],
+        topic: "Interactive Fighter Compendium + frame traps, Perfect Parry & Kairos Cancel tech.",
         readOnly: false,
       },
     ],
@@ -158,23 +193,31 @@ const SERVER_BLUEPRINT: CategorySpec[] = [
     name: "🛠️ MOD STUDIO (.KPACK)",
     textChannels: [
       {
-        name: "mod-showcase",
-        topic: "Publish your custom .kpack fighters, arenas, soundtracks & VFX packs.",
+        key: "mod-showcase",
+        name: "🎨・mod-showcase",
+        aliases: ["mod-showcase", "vitrine-de-mods"],
+        topic: "Submit & vote on custom .kpack fighters, arenas, soundtracks & VFX packs.",
         readOnly: false,
       },
       {
-        name: "mod-help-sdk",
+        key: "mod-help-sdk",
+        name: "🛠️・mod-help-sdk",
+        aliases: ["mod-help-sdk", "mod-studio-ajuda"],
         topic: "Help with .glb models, TOML frame data, WASM hooks & validate-mod checks.",
         readOnly: false,
       },
       {
-        name: "assets-audio-shaders",
+        key: "assets-audio",
+        name: "🎵・assets-audio",
+        aliases: ["assets-audio", "assets-audio-shaders"],
         topic: "Share CC0 animations, soundtrack loops, cel-shaded visuals & SFX ideas.",
         readOnly: false,
       },
       {
-        name: "feedback-bugs",
-        topic: "Balance feedback, feature suggestions & bug reports with screenshots.",
+        key: "feedback-bugs",
+        name: "🐛・feedback-bugs",
+        aliases: ["feedback-bugs"],
+        topic: "Click Report a Bug / Suggest Feature to file tracked cards with community votes.",
         readOnly: false,
       },
     ],
@@ -184,10 +227,10 @@ const SERVER_BLUEPRINT: CategorySpec[] = [
     name: "🎙️ VOICE ARENAS",
     textChannels: [],
     voiceChannels: [
-      "Open Lobby 1",
-      "Open Lobby 2",
-      "Tournament Stage",
-      "Mod Studio Lounge",
+      "🔊・Open Lobby 1",
+      "🔊・Open Lobby 2",
+      "🎙️・Tournament Stage",
+      "🛠️・Mod Studio Lounge",
     ],
   },
 ];
@@ -196,6 +239,12 @@ export interface ProvisionResult {
   inviteUrl: string | null;
   summary: string[];
   siteConfigUpdated: boolean;
+}
+
+export function pressKitAttachment(fileName: string): AttachmentBuilder | null {
+  const full = path.join(REPO_ROOT, "docs", "press_kit", fileName);
+  if (!fs.existsSync(full)) return null;
+  return new AttachmentBuilder(full, { name: fileName });
 }
 
 export function buildSelfRolePanels(locale: BotLocale): MessageCreateOptions[] {
@@ -274,6 +323,55 @@ export function buildSelfRolePanels(locale: BotLocale): MessageCreateOptions[] {
   ];
 }
 
+export function buildCompendiumPanel(locale: BotLocale): MessageCreateOptions {
+  const embed = new EmbedBuilder()
+    .setColor(BRAND_CYAN)
+    .setTitle(t(locale, "panels.compendium_title"))
+    .setDescription(t(locale, "panels.compendium_desc"));
+
+  const att = pressKitAttachment("05_character_select.png");
+  if (att) {
+    embed.setImage("attachment://05_character_select.png");
+  }
+
+  const select = new StringSelectMenuBuilder()
+    .setCustomId("kairos:select:fighter")
+    .setPlaceholder(t(locale, "panels.compendium_placeholder"))
+    .addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${t(locale, "fighters.kuro.name")} — ${t(locale, "fighters.kuro.archetype")}`)
+        .setValue("kuro")
+        .setEmoji("⚔️"),
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${t(locale, "fighters.kaze.name")} — ${t(locale, "fighters.kaze.archetype")}`)
+        .setValue("kaze")
+        .setEmoji("💨"),
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${t(locale, "fighters.tetsuo.name")} — ${t(locale, "fighters.tetsuo.archetype")}`)
+        .setValue("tetsuo")
+        .setEmoji("🛡️"),
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${t(locale, "fighters.vex.name")} — ${t(locale, "fighters.vex.archetype")}`)
+        .setValue("vex")
+        .setEmoji("✨")
+    );
+
+  const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+  return {
+    embeds: [embed],
+    components: [row],
+    files: att ? [att] : [],
+  };
+}
+
+function normalizeChannelSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 async function ensureRole(guild: Guild, spec: RoleSpec): Promise<{ role: Role; created: boolean }> {
   const existing = guild.roles.cache.find((r) => r.name.toLowerCase() === spec.name.toLowerCase());
   if (existing) {
@@ -308,11 +406,13 @@ async function ensureTextChannel(
   guild: Guild,
   category: CategoryChannel,
   spec: TextChannelSpec
-): Promise<{ channel: TextChannel; created: boolean }> {
-  const existing = guild.channels.cache.find(
-    (c): c is TextChannel =>
-      c.type === ChannelType.GuildText && c.name.toLowerCase() === spec.name.toLowerCase()
-  );
+): Promise<{ channel: TextChannel; created: boolean; renamed: boolean }> {
+  const candidates = new Set([spec.key, normalizeChannelSlug(spec.name), ...(spec.aliases ?? [])]);
+  const existing = guild.channels.cache.find((c): c is TextChannel => {
+    if (c.type !== ChannelType.GuildText) return false;
+    const raw = c.name.toLowerCase();
+    return raw === spec.name.toLowerCase() || candidates.has(normalizeChannelSlug(raw));
+  });
 
   const botId = guild.client.user?.id;
   const overwrites = spec.readOnly
@@ -330,6 +430,7 @@ async function ensureTextChannel(
                   PermissionFlagsBits.ViewChannel,
                   PermissionFlagsBits.SendMessages,
                   PermissionFlagsBits.EmbedLinks,
+                  PermissionFlagsBits.AttachFiles,
                   PermissionFlagsBits.ReadMessageHistory,
                 ],
               },
@@ -339,10 +440,23 @@ async function ensureTextChannel(
     : undefined;
 
   if (existing) {
-    if (existing.parentId !== category.id) {
+    let renamed = false;
+    if (existing.name !== spec.name || existing.topic !== spec.topic) {
+      await existing
+        .edit({
+          name: spec.name,
+          topic: spec.topic,
+          parent: category.id,
+          ...(overwrites ? { permissionOverwrites: overwrites } : {}),
+        })
+        .then(() => {
+          renamed = true;
+        })
+        .catch(() => {});
+    } else if (existing.parentId !== category.id) {
       await existing.setParent(category.id).catch(() => {});
     }
-    return { channel: existing, created: false };
+    return { channel: existing, created: false, renamed };
   }
 
   const channel = await guild.channels.create({
@@ -353,19 +467,32 @@ async function ensureTextChannel(
     permissionOverwrites: overwrites,
     reason: "KAIROS official server blueprint setup",
   });
-  return { channel, created: true };
+  return { channel, created: true, renamed: false };
 }
 
 async function ensureVoiceChannel(
   guild: Guild,
   category: CategoryChannel,
   name: string
-): Promise<boolean> {
+): Promise<{ created: boolean; renamed: boolean }> {
+  const targetSlug = normalizeChannelSlug(name);
   const existing = guild.channels.cache.find(
-    (c) => c.type === ChannelType.GuildVoice && c.name.toLowerCase() === name.toLowerCase()
+    (c) =>
+      c.type === ChannelType.GuildVoice &&
+      (c.name.toLowerCase() === name.toLowerCase() ||
+        normalizeChannelSlug(c.name) === targetSlug)
   );
   if (existing) {
-    return false;
+    let renamed = false;
+    if (existing.name !== name) {
+      await existing
+        .setName(name)
+        .then(() => {
+          renamed = true;
+        })
+        .catch(() => {});
+    }
+    return { created: false, renamed };
   }
   await guild.channels.create({
     name,
@@ -373,15 +500,36 @@ async function ensureVoiceChannel(
     parent: category.id,
     reason: "KAIROS official server blueprint setup",
   });
-  return true;
+  return { created: true, renamed: false };
 }
 
-async function postOnce(channel: TextChannel, payload: MessageCreateOptions, pin = true): Promise<boolean> {
+async function clearBotMessages(channel: TextChannel): Promise<void> {
+  const botId = channel.client.user?.id;
+  if (!botId) return;
+  const msgs = await channel.messages.fetch({ limit: 25 }).catch(() => null);
+  if (!msgs) return;
+  for (const m of msgs.values()) {
+    if (m.author.id === botId) {
+      await m.delete().catch(() => {});
+    }
+  }
+}
+
+async function postShowcaseMessage(
+  channel: TextChannel,
+  payload: MessageCreateOptions,
+  pin: boolean,
+  refresh: boolean
+): Promise<boolean> {
   const botId = channel.client.user?.id;
   try {
-    const msgs = await channel.messages.fetch({ limit: 15 });
-    if (botId && msgs.some((m) => m.author.id === botId)) {
-      return false;
+    if (refresh) {
+      await clearBotMessages(channel);
+    } else {
+      const msgs = await channel.messages.fetch({ limit: 15 });
+      if (botId && msgs.some((m) => m.author.id === botId)) {
+        return false;
+      }
     }
     const sent = await channel.send(payload);
     if (pin) {
@@ -412,7 +560,8 @@ export async function provisionKairosServer(
   guild: Guild,
   cfg: BotConfig,
   syncSiteConfig: boolean,
-  locale?: BotLocale
+  locale?: BotLocale,
+  refreshPanels = false
 ): Promise<ProvisionResult> {
   const loc = locale ?? cfg.defaultLocale;
   const summary: string[] = [];
@@ -444,21 +593,24 @@ export async function provisionKairosServer(
   let catsCreated = 0;
   let textsCreated = 0;
   let voicesCreated = 0;
-  const textByName = new Map<string, TextChannel>();
+  let renamedCount = 0;
+  const textByKey = new Map<string, TextChannel>();
 
   for (const catSpec of SERVER_BLUEPRINT) {
     const { category, created: catNew } = await ensureCategory(guild, catSpec.name);
     if (catNew) catsCreated += 1;
 
     for (const txtSpec of catSpec.textChannels) {
-      const { channel, created: txtNew } = await ensureTextChannel(guild, category, txtSpec);
-      if (txtNew) textsCreated += 1;
-      textByName.set(txtSpec.name, channel);
+      const { channel, created, renamed } = await ensureTextChannel(guild, category, txtSpec);
+      if (created) textsCreated += 1;
+      if (renamed) renamedCount += 1;
+      textByKey.set(txtSpec.key, channel);
     }
 
     for (const vName of catSpec.voiceChannels) {
-      const vNew = await ensureVoiceChannel(guild, category, vName);
-      if (vNew) voicesCreated += 1;
+      const { created, renamed } = await ensureVoiceChannel(guild, category, vName);
+      if (created) voicesCreated += 1;
+      if (renamed) renamedCount += 1;
     }
   }
   summary.push(
@@ -466,16 +618,25 @@ export async function provisionKairosServer(
       cats: catsCreated,
       texts: textsCreated,
       voices: voicesCreated,
+      renamed: renamedCount,
     })
   );
 
   const release = await fetchLatestRelease(cfg.githubRepo);
-  const welcomeChannel = textByName.get("welcome");
-  const rulesChannel = textByName.get("rules");
-  const rolesChannel = textByName.get("roles");
-  const downloadsChannel = textByName.get("downloads");
+  const welcomeChannel = textByKey.get("welcome");
+  const rulesChannel = textByKey.get("rules");
+  const rolesChannel = textByKey.get("roles");
+  const downloadsChannel = textByKey.get("downloads");
+  const announcementsChannel = textByKey.get("announcements");
+  const patchChannel = textByKey.get("patch-notes");
+  const techChannel = textByKey.get("character-tech");
+  const boardChannel = textByKey.get("leaderboard-live");
+  const tourneyChannel = textByKey.get("tournaments");
+  const showcaseChannel = textByKey.get("mod-showcase");
+  const feedbackChannel = textByKey.get("feedback-bugs");
 
   if (welcomeChannel) {
+    const welcomeBanner = pressKitAttachment("discord-welcome-banner-1200x400.png");
     const welcomeEmbed = new EmbedBuilder()
       .setColor(BRAND_VERMILION)
       .setTitle(t(loc, "blueprint.welcome_title"))
@@ -488,7 +649,45 @@ export async function provisionKairosServer(
         })
       )
       .setFooter({ text: t(loc, "blueprint.welcome_footer") });
-    if (await postOnce(welcomeChannel, { embeds: [welcomeEmbed] })) {
+    if (welcomeBanner) {
+      welcomeEmbed.setImage("attachment://discord-welcome-banner-1200x400.png");
+    }
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.status.btn_website"))
+        .setURL(cfg.siteUrl),
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.download.btn_site"))
+        .setURL(`${cfg.siteUrl}/download/`),
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.mods.btn_hub"))
+        .setURL(`${cfg.siteUrl}/mods/`)
+    );
+    if (cfg.itchUrl) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Link)
+          .setLabel(t(loc, "commands.download.btn_itch"))
+          .setURL(cfg.itchUrl)
+      );
+    }
+
+    if (
+      await postShowcaseMessage(
+        welcomeChannel,
+        {
+          embeds: [welcomeEmbed],
+          components: [row],
+          files: welcomeBanner ? [welcomeBanner] : [],
+        },
+        true,
+        refreshPanels
+      )
+    ) {
       summary.push(t(loc, "blueprint.welcome_pinned"));
     }
   }
@@ -498,7 +697,7 @@ export async function provisionKairosServer(
       .setColor(BRAND_AMBER)
       .setTitle(t(loc, "blueprint.rules_title"))
       .setDescription(t(loc, "blueprint.rules_body"));
-    if (await postOnce(rulesChannel, { embeds: [rulesEmbed] })) {
+    if (await postShowcaseMessage(rulesChannel, { embeds: [rulesEmbed] }, true, refreshPanels)) {
       summary.push(t(loc, "blueprint.rules_pinned"));
     }
   }
@@ -507,7 +706,8 @@ export async function provisionKairosServer(
     const botId = rolesChannel.client.user?.id;
     const existing = await rolesChannel.messages.fetch({ limit: 15 }).catch(() => null);
     const alreadyPosted = Boolean(botId && existing?.some((m) => m.author.id === botId));
-    if (!alreadyPosted) {
+    if (!alreadyPosted || refreshPanels) {
+      if (refreshPanels) await clearBotMessages(rolesChannel);
       for (const panel of buildSelfRolePanels(loc)) {
         await rolesChannel.send(panel).catch(() => {});
       }
@@ -533,13 +733,101 @@ export async function provisionKairosServer(
       .setColor(BRAND_GREEN)
       .setTitle(t(loc, "blueprint.downloads_title", { tag: release.tag }))
       .setDescription(bodyLines.join("\n"));
-    if (await postOnce(downloadsChannel, { embeds: [dlEmbed] })) {
+
+    const dlRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.download.btn_win_exe"))
+        .setURL(release.winInstallerUrl),
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.download.btn_win_zip"))
+        .setURL(release.winZipUrl),
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(t(loc, "commands.download.btn_linux"))
+        .setURL(release.linuxTarUrl)
+    );
+    if (cfg.itchUrl) {
+      dlRow.addComponents(
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Link)
+          .setLabel(t(loc, "commands.download.btn_itch"))
+          .setURL(cfg.itchUrl)
+      );
+    }
+
+    if (
+      await postShowcaseMessage(
+        downloadsChannel,
+        { embeds: [dlEmbed], components: [dlRow] },
+        true,
+        refreshPanels
+      )
+    ) {
       summary.push(t(loc, "blueprint.downloads_pinned"));
     }
   }
 
+  if (announcementsChannel) {
+    const dojoShot = pressKitAttachment("01_combat_octagon_dojo.png");
+    const annEmbed = new EmbedBuilder()
+      .setColor(BRAND_VERMILION)
+      .setTitle(t(loc, "blueprint.announce_title"))
+      .setDescription(t(loc, "blueprint.announce_body"));
+    if (dojoShot) annEmbed.setImage("attachment://01_combat_octagon_dojo.png");
+    await postShowcaseMessage(
+      announcementsChannel,
+      { embeds: [annEmbed], files: dojoShot ? [dojoShot] : [] },
+      true,
+      refreshPanels
+    );
+  }
+
+  if (patchChannel) {
+    const trainShot = pressKitAttachment("04_training_framedata.png");
+    const patchEmbed = new EmbedBuilder()
+      .setColor(BRAND_CYAN)
+      .setTitle(t(loc, "blueprint.patch_title"))
+      .setDescription(t(loc, "blueprint.patch_body"));
+    if (trainShot) patchEmbed.setImage("attachment://04_training_framedata.png");
+    await postShowcaseMessage(
+      patchChannel,
+      { embeds: [patchEmbed], files: trainShot ? [trainShot] : [] },
+      true,
+      refreshPanels
+    );
+  }
+
+  if (techChannel) {
+    await postShowcaseMessage(techChannel, buildCompendiumPanel(loc), true, refreshPanels);
+  }
+
+  if (boardChannel) {
+    if (refreshPanels) await clearBotMessages(boardChannel);
+    await ensureLiveBoardMessage(boardChannel, cfg, loc, refreshPanels);
+  }
+
+  if (tourneyChannel) {
+    const tourneyEmbed = new EmbedBuilder()
+      .setColor(BRAND_AMBER)
+      .setTitle(t(loc, "panels.tourney_hub_title"))
+      .setDescription(t(loc, "panels.tourney_hub_desc"));
+    await postShowcaseMessage(tourneyChannel, { embeds: [tourneyEmbed] }, true, refreshPanels);
+  }
+
+  if (showcaseChannel) {
+    await postShowcaseMessage(showcaseChannel, buildModSubmitPanel(loc), true, refreshPanels);
+  }
+
+  if (feedbackChannel) {
+    await postShowcaseMessage(feedbackChannel, buildFeedbackPanel(loc), true, refreshPanels);
+  }
+
+  summary.push(t(loc, "blueprint.panels_refreshed"));
+
   let inviteUrl: string | null = null;
-  const inviteTarget = welcomeChannel ?? [...textByName.values()][0];
+  const inviteTarget = welcomeChannel ?? [...textByKey.values()][0];
   if (inviteTarget) {
     try {
       const existingInvites = await guild.invites.fetch();

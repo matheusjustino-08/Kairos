@@ -11,6 +11,7 @@ import {
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type LocalizationMap,
+  type StringSelectMenuInteraction,
 } from "discord.js";
 import {
   BRAND_AMBER,
@@ -19,14 +20,23 @@ import {
   BRAND_VERMILION,
   type BotConfig,
 } from "./config.js";
-import { resolveLocale, t } from "./i18n.js";
+import { handleDuelButton, handleDuelSlash } from "./duel-game.js";
+import { resolveLocale, t, type BotLocale } from "./i18n.js";
 import {
   fetchLatestRelease,
   fetchLeaderboard,
   fetchPublicLobbies,
   fetchSignalHealth,
 } from "./kairos-api.js";
-import { buildSelfRolePanels, provisionKairosServer } from "./server-blueprint.js";
+import { buildLiveBoardPayload } from "./live-board.js";
+import { handleUpvoteButton, openPanelModal } from "./modals.js";
+import {
+  buildSelfRolePanels,
+  pressKitAttachment,
+  provisionKairosServer,
+} from "./server-blueprint.js";
+import { getUserStats } from "./store.js";
+import { handleTournamentButton, handleTournamentSlash } from "./tournament-manager.js";
 
 function locs(key: string): LocalizationMap {
   return {
@@ -38,22 +48,101 @@ function locs(key: string): LocalizationMap {
 
 const FIGHTER_STATS: Record<
   string,
-  { color: number; speed: number; range: number; damage: number; defense: number }
+  {
+    color: number;
+    speed: number;
+    range: number;
+    damage: number;
+    defense: number;
+    shot: string;
+  }
 > = {
-  kuro: { color: BRAND_GREEN, speed: 3, range: 5, damage: 3, defense: 4 },
-  kaze: { color: BRAND_VERMILION, speed: 5, range: 2, damage: 4, defense: 2 },
-  tetsuo: { color: BRAND_AMBER, speed: 2, range: 3, damage: 5, defense: 5 },
-  vex: { color: BRAND_CYAN, speed: 3, range: 5, damage: 4, defense: 2 },
+  kuro: {
+    color: BRAND_GREEN,
+    speed: 3,
+    range: 5,
+    damage: 3,
+    defense: 4,
+    shot: "01_combat_octagon_dojo.png",
+  },
+  kaze: {
+    color: BRAND_VERMILION,
+    speed: 5,
+    range: 2,
+    damage: 4,
+    defense: 2,
+    shot: "04_training_framedata.png",
+  },
+  tetsuo: {
+    color: BRAND_AMBER,
+    speed: 2,
+    range: 3,
+    damage: 5,
+    defense: 5,
+    shot: "02_combat_sky_platform.png",
+  },
+  vex: {
+    color: BRAND_CYAN,
+    speed: 3,
+    range: 5,
+    damage: 4,
+    defense: 2,
+    shot: "02_combat_sky_platform.png",
+  },
 };
 
-const ARENA_COLORS: Record<string, number> = {
-  octagon_dojo: BRAND_CYAN,
-  sky_platform: BRAND_VERMILION,
-  grand_hall: BRAND_AMBER,
+const ARENA_META: Record<string, { color: number; shot: string }> = {
+  octagon_dojo: { color: BRAND_CYAN, shot: "01_combat_octagon_dojo.png" },
+  sky_platform: { color: BRAND_VERMILION, shot: "02_combat_sky_platform.png" },
+  grand_hall: { color: BRAND_AMBER, shot: "03_combat_grand_hall.png" },
 };
 
 function pips(n: number): string {
   return "■".repeat(Math.max(0, Math.min(5, n))) + "□".repeat(Math.max(0, 5 - n));
+}
+
+function buildFighterEmbed(id: string, locale: BotLocale) {
+  const stats = FIGHTER_STATS[id] ?? FIGHTER_STATS.kuro;
+  const att = pressKitAttachment(stats.shot);
+  const embed = new EmbedBuilder()
+    .setColor(stats.color)
+    .setTitle(`${t(locale, `fighters.${id}.name`)} — ${t(locale, `fighters.${id}.title`)}`)
+    .setDescription(
+      `**${t(locale, `fighters.${id}.archetype`)}**\n\n${t(locale, `fighters.${id}.bio`)}`
+    )
+    .addFields(
+      {
+        name: t(locale, "commands.fighter.stats_field"),
+        value: t(locale, "commands.fighter.stats_format", {
+          speed: pips(stats.speed),
+          range: pips(stats.range),
+          damage: pips(stats.damage),
+          defense: pips(stats.defense),
+        }),
+        inline: true,
+      },
+      {
+        name: t(locale, "commands.fighter.moves_field"),
+        value: t(locale, `fighters.${id}.moves`),
+        inline: true,
+      },
+      {
+        name: t(locale, "commands.fighter.gameplan_field"),
+        value: t(locale, `fighters.${id}.gameplan`),
+      }
+    );
+  if (att) {
+    embed.setImage(`attachment://${stats.shot}`);
+  }
+  return { embed, files: att ? [att] : [] };
+}
+
+function resolveRankTitle(xp: number, locale: BotLocale): string {
+  if (xp >= 600) return t(locale, "commands.profile.rank_grandmaster");
+  if (xp >= 350) return t(locale, "commands.profile.rank_warlord");
+  if (xp >= 180) return t(locale, "commands.profile.rank_sentinel");
+  if (xp >= 60) return t(locale, "commands.profile.rank_contender");
+  return t(locale, "commands.profile.rank_initiate");
 }
 
 export function slashCommandBuilders() {
@@ -113,6 +202,51 @@ export function slashCommandBuilders() {
           .setDescriptionLocalizations(locs("commands.lfg.opt_note"))
           .setRequired(false)
           .setMaxLength(120)
+      ),
+
+    new SlashCommandBuilder()
+      .setName("duel")
+      .setDescription(t("en", "commands.duel.description"))
+      .setDescriptionLocalizations(locs("commands.duel.description"))
+      .addUserOption((opt) =>
+        opt
+          .setName("opponent")
+          .setDescription(t("en", "commands.duel.opt_opponent"))
+          .setDescriptionLocalizations(locs("commands.duel.opt_opponent"))
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName("tournament")
+      .setDescription(t("en", "commands.tournament.description"))
+      .setDescriptionLocalizations(locs("commands.tournament.description"))
+      .addStringOption((opt) =>
+        opt
+          .setName("name")
+          .setDescription(t("en", "commands.tournament.opt_name"))
+          .setDescriptionLocalizations(locs("commands.tournament.opt_name"))
+          .setRequired(true)
+          .setMaxLength(60)
+      )
+      .addIntegerOption((opt) =>
+        opt
+          .setName("size")
+          .setDescription(t("en", "commands.tournament.opt_size"))
+          .setDescriptionLocalizations(locs("commands.tournament.opt_size"))
+          .setRequired(true)
+          .addChoices({ name: "4 Players", value: 4 }, { name: "8 Players", value: 8 })
+      ),
+
+    new SlashCommandBuilder()
+      .setName("profile")
+      .setDescription(t("en", "commands.profile.description"))
+      .setDescriptionLocalizations(locs("commands.profile.description"))
+      .addUserOption((opt) =>
+        opt
+          .setName("player")
+          .setDescription(t("en", "commands.profile.opt_user"))
+          .setDescriptionLocalizations(locs("commands.profile.opt_user"))
+          .setRequired(false)
       ),
 
     new SlashCommandBuilder()
@@ -195,6 +329,60 @@ export async function handleSlashCommand(
   const locale = resolveLocale(interaction.locale);
 
   switch (interaction.commandName) {
+    case "duel":
+      await handleDuelSlash(interaction);
+      break;
+
+    case "tournament":
+      await handleTournamentSlash(interaction);
+      break;
+
+    case "profile": {
+      const targetUser = interaction.options.getUser("player") ?? interaction.user;
+      const stats = getUserStats(targetUser.id);
+      const rankTitle = resolveRankTitle(stats.xp, locale);
+
+      const member = interaction.guild
+        ? await interaction.guild.members.fetch(targetUser.id).catch(() => null)
+        : null;
+      const roleTags =
+        member?.roles.cache
+          .filter((r) =>
+            ["English", "Português", "Español", "Kuro Main", "Kaze Main", "Tetsuo Main", "Vex Main"].includes(
+              r.name
+            )
+          )
+          .map((r) => `<@&${r.id}>`) ?? [];
+
+      const embed = new EmbedBuilder()
+        .setColor(BRAND_VERMILION)
+        .setThumbnail(targetUser.displayAvatarURL())
+        .setTitle(t(locale, "commands.profile.title", { tag: targetUser.username }))
+        .addFields(
+          {
+            name: t(locale, "commands.profile.field_rank"),
+            value: `**${rankTitle}** · \`${stats.xp} XP\``,
+            inline: true,
+          },
+          {
+            name: t(locale, "commands.profile.field_duels"),
+            value: t(locale, "commands.profile.duels_val", {
+              wins: stats.wins,
+              losses: stats.losses,
+              parries: stats.parries,
+            }),
+            inline: true,
+          },
+          {
+            name: t(locale, "commands.profile.field_roles"),
+            value: roleTags.length > 0 ? roleTags.join(" ") : t(locale, "commands.profile.roles_none"),
+          }
+        );
+
+      await interaction.reply({ embeds: [embed] });
+      break;
+    }
+
     case "status": {
       await interaction.deferReply();
       const [health, lobbies, leaderboard] = await Promise.all([
@@ -341,41 +529,17 @@ export async function handleSlashCommand(
 
     case "fighter": {
       const id = interaction.options.getString("name", true);
-      const stats = FIGHTER_STATS[id] ?? FIGHTER_STATS.kuro;
-      const embed = new EmbedBuilder()
-        .setColor(stats.color)
-        .setTitle(`${t(locale, `fighters.${id}.name`)} — ${t(locale, `fighters.${id}.title`)}`)
-        .setDescription(`**${t(locale, `fighters.${id}.archetype`)}**\n\n${t(locale, `fighters.${id}.bio`)}`)
-        .addFields(
-          {
-            name: t(locale, "commands.fighter.stats_field"),
-            value: t(locale, "commands.fighter.stats_format", {
-              speed: pips(stats.speed),
-              range: pips(stats.range),
-              damage: pips(stats.damage),
-              defense: pips(stats.defense),
-            }),
-            inline: true,
-          },
-          {
-            name: t(locale, "commands.fighter.moves_field"),
-            value: t(locale, `fighters.${id}.moves`),
-            inline: true,
-          },
-          {
-            name: t(locale, "commands.fighter.gameplan_field"),
-            value: t(locale, `fighters.${id}.gameplan`),
-          }
-        );
-      await interaction.reply({ embeds: [embed] });
+      const { embed, files } = buildFighterEmbed(id, locale);
+      await interaction.reply({ embeds: [embed], files });
       break;
     }
 
     case "arena": {
       const id = interaction.options.getString("name", true);
-      const color = ARENA_COLORS[id] ?? BRAND_CYAN;
+      const meta = ARENA_META[id] ?? ARENA_META.octagon_dojo;
+      const att = pressKitAttachment(meta.shot);
       const embed = new EmbedBuilder()
-        .setColor(color)
+        .setColor(meta.color)
         .setTitle(t(locale, `arenas.${id}.name`))
         .setDescription(t(locale, `arenas.${id}.desc`))
         .addFields(
@@ -389,7 +553,8 @@ export async function handleSlashCommand(
             value: t(locale, `arenas.${id}.tactics`),
           }
         );
-      await interaction.reply({ embeds: [embed] });
+      if (att) embed.setImage(`attachment://${meta.shot}`);
+      await interaction.reply({ embeds: [embed], files: att ? [att] : [] });
       break;
     }
 
@@ -496,7 +661,7 @@ export async function handleSlashCommand(
         return;
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const result = await provisionKairosServer(interaction.guild, cfg, false, locale);
+      const result = await provisionKairosServer(interaction.guild, cfg, false, locale, true);
       const embed = new EmbedBuilder()
         .setColor(BRAND_GREEN)
         .setTitle(t(locale, "commands.setup_server.title"))
@@ -513,11 +678,54 @@ export async function handleSlashCommand(
   }
 }
 
+export async function handleStringSelectMenu(
+  interaction: StringSelectMenuInteraction
+): Promise<void> {
+  const locale = resolveLocale(interaction.locale);
+  if (interaction.customId === "kairos:select:fighter") {
+    const id = interaction.values[0] ?? "kuro";
+    const { embed, files } = buildFighterEmbed(id, locale);
+    await interaction.reply({
+      embeds: [embed],
+      files,
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+}
+
 export async function handleButtonInteraction(
-  interaction: ButtonInteraction
+  interaction: ButtonInteraction,
+  cfg: BotConfig
 ): Promise<void> {
   const locale = resolveLocale(interaction.locale);
   const id = interaction.customId;
+
+  if (id.startsWith("kairos:duel:")) {
+    await handleDuelButton(interaction);
+    return;
+  }
+
+  if (id.startsWith("kairos:tourney:")) {
+    await handleTournamentButton(interaction);
+    return;
+  }
+
+  if (id.startsWith("kairos:panel:")) {
+    await openPanelModal(interaction);
+    return;
+  }
+
+  if (id === "kairos:upvote") {
+    await handleUpvoteButton(interaction);
+    return;
+  }
+
+  if (id === "kairos:board:refresh") {
+    await interaction.deferUpdate();
+    const payload = await buildLiveBoardPayload(cfg, locale);
+    await interaction.editReply(payload);
+    return;
+  }
 
   if (id.startsWith("kairos:role:")) {
     if (!interaction.guild) {

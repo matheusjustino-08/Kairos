@@ -9,7 +9,7 @@
     "role_hierarchy": "Não consigo alterar `{role}` porque esse cargo está acima ou igual ao meu maior cargo."
   },
   "presence": {
-    "activity": "KAIROS 3D Arena | /download"
+    "activity": "KAIROS 3D Arena | /duel · /lfg"
   },
   "commands": {
     "status": {
@@ -90,13 +90,84 @@
       "title": "Regras de Mods KAIROS — Camada Lógica vs Cosmética",
       "body": "O KAIROS protege as lutas online automaticamente separando os mods em duas camadas:\n\n**1. Mods Cosméticos (Seguros no Online Público):**\n• Trilhas sonoras (`soundtrack.toml`, `.wav`/`.ogg`), SFX (`sfx.toml`), cores/VFX (`vfx.toml`, `visuals.toml`) e traduções.\n• Ficam fora do handshake lógico `logic_blake3` — funcionam livres em Partida Rápida e Ranqueada.\n\n**2. Mods Lógicos (Sincronização Exata):**\n• Frame data de golpes, stats, regras (`rules.toml`), geometria de arena ou hooks WASM.\n• Ambos os jogadores precisam ter exatamente o mesmo `logic_blake3` (verificado antes do round 1).\n\n**Validar localmente:**\n`cargo run -p kairos-mod --bin validate-mod -- mods/seu_pack --json`"
     },
+    "duel": {
+      "description": "Desafie outro membro (ou Shadow CPU) para um Duelo tático da Arena KAIROS",
+      "opt_opponent": "Quem você quer desafiar (vazio para lutar contra Shadow CPU)",
+      "challenge_title": "Desafio KAIROS Arena — Preparar Combate",
+      "challenge_body": "<@{p1Id}> desafiou <@{p2Id}> para um Duelo tático na Arena 3D!\nClique em **Aceitar Duelo** abaixo para começar.",
+      "btn_accept": "Aceitar Duelo",
+      "btn_decline": "Recusar",
+      "declined": "<@{p2Id}> recusou o desafio de duelo.",
+      "only_challenged": "Apenas o jogador desafiado pode aceitar ou recusar este duelo.",
+      "expired": "Este duelo não está mais ativo.",
+      "not_participant": "Você não faz parte deste duelo.",
+      "already_picked": "Você já travou sua jogada do Round {round}! Aguardando o oponente...",
+      "locked_secret": "**{move}** escolhido em segredo para o Round {round}! Aguardando o oponente...",
+      "super_locked": "Você precisa de **100% de barra Kairos** para usar o **Kairos Super**! (Atual: {meter}%)",
+      "active_title": "Duelo KAIROS — Round {round}",
+      "hp_line": "**{name}** · HP `{hp}/100` `[{bar}]` · Kairos `{meter}%`",
+      "pick_prompt": "Escolha sua ação em segredo (`Ataque > Agarrão > Parry > Ataque`). **Kairos Super** libera com `100%` de barra (`38 DMG`).",
+      "btn_strike": "Ataque",
+      "btn_grab": "Agarrão",
+      "btn_parry": "Perfect Parry",
+      "btn_super": "Kairos Super (100%)",
+      "move_strike": "Ataque",
+      "move_grab": "Agarrão",
+      "move_parry": "Perfect Parry",
+      "move_super": "Kairos Super",
+      "res_strike_beats_grab": "**{winner}** encaixa um **Ataque** limpo e pune o Agarrão de **{loser}** (`26 DMG`)!",
+      "res_grab_beats_parry": "**{winner}** lê a defesa e conecta **Tectonic Grab** (`24 DMG`)!",
+      "res_parry_counter": "**PERFECT PARRY!** **{winner}** desvia o Ataque de **{loser}** e contra-ataca (`22 DMG` + `+35% Kairos`)!",
+      "res_super_hit": "**KAIROS SUPER!** **{winner}** libera overdrive total (`38 DMG`)!",
+      "res_trade": "**CHOQUE DE GOLPES!** Ambos trocam dano (`14 DMG` cada)!",
+      "res_neutral": "Ambos mantêm o espaçamento limpo (`0 DMG`, `+15% Kairos`).",
+      "ko_title": "K.O. — {winner} Venceu o Duelo!",
+      "ko_body": "{summary}\n\n🏆 **Vencedor:** {winnerMention} (`+50 XP`)\n⚔️ **Desafiante:** {loserMention} (`+15 XP`)\n*Estatísticas salvas no `/profile` e `#leaderboard-live`.*"
+    },
+    "tournament": {
+      "description": "Abra uma chave interativa de torneio de 4 ou 8 jogadores direto no chat",
+      "opt_name": "Nome do campeonato",
+      "opt_size": "Tamanho da chave (4 ou 8 jogadores)",
+      "title": "Chave KAIROS — {name} ({size} Vagas)",
+      "open_body": "**Organizador:** <@{hostId}>\n**Formato:** Melhor de 3 · Entrada rápida por botão\n\nClique em **Entrar na Chave** abaixo. O organizador clica em **Iniciar Chave** quando pronto!",
+      "roster_field": "Lutadores Inscritos ({count}/{max})",
+      "roster_empty": "Aguardando inscritos...",
+      "btn_join": "Entrar na Chave",
+      "btn_leave": "Sair",
+      "btn_start": "Iniciar Chave (Host)",
+      "btn_p1_win": "Vitória P1",
+      "btn_p2_win": "Vitória P2",
+      "joined": "Inscrito em **{name}**!",
+      "left": "Você saiu de **{name}**.",
+      "full": "A chave já está lotada!",
+      "need_two": "São necessários pelo menos **2 lutadores** para iniciar.",
+      "only_host": "Apenas o organizador (ou Admin) pode avançar partidas da chave.",
+      "round_body": "**Round {round} — Luta Ativa:**\n🔴 <@{p1Id}> **VS** 🔵 <@{p2Id}>\n\n**Fila restante:** {queue}",
+      "champ_title": "CAMPEÃO COROADO — {name}",
+      "champ_body": "🏆 **Vencedor do Torneio:** <@{champId}>\nTotal de Inscritos: `{count}`\n\nParabéns pela conquista na Arena Oficial KAIROS!"
+    },
+    "profile": {
+      "description": "Mostra seu Rank da Arena no Discord, XP, vitórias de Duelo e cargos KAIROS",
+      "opt_user": "Jogador para consultar (padrão: você)",
+      "title": "Ficha de Lutador — {tag}",
+      "rank_initiate": "INICIANTE",
+      "rank_contender": "DESAFIANTE",
+      "rank_sentinel": "SENTINELA",
+      "rank_warlord": "SENHOR DA ARENA",
+      "rank_grandmaster": "GRÃO-MESTRE",
+      "field_rank": "Rank & XP",
+      "field_duels": "Duelos Discord",
+      "field_roles": "Main & Idioma",
+      "duels_val": "Vitórias: `{wins}` · Derrotas: `{losses}` · Parries: `{parries}`",
+      "roles_none": "Escolha os seus em `#roles`!"
+    },
     "roles_panel": {
       "description": "Admin: publica os painéis interativos de Idioma, Main Fighter e Alertas",
       "posted": "Painéis interativos de cargos publicados neste canal!"
     },
     "setup_server": {
-      "description": "Admin: cria categorias, canais, cargos, embeds fixados e convite permanente",
-      "title": "KAIROS — Estrutura do Servidor Concluída"
+      "description": "Admin: cria categorias, canais estilizados, embeds visuais, cargos e convite permanente",
+      "title": "KAIROS — Upgrade do Servidor Concluído"
     }
   },
   "fighters": {
@@ -106,7 +177,7 @@
       "archetype": "Versátil / Equilibrado",
       "bio": "Estrategista disciplinado de arena que combina disparos cinéticos à distância, defesa sólida e dash-cancels limpos.",
       "moves": "Kinetic Slash · Crescent Wave · Sentinel Parry · Cross Breaker",
-      "gameplan": "Controle a média distância com Kinetic Slash e Crescent Wave, provoque aproximaçōes e converta Perfect Parries em combos até a parede."
+      "gameplan": "Controle a média distância com Kinetic Slash e Crescent Wave, provoque aproximações e converta Perfect Parries em combos até a parede."
     },
     "kaze": {
       "name": "KAZE",
@@ -174,30 +245,67 @@
     "toggled_added": "Cargo **{role}** adicionado ao seu perfil.",
     "toggled_removed": "Cargo **{role}** removido do seu perfil."
   },
+  "panels": {
+    "compendium_title": "Compêndio Interativo de Lutadores & Tech",
+    "compendium_desc": "Selecione um lutador no menu abaixo para ver atributos, golpes assinatura e plano de jogo ao vivo:",
+    "compendium_placeholder": "Escolha um lutador para inspecionar...",
+    "board_title": "Painel Ao Vivo do Ecossistema KAIROS",
+    "board_signal_field": "Matchmaking & Salas",
+    "board_elo_field": "Top 5 ELO Online",
+    "board_duels_field": "Top 5 Duelistas Discord",
+    "board_btn_refresh": "Atualizar Ao Vivo",
+    "board_no_elo": "Sem partidas ranqueadas online registradas ainda.",
+    "board_no_duels": "Use `/duel` no chat para subir no placar da arena!",
+    "feedback_title": "Feedback, Balanceamento & Bugs",
+    "feedback_desc": "Achou um bug ou quer sugerir alguma melhoria? Clique abaixo para enviar um card organizado com sistema de votos:",
+    "btn_report_bug": "Reportar Bug",
+    "btn_suggest_idea": "Enviar Sugestão",
+    "modal_bug_title": "Enviar Relato de Bug",
+    "modal_idea_title": "Enviar Sugestão / Ideia",
+    "modal_summary_label": "Título Curto",
+    "modal_details_label": "Passos para Reproduzir / Detalhes & Sistema",
+    "mod_submit_title": "Vitrine da Comunidade — Mods .kpack",
+    "mod_submit_desc": "Criou um lutador, arena, trilha sonora ou preset VFX? Clique abaixo para divulgar seu `.kpack` na vitrine:",
+    "btn_submit_mod": "Enviar Mod .kpack",
+    "modal_mod_title": "Publicar Mod na Vitrine",
+    "modal_mod_name": "Nome do Mod & Tipo (Lutador / Arena / BGM / VFX)",
+    "modal_mod_url": "Link para Download (.kpack / GitHub / Drive)",
+    "modal_mod_desc": "Descrição & Créditos",
+    "upvote_added": "Voto registrado! Total: **{count}**.",
+    "upvote_removed": "Voto removido. Total: **{count}**.",
+    "modal_posted": "Card publicado no canal!",
+    "tourney_hub_title": "Hub de Torneios da Comunidade KAIROS",
+    "tourney_hub_desc": "Organize chaves instantâneas de 4 ou 8 jogadores dentro do Discord!\n\n• Rode **`/tournament name:\"Copa KAIROS\" size:4`** para abrir as inscrições.\n• Os jogadores entram por botão e o campeão é coroado automaticamente."
+  },
   "welcome": {
     "dm_title": "Novo Lutador Entrou na Arena!",
-    "dm_body": "Bem-vindo(a), <@{userId}>!\n\n🇧🇷 **PT-BR:** Escolha seu idioma e main em <#{rolesId}>, baixe o jogo em <#{downloadsId}> ou `/download` e use `/lfg` para achar lutas!\n🇺🇸 **EN:** Pick your language & fighter in <#{rolesId}>, download in <#{downloadsId}> or `/download`, and run `/lfg` to play!\n🇪🇸 **ES:** Elige tu idioma y luchador en <#{rolesId}>, descarga en <#{downloadsId}> o `/download` y usa `/lfg`!"
+    "dm_body": "Bem-vindo(a), <@{userId}>!\n\n🇧🇷 **PT-BR:** Escolha seu idioma e main em <#{rolesId}>, baixe o jogo em <#{downloadsId}> ou `/download`, desafie alguém com `/duel` e ache lutas no `/lfg`!\n🇺🇸 **EN:** Pick your language & fighter in <#{rolesId}>, download in <#{downloadsId}> or `/download`, play `/duel` and `/lfg`!\n🇪🇸 **ES:** ¡Elige tu idioma y main en <#{rolesId}>, descarga en <#{downloadsId}> o `/download`, reta en `/duel` y usa `/lfg`!"
   },
   "blueprint": {
     "icon_applied": "Ícone oficial do servidor aplicado (icon-512.png).",
     "icon_warn": "Aviso: não foi possível definir o ícone do servidor (permissão ou rate limit).",
     "roles_summary": "Cargos verificados ({total} configurados, {created} criados agora).",
-    "channels_summary": "Estrutura sincronizada: {cats} categorias novas, {texts} canais de texto novos, {voices} canais de voz novos.",
-    "welcome_pinned": "Mensagem trilíngue de boas-vindas publicada e fixada em #welcome.",
+    "channels_summary": "Estrutura sincronizada: {cats} categorias novas, {texts} canais novos, {voices} canais de voz novos ({renamed} estilizados).",
+    "welcome_pinned": "Embed visual trilíngue publicado e fixado em #welcome.",
     "rules_pinned": "Regras trilíngues publicadas e fixadas em #rules.",
     "roles_pinned": "Painéis interativos de cargos publicados em #roles.",
     "downloads_pinned": "Links da última release publicados e fixados em #downloads.",
+    "panels_refreshed": "Painéis ricos atualizados em #announcements, #patch-notes, #character-tech, #leaderboard-live, #tournaments, #mod-showcase e #feedback-bugs.",
     "invite_ok": "Convite permanente: {url}",
     "invite_warn": "Aviso: falha ao gerar convite permanente (verifique Create Instant Invite).",
     "site_synced": "site/site.config.json atualizado com discordUrl permanente.",
     "welcome_title": "KAIROS — Comunidade Oficial Trilíngue (EN · PT-BR · ES)",
-    "welcome_body": "🇧🇷 **Português:** Bem-vindo ao **KAIROS**! Pegue seus cargos em <#{rolesId}>, baixe o jogo em <#{downloadsId}> (`/download`), use `/lfg` para combinar lutas ou crie mods `.kpack` no Mod Studio.\n\n🇺🇸 **English:** Welcome to the open 3D arena fighter **KAIROS**! Grab your roles in <#{rolesId}>, download the Launcher in <#{downloadsId}> (`/download`), run `/lfg` in Matchmaking, or build fighters & music in the Visual Mod Studio.\n\n🇪🇸 **Español:** ¡Bienvenido a **KAIROS**! Elige tus roles en <#{rolesId}>, descarga el juego en <#{downloadsId}> (`/download`), usa `/lfg` para buscar combates o crea mods `.kpack` en Mod Studio.\n\n🌐 **Site:** {siteUrl} · **GitHub:** https://github.com/{repo}",
-    "welcome_footer": "Dica do bot: todos os comandos respondem automaticamente no idioma do seu Discord (PT-BR / EN / ES)!",
+    "welcome_body": "🇧🇷 **Português:** Bem-vindo ao **KAIROS**! Pegue seus cargos em <#{rolesId}>, baixe o jogo em <#{downloadsId}> (`/download`), jogue `/duel` ou `/lfg` e crie mods `.kpack`!\n\n🇺🇸 **English:** Welcome to **KAIROS**! Pick your roles in <#{rolesId}>, download in <#{downloadsId}> (`/download`), play `/duel` or `/lfg`, and build `.kpack` mods!\n\n🇪🇸 **Español:** ¡Bienvenido a **KAIROS**! Elige tus roles en <#{rolesId}>, descarga en <#{downloadsId}> (`/download`), reta con `/duel` o `/lfg` y crea mods `.kpack`!",
+    "welcome_footer": "Dica do Bot: Os comandos respondem automaticamente no idioma do seu Discord + experimente `/duel`, `/fighter` e `/tournament`!",
     "rules_title": "Regras da Arena & Fair Play (EN · PT-BR · ES)",
     "rules_body": "🇧🇷 **Respeito & Fair Play:** Zero assédio, preconceito, exploração de desync ou fraude no ranking. Dê os créditos em remixes de mods `.kpack`.\n\n🇺🇸 **Respect & Fair Play:** Zero harassment, hate speech, intentional desyncs, or ranked manipulation. Credit authors on mod remixes.\n\n🇪🇸 **Respeto y Juego Limpio:** Cero acoso, toxicidad, desync intencional o trampa en el ranking. Da créditos en tus remixes de mods `.kpack`.",
     "downloads_title": "KAIROS {tag} — Downloads Oficiais",
     "downloads_body": "**Versão Atual:** `{tag}`\n\n• **Windows Installer (.exe):** {winExe}\n• **Windows Portátil (.zip):** {winZip}\n• **Linux Portátil (.tar.gz):** {linuxTar}\n\n• **Site & Guia:** {siteUrl}/download/\n• **GitHub Releases:** {htmlUrl}",
-    "downloads_itch_line": "• **Página itch.io:** {itchUrl}"
+    "downloads_itch_line": "• **Página itch.io:** {itchUrl}",
+    "announce_title": "Ecossistema Oficial KAIROS No Ar (v1.0.5+)",
+    "announce_body": "Bem-vindo à casa oficial do KAIROS!\n\n• **Downloads Gratuitos:** Instalador Windows, Portable Zip, Linux Tarball e itch.io\n• **Rollback Determinístico 60Hz:** Partida Rápida, Salas Públicas, Arcade 8P e Ranking ELO\n• **Laboratório de Frame Data & Visual Mod Studio (`.kpack`)**\n• **Servidor Interativo:** Experimente `/duel`, `/tournament`, `/lfg`, `/fighter` e `#roles`!",
+    "patch_title": "Devlog Pós-v1.0.5 — Áudio Estéreo Zero-Stutter & Vitrine 3D",
+    "patch_body": "• **Upgrade do Motor de Áudio:** Eliminado o estrondo ao arrastar sliders (`SaveSettingsSilent`), mixer atualizado para estéreo real Catmull-Rom sem contenção de mutex e nova trilha 32kHz Neo-Dojo.\n• **Captura Headless & Vitrine:** Reel WebP ao vivo + galeria interativa no site e kit completo no itch.io."
   },
   "watcher": {
     "title": "Nova Versão do KAIROS Publicada — {tag}",

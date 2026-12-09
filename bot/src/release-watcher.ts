@@ -36,7 +36,7 @@ export function startReleaseWatcher(client: Client, cfg: BotConfig): void {
 
       const announcements = guild.channels.cache.find(
         (c): c is TextChannel =>
-          c.type === ChannelType.GuildText && c.name.toLowerCase() === "announcements"
+          c.type === ChannelType.GuildText && c.name.toLowerCase().endsWith("announcements")
       );
       if (!announcements) return;
 

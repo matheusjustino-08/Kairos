@@ -23,7 +23,7 @@ export async function brandKairosBot(
 
   const iconDataUri = fileToDataUri(path.join(REPO_ROOT, "site", "public", "icon-512.png"));
   const bannerDataUri = fileToDataUri(
-    path.join(REPO_ROOT, "docs", "press_kit", "itch-banner-1280x400.png")
+    path.join(REPO_ROOT, "docs", "press_kit", "discord-bot-banner-680x240.png")
   );
 
   // 1. Update Bot User Avatar + Profile Banner
@@ -33,7 +33,7 @@ export async function brandKairosBot(
       if (iconDataUri) body.avatar = iconDataUri;
       if (bannerDataUri) body.banner = bannerDataUri;
       await rest.patch(Routes.user("@me"), { body });
-      results.push("Avatar oficial (icon-512.png) e Banner 3D aplicados ao KAIROS Bot.");
+      results.push("Avatar oficial (icon-512.png) e Banner Discord 680x240 aplicados ao KAIROS Bot.");
     } catch (err) {
       results.push(`Aviso ao atualizar avatar/banner do bot: ${String(err)}`);
     }

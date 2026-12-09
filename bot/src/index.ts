@@ -9,8 +9,14 @@ import {
   type TextChannel,
 } from "discord.js";
 import { BRAND_VERMILION, loadConfig } from "./config.js";
-import { handleButtonInteraction, handleSlashCommand } from "./commands.js";
+import {
+  handleButtonInteraction,
+  handleSlashCommand,
+  handleStringSelectMenu,
+} from "./commands.js";
 import { t } from "./i18n.js";
+import { startLiveBoardLoop } from "./live-board.js";
+import { handleModalSubmit } from "./modals.js";
 import { startReleaseWatcher } from "./release-watcher.js";
 
 const cfg = loadConfig();
@@ -27,6 +33,7 @@ client.once(Events.ClientReady, (readyClient) => {
     type: ActivityType.Watching,
   });
   startReleaseWatcher(readyClient, cfg);
+  startLiveBoardLoop(readyClient, cfg);
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
@@ -38,10 +45,10 @@ client.on(Events.GuildMemberAdd, async (member) => {
       await member.roles.add(fighterRole).catch(() => {});
     }
 
-    const findText = (name: string) =>
+    const findText = (slug: string) =>
       member.guild.channels.cache.find(
         (c): c is TextChannel =>
-          c.type === ChannelType.GuildText && c.name.toLowerCase() === name
+          c.type === ChannelType.GuildText && c.name.toLowerCase().endsWith(slug)
       );
 
     const welcomeChannel = findText("welcome") ?? findText("boas-vindas");
@@ -74,7 +81,15 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
     if (interaction.isButton()) {
-      await handleButtonInteraction(interaction);
+      await handleButtonInteraction(interaction, cfg);
+      return;
+    }
+    if (interaction.isStringSelectMenu()) {
+      await handleStringSelectMenu(interaction);
+      return;
+    }
+    if (interaction.isModalSubmit()) {
+      await handleModalSubmit(interaction);
       return;
     }
   } catch (err) {
