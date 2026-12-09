@@ -1353,3 +1353,32 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 
 - O Discord bloqueia via API que um bot edite a cor da própria role gerenciada (`KAIROS Bot`), portanto deixamos essa etapa isolada sem quebrar a atribuição de `Founder` ao proprietário; caso queira vermilion `#FF4F17` nessa tag visual também, basta ajustar 1 clique em *Configurações do Servidor -> Cargos*.
 - No itch.io, como o código HTML foi colado fora do toggle `<>`, basta abrir *Edit game*, clicar em `<>` antes de colar `ITCH_IO_DESCRIPTION.html` e aplicar as 4 cores no *Edit theme* para deixar a vitrine 100% alinhada ao site.
+
+---
+
+## 2026-12-09 — Upgrade Completo do Servidor Discord, Banner `680x240` e Bot FGC Interativo (`/duel`, `/tournament`, `/profile`, Modais & Live Board)
+
+### 1. O que foi feito
+
+- **Banners exclusivos para Discord (`docs/press_kit/discord-bot-banner-680x240.png` e `discord-welcome-banner-1200x400.png`):**
+  - Banner do perfil do bot desenhado sob medida em `680x240` respeitando a zona do avatar circular no canto inferior esquerdo, com slash diagonal `#FF4F17`/`#38BDF8` e cena 3D de combate em Sky Platform.
+  - Banner amplo `1200x400` anexado via `AttachmentBuilder` em `#welcome` junto aos botões oficiais do site, download, Mod Hub e itch.io.
+- **Módulos interativos & persistência local (`bot/src/{store.ts, duel-game.ts, tournament-manager.ts, live-board.ts, modals.ts}` + `/bot/data/` no `.gitignore`):**
+  - **`/duel`:** mini-duelo tático em tempo real contra outro membro ou *Shadow CPU* (`Strike > Grab > Parry`, *Perfect Parry*, barra Kairos até `100%` para *Kairos Super* de `38 DMG`, XP e registro em `bot/data/community.json`).
+  - **`/tournament`:** chave interativa de 4 ou 8 jogadores com inscrição, saída, emparelhamento de rounds e coroação automática do campeão.
+  - **`/profile`:** ficha com rank progressivo (`INITIATE` até `GRANDMASTER`), XP, vitórias/parries em duelos e tags do servidor.
+  - **Canais vivos & estilizados in-place (22 canais estilizados sem duplicatas):** `🧠・character-tech` com `StringSelectMenuBuilder` interativo de lutadores + screenshots reais; `📊・leaderboard-live` com auto-refresh a cada 5 min e botão de atualização ao vivo; `🐛・feedback-bugs` e `🎨・mod-showcase` com `ModalBuilder` + sistema de upvotes; `📢・announcements` e `📰・patch-notes` populados com previews 3D reais.
+- **i18n completo mantido em `en` / `pt-BR` / `es` (`bot/locales/*.json` + `bot/src/commands.ts`):** zero strings hardcoded no código e 14 slash commands traduzidos na API do Discord.
+
+### 2. Resultados medidos
+
+- **`npm --prefix bot run test` (`tsx --test src/i18n.test.ts`):** **3/3 testes passaram** (paridade de 100% das chaves entre `en.json`, `pt-BR.json` e `es.json`).
+- **`npm --prefix bot run typecheck` + `npm --prefix bot run build`:** **0 erros**, exit `0`.
+- **`npm --prefix bot run setup-server -- --sync-site --refresh-panels`:** executado ao vivo em `"KAIROS Official"` sem duplicar canais (`0` novos, `22` estilizados), aplicando banner `680x240`, atualizando todos os painéis visuais e registrando **14 slash commands** (`exit 0`).
+- **Bot ativo:** `KAIROS Bot#5423` online em segundo plano (`npm --prefix bot run start`).
+- **`git check-ignore -v bot/.env bot/data` e `git diff -- crates/kairos-sim crates/kairos-math`:** `.env` e `data/` ignorados; crates de simulação intocados.
+
+### 3. Opinião técnica honesta
+
+- Renomear e repopular canais existentes por *slug* normalizado evitou qualquer duplicação no servidor ao vivo e transformou canais vazios em vitrines interativas reais com imagens anexadas direto pelo `AttachmentBuilder` (sem depender de cache de CDN externa).
+- Em hospedagem futura 24/7, basta persistir `bot/data/community.json` em volume montado caso queira manter histórico longo de duelos entre deploys.
