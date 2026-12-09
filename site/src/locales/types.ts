@@ -553,4 +553,21 @@ export interface SiteDictionary {
     homeBtn: string;
     downloadBtn: string;
   };
+  mediaShowcase: {
+    index: string;
+    heading: string;
+    sub: string;
+    reelBadge: string;
+    reelTitle: string;
+    reelCta: string;
+    downloadPreviewTag: string;
+    gallery: {
+      id: string;
+      src: string;
+      tag: string;
+      title: string;
+      caption: string;
+      alt: string;
+    }[];
+  };
 }

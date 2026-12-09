@@ -317,6 +317,42 @@ export function DownloadClient({
               </div>
             </div>
           </div>
+
+          <div className="mt-8 border border-[#242832] bg-[#090A0C] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-[#242832]">
+              <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#FF4F17]">
+                {dict.mediaShowcase.downloadPreviewTag}
+              </span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E]">
+                {dict.mediaShowcase.reelBadge}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="border border-[#242832] bg-[#111318] overflow-hidden">
+                <div className="aspect-video w-full overflow-hidden">
+                  <img
+                    src={withBasePath("/media/gameplay-reel.webp")}
+                    alt={dict.mediaShowcase.reelTitle}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              </div>
+              {dict.mediaShowcase.gallery
+                .filter((g) => g.id === "sky-platform" || g.id === "character-select")
+                .map((shot) => (
+                  <div key={shot.id} className="border border-[#242832] bg-[#111318] overflow-hidden">
+                    <div className="aspect-video w-full overflow-hidden">
+                      <img
+                        src={withBasePath(shot.src)}
+                        alt={shot.alt}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
         </section>
 
         {/* 3-Step Guide */}

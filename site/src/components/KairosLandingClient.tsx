@@ -50,6 +50,7 @@ export function KairosLandingClient({
   const [locale, setLocale] = useState<SiteLocale>(initialLocale);
   const [activePillarIdx, setActivePillarIdx] = useState<number>(0);
   const [activeFighterIdx, setActiveFighterIdx] = useState<number>(0);
+  const [activeShotIdx, setActiveShotIdx] = useState<number>(0);
   const [activePhaseId, setActivePhaseId] = useState<string>("phase-4");
   const [expandedSlug, setExpandedSlug] = useState<string | null>(
     devlogsByLocale[initialLocale]?.[0]?.slug ?? null
@@ -78,6 +79,15 @@ export function KairosLandingClient({
 
   const activeFighter =
     dict.roster.fighters[activeFighterIdx] ?? dict.roster.fighters[0];
+
+  const activeShot =
+    dict.mediaShowcase.gallery[activeShotIdx] ?? dict.mediaShowcase.gallery[0];
+
+  const arenaMediaMap: Record<string, string> = {
+    octagon_dojo: "/media/showcase-combat-dojo.webp",
+    sky_platform: "/media/showcase-sky-platform.webp",
+    grand_hall: "/media/showcase-grand-hall.webp",
+  };
 
   useEffect(() => {
     applyDesignTokenVars(document.documentElement);
@@ -323,17 +333,115 @@ export function KairosLandingClient({
                 </div>
               </div>
 
-              <div className="border border-[#242832] bg-[#111318] p-4">
-                <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
-                  {dict.hero.mediaSlotTag}
+              <div className="border border-[#242832] bg-[#111318] overflow-hidden">
+                <div className="aspect-video w-full overflow-hidden border-b border-[#242832] bg-[#090A0C] relative">
+                  <img
+                    src={withBasePath("/media/gameplay-reel.webp")}
+                    alt={dict.mediaShowcase.reelTitle}
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute top-3 left-3 border border-[#FF4F17] bg-[#090A0C]/90 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#FF4F17]">
+                    {dict.mediaShowcase.reelBadge}
+                  </span>
                 </div>
-                <div className="mt-1.5 font-display text-xl uppercase text-[#F4F3EF]">
-                  {dict.hero.mediaSlotTitle}
+                <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8A919E]">
+                      {dict.hero.mediaSlotTag}
+                    </div>
+                    <div className="mt-1 font-display text-lg sm:text-xl uppercase text-[#F4F3EF] truncate">
+                      {dict.mediaShowcase.reelTitle}
+                    </div>
+                  </div>
+                  <ScrambleButton
+                    label={dict.mediaShowcase.reelCta}
+                    href="#media-gallery"
+                  />
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-[#8A919E]">
-                  {dict.hero.mediaSlotBody}
-                </p>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* IN-ENGINE MEDIA SHOWCASE GALLERY */}
+        <section id="media-gallery" className="kairos-reveal-section border-b border-[#242832] bg-[#090A0C]">
+          <div className="border-b border-[#242832] bg-[#111318] px-5 sm:px-10 py-9 flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#FF4F17]">
+                {dict.mediaShowcase.index}
+              </div>
+              <h2 className="mt-2 font-display text-[clamp(1.8rem,3.6vw,3.2rem)] uppercase leading-[0.92] text-[#F4F3EF]">
+                {dict.mediaShowcase.heading}
+              </h2>
+            </div>
+            <p className="max-w-lg text-xs sm:text-sm text-[#8A919E]">
+              {dict.mediaShowcase.sub}
+            </p>
+          </div>
+
+          <div className="p-5 sm:p-10 space-y-5">
+            {activeShot && (
+              <div className="border border-[#242832] bg-[#111318] grid lg:grid-cols-12">
+                <div className="lg:col-span-8 aspect-video w-full overflow-hidden border-b lg:border-b-0 lg:border-r border-[#242832] bg-[#090A0C]">
+                  <img
+                    src={withBasePath(activeShot.src)}
+                    alt={activeShot.alt}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="lg:col-span-4 p-6 flex flex-col justify-between gap-4">
+                  <div>
+                    <span className="inline-block border border-[#FF4F17] bg-[#FF4F17]/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#FF4F17]">
+                      {activeShot.tag}
+                    </span>
+                    <h3 className="mt-4 font-display text-2xl sm:text-3xl uppercase leading-[0.95] text-[#F4F3EF]">
+                      {activeShot.title}
+                    </h3>
+                    <p className="mt-3 text-xs sm:text-sm leading-relaxed text-[#A8AFBC]">
+                      {activeShot.caption}
+                    </p>
+                  </div>
+                  <div className="border-t border-[#242832] pt-3 font-mono text-[11px] text-[#8A919E] uppercase tracking-[0.14em]">
+                    0{activeShotIdx + 1} / 0{dict.mediaShowcase.gallery.length}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              {dict.mediaShowcase.gallery.map((shot, idx) => {
+                const selected = idx === activeShotIdx;
+                return (
+                  <button
+                    key={shot.id}
+                    type="button"
+                    onClick={() => setActiveShotIdx(idx)}
+                    className={`group text-left border transition-colors cursor-pointer overflow-hidden ${
+                      selected
+                        ? "border-[#FF4F17] bg-[#171A21]"
+                        : "border-[#242832] bg-[#111318] hover:border-[#8A919E]"
+                    }`}
+                  >
+                    <div className="aspect-video w-full overflow-hidden border-b border-[#242832] bg-[#090A0C]">
+                      <img
+                        src={withBasePath(shot.src)}
+                        alt={shot.alt}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="px-3 py-2">
+                      <div
+                        className={`font-mono text-[10px] uppercase tracking-[0.14em] truncate ${
+                          selected ? "text-[#FF4F17]" : "text-[#8A919E]"
+                        }`}
+                      >
+                        {shot.tag}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -474,14 +582,24 @@ export function KairosLandingClient({
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {dict.roster.arenas.map((arena) => (
-                <div key={arena.id} className="min-w-0 border border-[#242832] bg-[#090A0C] p-5">
-                  <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#18D26E]">
-                    {arena.tag}
+                <div key={arena.id} className="min-w-0 border border-[#242832] bg-[#090A0C] overflow-hidden">
+                  <div className="aspect-video w-full overflow-hidden border-b border-[#242832] bg-[#111318]">
+                    <img
+                      src={withBasePath(arenaMediaMap[arena.id] ?? "/media/showcase-combat-dojo.webp")}
+                      alt={arena.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
                   </div>
-                  <h4 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
-                    {arena.name}
-                  </h4>
-                  <p className="mt-2 text-xs leading-relaxed text-[#8A919E]">{arena.desc}</p>
+                  <div className="p-5">
+                    <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#18D26E]">
+                      {arena.tag}
+                    </div>
+                    <h4 className="mt-2 font-display text-2xl uppercase text-[#F4F3EF]">
+                      {arena.name}
+                    </h4>
+                    <p className="mt-2 text-xs leading-relaxed text-[#8A919E]">{arena.desc}</p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -599,13 +717,15 @@ export function KairosLandingClient({
                 {dict.onlineSection.heading}
               </h2>
             </div>
-            <ScrambleButton
-              label={dict.onlineSection.joinDiscordCta}
-              href={siteConfig.discordUrl}
-              target="_blank"
-              rel="noreferrer"
-              variant="primary"
-            />
+            {isExternalUrlConfigured(siteConfig.discordUrl) && (
+              <ScrambleButton
+                label={dict.onlineSection.joinDiscordCta}
+                href={siteConfig.discordUrl}
+                target="_blank"
+                rel="noreferrer"
+                variant="primary"
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 border-b border-[#242832] divide-y md:divide-y-0 md:divide-x divide-[#242832] bg-[#090A0C]">
