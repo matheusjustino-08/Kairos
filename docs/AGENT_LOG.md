@@ -1188,3 +1188,31 @@ Registro obrigatório ao final de cada prompt ou fase concluída, conforme a Lei
 ### 3. Opinião técnica honesta
 
 - A `v1.0.5` empacota todas as melhorias de UX recentes em um único release coerente (fim do `cmd`, fluxo Launcher -> Jogo polido, instalador Windows branded + licença trilíngue e telemetria opt-out conectada ao painel `/insights` já livre do ruído de `latest.json`/`SHA256SUMS.txt`).
+
+---
+
+## 2026-12-09 — Correção do Estrondo nos Sliders de Volume, Mixer Estéreo Zero-Stutter e Nova Trilha Neo-Dojo
+
+### 1. O que foi feito
+
+- **Eliminação do estrondo ao arrastar sliders (`crates/kairos-app/src/{ui_screens.rs, mode.rs, main.rs, audio.rs}`):**
+  - `draw_slider_row` emite `Some(v)` a cada frame enquanto o cursor arrasta (`60–144 Hz`). Antes, `ui_screens.rs` marcava `settings_dirty` / `controls_dirty` a cada frame e `main.rs::handle_ui_batch` disparava `SfxId::UiConfirm` continuamente, empilhando até 20 instâncias simultâneas no mixer e saturando o limitador `(sum * 0.88).tanh()`.
+  - Criadas as ações silenciosas `SaveSettingsSilent` / `SaveControlsSilent` (com `save_settings_silent` / `save_controls_silent` em `UiActionBatch`) e comparação real de delta nos 8 sliders (`sa_master`, `sa_sfx`, `sa_bgm`, `sa_ui`, `si_scale`, `si_shake`, `sc_sens`, `sc_deadzone`), persistindo os ajustes sem re-tocar `UiConfirm` nem reaplicar vídeo a cada tick.
+  - Adicionada proteção contra empilhamento de vozes no `VoiceMixer` (`ActiveVoice.id: Option<SfxId>`): `UiHover` e `UiConfirm` substituem a voz anterior em vez de empilhar, e SFX de combate ficam limitados a `MAX_SAME_SFX_ACTIVE = 2`.
+- **Upgrade do motor de áudio para estéreo verdadeiro sem engasgos (`crates/kairos-app/src/audio.rs`):**
+  - Substituído o caminho mono + interpolação linear por `StereoClip` com reamostragem cúbica Catmull-Rom (`resample_cubic`), normalização de pico estéreo compartilhada para `BGM_TARGET_PEAK_LINEAR` (`-4.5 dB`), crossfade de 8 ms na emenda do loop e limitador transparente `soft_limit_sample(x)` (linear `1:1` até `0.78`, teto suave em `0.98`) no output estéreo do `cpal`.
+  - Adicionado cache `last_bgm_state: Mutex<Option<(String, u32)>>` em `AudioEngine::update_bgm` para não disputar lock do `VoiceMixer` com a thread de áudio quando a faixa e o ducking não mudaram.
+- **Substituição da trilha OGG 8-bit estridente pela trilha estéreo Neo-Dojo (`crates/kairos-app/src/bin/gen_base_bgm.rs`, `mods/base/audio/soundtrack.toml`, `mods/base/CREDITS.md`):**
+  - Sintetizadas em 32 kHz 16-bit estéreo sem emendas (`bgm_menu_01.wav` — 100 BPM D Dorian Lounge, 19.2 s; `bgm_arena_01.wav` — 120 BPM D Phrygian Cyber-Dojo Drive, 16.0 s), removidos os antigos `bgm_menu_01.ogg` / `bgm_arena_01.ogg`, e atualizado `soundtrack.toml` mantendo tudo fora do hash lógico do pacote base.
+
+### 2. Resultados medidos
+
+- **`cargo run -j 2 -p kairos-app --bin gen_base_bgm`:** gerou `mods/base/audio/bgm/bgm_menu_01.wav` (`614400` frames estéreo @ `32000 Hz`, `19.2s`) e `mods/base/audio/bgm/bgm_arena_01.wav` (`512000` frames estéreo @ `32000 Hz`, `16.0s`); ambas as faixas foram inspecionadas auditivamente sem clipping nem estalos na emenda.
+- **`cargo test -j 2 --workspace`:** **171 testes passaram** (28 executáveis/suítes de teste, `kairos-app` `44/44` incluindo `rapid_ui_confirm_does_not_stack_or_clip_blast` e `stereo_bgm_renders_true_stereo_and_update_bgm_caches_cleanly`), **0 falhas**, **0 warnings**.
+- **`cargo run -j 2 -p kairos-mod --bin validate-mod -- mods/base --json`:** `valid: true`, `logic_blake3: "80b69e90f0ce5b2dfef26b4f6e0518a2fdff18c168f84a51bb6c3334874b5fe0"`, `logic_file_count: 62`, `cosmetic_file_count: 49`.
+- **`git diff -- crates/kairos-sim crates/kairos-math`:** vazio.
+
+### 3. Opinião técnica honesta
+
+- A causa raiz do estrondo era 100% reproduzível via slider arrastado continuamente; combinar o fluxo silencioso de sliders na UI com deduplicação de vozes de UI dentro do próprio `VoiceMixer` garante que nenhum widget futuro volte a saturar o barramento de saída.
+- Os arquivos `.wav` estéreo em `mods/base/audio/bgm/` resolvem imediatamente o timbre estridente e o custo de decodificação na carga, mas aumentam um pouco o tamanho do pacote comparado a um codec comprimido; caso o acervo de músicas cresça no futuro, vale codificar loops FLAC/Vorbis masterizados com head-room adequado para manter o peso dos installers enxuto.
